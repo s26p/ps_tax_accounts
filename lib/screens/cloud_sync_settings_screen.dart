@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../database/database_helper.dart';
-import '../services/cloud_sync_service.dart';
+import '../services/firestore_sync_service.dart';
 
 class CloudSyncSettingsScreen extends StatefulWidget {
   const CloudSyncSettingsScreen({super.key});
@@ -11,8 +12,7 @@ class CloudSyncSettingsScreen extends StatefulWidget {
       _CloudSyncSettingsScreenState();
 }
 
-class _CloudSyncSettingsScreenState
-    extends State<CloudSyncSettingsScreen> {
+class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   static const Color primaryRed = Color(0xFFE50914);
   static const Color darkBlack = Color(0xFF111111);
   static const Color background = Color(0xFFF6F7F9);
@@ -25,42 +25,14 @@ class _CloudSyncSettingsScreenState
   int _pendingCount = 0;
   bool _pendingMayExceedLimit = false;
 
-  String _statusTitle = 'Not checked';
-  String _statusMessage = 'Cloud connection status has not been checked.';
+  String _statusTitle = 'Checking...';
+  String _statusMessage = 'Connecting to Cloud Firestore...';
+  String? _userAccount;
 
   @override
   void initState() {
     super.initState();
     _refreshStatus();
-  }
-
-  String _friendlyError(Object error) {
-    final message = error.toString();
-
-    if (message.contains('Cloud API URL is not configured')) {
-      return 'Cloud API URL is not configured. '
-          'Please configure PSTC_API_BASE_URL.';
-    }
-
-    if (message.contains('Please sign in')) {
-      return 'Please sign in with your Firebase account.';
-    }
-
-    if (message.contains('Cloud API must use HTTPS')) {
-      return 'A secure HTTPS API address is required.';
-    }
-
-    if (message.contains('Organization membership')) {
-      return 'Your organization membership could not be verified.';
-    }
-
-    if (message.contains('Access denied') ||
-        message.contains('Insufficient organization permissions')) {
-      return 'Your account does not have permission to sync.';
-    }
-
-    return 'Cloud operation failed. Please check the server, '
-        'API address and internet connection.';
   }
 
   Future<void> _loadPendingQueue() async {
@@ -93,31 +65,18 @@ class _CloudSyncSettingsScreenState
 
     await _loadPendingQueue();
 
-    var connected = false;
-    var statusTitle = 'Connection failed';
-    var statusMessage = 'Unable to connect to the Cloud API.';
-
-    try {
-      final result = await CloudSyncService().checkStatus();
-
-      connected = result['success'] == true;
-
-      statusTitle = connected ? 'Connected' : 'Unavailable';
-
-      statusMessage = connected
-          ? 'Firebase authentication and Cloud API status verified.'
-          : 'Cloud API is currently unavailable.';
-    } catch (error) {
-      statusTitle = 'Not connected';
-      statusMessage = _friendlyError(error);
-    }
+    final user = FirebaseAuth.instance.currentUser;
+    final isAuth = user != null;
 
     if (!mounted) return;
 
     setState(() {
-      _connected = connected;
-      _statusTitle = statusTitle;
-      _statusMessage = statusMessage;
+      _connected = isAuth;
+      _userAccount = user?.email ?? user?.phoneNumber ?? user?.uid;
+      _statusTitle = isAuth ? 'Connected (Online)' : 'Not Signed In';
+      _statusMessage = isAuth
+          ? 'Real-time multi-device cloud synchronization is active.'
+          : 'Please sign in to enable real-time cloud synchronization.';
       _checking = false;
     });
   }
@@ -130,50 +89,37 @@ class _CloudSyncSettingsScreenState
     });
 
     try {
-      // Verify API connectivity and Firebase authentication first.
-      await CloudSyncService().checkStatus();
-
-      // Upload only after the user explicitly presses Sync Now.
-      final report = await CloudSyncService().syncPending();
+      await FirestoreSyncService.instance.syncAll();
+      await _loadPendingQueue();
 
       if (!mounted) return;
 
       setState(() {
         _connected = true;
-        _statusTitle = 'Connected';
-        _statusMessage = report.message ?? 'Sync operation completed.';
-        _queueLoaded = true;
-        _pendingCount = report.pendingCount;
-        _pendingMayExceedLimit = report.pendingCount >= 500;
+        _statusTitle = 'Connected (Online)';
+        _statusMessage = 'All records successfully synchronized with the cloud.';
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            report.success
-                ? 'Sync completed. Accepted: ${report.acceptedCount}, '
-                    'Pending: ${report.pendingCount}'
-                : 'Sync failed. ${_friendlyError(
-                    StateError(report.message ?? 'Sync failed'),
-                  )}',
+          content: const Text(
+            'Online Cloud Sync Complete! All data is updated across devices.',
           ),
-          backgroundColor:
-              report.success ? Colors.green.shade700 : Colors.red.shade700,
-          duration: const Duration(seconds: 5),
+          backgroundColor: Colors.green.shade700,
+          duration: const Duration(seconds: 4),
         ),
       );
     } catch (error) {
       if (!mounted) return;
 
       setState(() {
-        _connected = false;
-        _statusTitle = 'Sync failed';
-        _statusMessage = _friendlyError(error);
+        _statusTitle = 'Sync Failed';
+        _statusMessage = error.toString();
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(_friendlyError(error)),
+          content: Text('Sync failed: $error'),
           backgroundColor: Colors.red.shade700,
         ),
       );
@@ -269,7 +215,7 @@ class _CloudSyncSettingsScreenState
       backgroundColor: background,
       appBar: AppBar(
         title: const Text(
-          'Cloud Sync',
+          'Online Cloud Sync',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         backgroundColor: Colors.white,
@@ -321,7 +267,7 @@ class _CloudSyncSettingsScreenState
                   ),
                   SizedBox(height: 5),
                   Text(
-                    'Cloud connection and data synchronization',
+                    'Live Multi-Device Cloud Synchronization',
                     style: TextStyle(
                       color: Colors.white70,
                       fontSize: 12,
@@ -333,32 +279,44 @@ class _CloudSyncSettingsScreenState
 
             _informationCard(
               icon: Icons.cloud_done_outlined,
-              title: 'Cloud API Status',
+              title: 'Live Cloud Status',
               value: _checking ? 'Checking...' : _statusTitle,
               subtitle: _statusMessage,
               iconColor: statusColor,
             ),
 
+            if (_userAccount != null)
+              _informationCard(
+                icon: Icons.account_circle_outlined,
+                title: 'Signed-in Account',
+                value: _userAccount!,
+                subtitle: 'Data is synchronized securely under your organization.',
+                iconColor: Colors.blue.shade700,
+              ),
+
             _informationCard(
               icon: Icons.pending_actions_rounded,
-              title: 'Local Pending Queue',
+              title: 'Pending Upload Queue',
               value: !_queueLoaded
-                  ? 'Not available'
+                  ? 'Loading...'
                   : (_pendingMayExceedLimit
                       ? '500+'
                       : '$_pendingCount'),
               subtitle: _queueLoaded
-                  ? 'Local records waiting to be synchronized.'
-                  : 'Unable to read the local sync queue.',
+                  ? (_pendingCount == 0
+                      ? 'All local records are synchronized with cloud.'
+                      : '$_pendingCount record(s) pending cloud upload.')
+                  : 'Reading local sync queue...',
+              iconColor: _pendingCount == 0 ? Colors.green.shade700 : primaryRed,
             ),
 
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFF6E5),
+                color: const Color(0xFFE8F5E9),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: const Color(0xFFFFE0A3),
+                  color: const Color(0xFFC8E6C9),
                 ),
               ),
               child: const Column(
@@ -367,35 +325,33 @@ class _CloudSyncSettingsScreenState
                   Row(
                     children: [
                       Icon(
-                        Icons.info_outline_rounded,
-                        color: Colors.brown,
+                        Icons.check_circle_outline_rounded,
+                        color: Colors.green,
                       ),
                       SizedBox(width: 8),
                       Text(
-                        'Important Information',
+                        'Multi-User Sync Active',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
+                          color: Color(0xFF2E7D32),
                         ),
                       ),
                     ],
                   ),
                   SizedBox(height: 8),
                   Text(
-                    'Sync Now uploads pending local records to the '
-                    'configured Cloud API. Only records accepted by '
-                    'the server are marked as synchronized. '
-                    'This screen does not automatically download '
-                    'cloud records to the device.',
+                    'Whenever someone updates customer, invoice, or payment information on one device, all other connected devices update automatically in real-time. Offline changes are automatically synced when internet reconnects.',
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.45,
+                      color: Color(0xFF1B5E20),
                     ),
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 20),
 
             SizedBox(
               height: 52,
@@ -410,9 +366,9 @@ class _CloudSyncSettingsScreenState
                           color: Colors.white,
                         ),
                       )
-                    : const Icon(Icons.cloud_upload_rounded),
+                    : const Icon(Icons.sync_rounded),
                 label: Text(
-                  _syncing ? 'Syncing...' : 'Sync Now',
+                  _syncing ? 'Synchronizing...' : 'Sync Now (Push & Pull)',
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                   ),

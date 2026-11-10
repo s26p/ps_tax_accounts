@@ -2,9 +2,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
 import '../services/invoice_pdf_service.dart';
+import '../services/payment_reminder_service.dart';
+import 'bank_details_screen.dart';
 
 class InvoiceDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> invoice;
@@ -120,7 +123,7 @@ class _InvoiceDetailsScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'PDF உருவாக்க முடியவில்லை: $e',
+            'Failed to generate PDF: $e',
           ),
         ),
       );
@@ -134,7 +137,7 @@ class _InvoiceDetailsScreenState
   }
 
   // =====================================================
-  // SHARE PDF
+  // SHARE PDF & WHATSAPP
   // =====================================================
 
   Future<void> sharePdf() async {
@@ -147,10 +150,25 @@ class _InvoiceDetailsScreenState
     try {
       final pdf = await createPdf();
 
-      await Printing.sharePdf(
-        bytes: pdf,
-        filename:
-            '${widget.invoice['invoice_number'] ?? 'invoice'}.pdf',
+      final invNo = widget.invoice['invoice_number'] ?? 'invoice';
+      final total = widget.invoice['total']?.toString() ?? '0';
+      final clientName = customer?['name'] ?? 'Sir/Madam';
+
+      final shareText =
+          'Dear $clientName,\n\nPlease find attached Invoice #$invNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
+
+      final xFile = XFile.fromData(
+        pdf,
+        mimeType: 'application/pdf',
+        name: '$invNo.pdf',
+      );
+
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text: shareText,
+          subject: 'Invoice #$invNo from PS Tax Consultancy',
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -158,7 +176,7 @@ class _InvoiceDetailsScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'PDF Share செய்ய முடியவில்லை: $e',
+            'Failed to share PDF: $e',
           ),
         ),
       );
@@ -263,6 +281,9 @@ class _InvoiceDetailsScreenState
     final total =
         numberValue(invoice['total']);
 
+    final paidAmount =
+        numberValue(invoice['paid_amount']);
+
     // =====================================================
     // GST TYPE
     // =====================================================
@@ -297,6 +318,34 @@ class _InvoiceDetailsScreenState
         title: const Text(
           'Invoice Details',
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Send Payment Reminder',
+            icon: const Icon(Icons.notifications_active_outlined),
+            onPressed: () {
+              final due = (total - paidAmount).clamp(0.0, double.infinity);
+              PaymentReminderService.showReminderSheet(
+                context,
+                customer: customer ?? <String, dynamic>{},
+                pendingAmount: due > 0 ? due : total,
+                invoiceNumber: (invoice['invoice_number'] ?? '').toString(),
+                invoiceDate: (invoice['invoice_date'] ?? '').toString(),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: 'Office Bank Details & QR',
+            icon: const Icon(Icons.account_balance_outlined),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const BankDetailsScreen(),
+                ),
+              );
+            },
+          ),
+        ],
       ),
 
       body: isLoadingCustomer
@@ -485,6 +534,15 @@ class _InvoiceDetailsScreenState
                             'Invoice Date',
                             '${invoice['invoice_date'] ?? '-'}',
                           ),
+
+                          if ((invoice['prepared_by'] ?? '')
+                              .toString()
+                              .trim()
+                              .isNotEmpty)
+                            detailRow(
+                              'Prepared By',
+                              '${invoice['prepared_by']}',
+                            ),
 
                           detailRow(
                             'Service',
@@ -685,24 +743,105 @@ class _InvoiceDetailsScreenState
 
                     child:
                         ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF25D366),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
                       onPressed:
                           isGeneratingPdf
                               ? null
                               : sharePdf,
 
                       icon: const Icon(
-                        Icons.share,
+                        Icons.share_rounded,
                       ),
 
                       label: Text(
                         isGeneratingPdf
                             ? 'Please wait...'
-                            : 'Share Invoice',
+                            : 'Share Invoice (WhatsApp / Apps)',
 
                         style:
                             const TextStyle(
-                          fontSize: 17,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
                         ),
+                      ),
+                    ),
+                  ),
+
+                  if (paidAmount < total) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0288D1),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () {
+                          PaymentReminderService.showReminderSheet(
+                            context,
+                            customer: customer ?? <String, dynamic>{},
+                            pendingAmount: (total - paidAmount)
+                                .clamp(0.0, double.infinity),
+                            invoiceNumber:
+                                (invoice['invoice_number'] ?? '').toString(),
+                            invoiceDate:
+                                (invoice['invoice_date'] ?? '').toString(),
+                          );
+                        },
+                        icon:
+                            const Icon(Icons.notifications_active_rounded),
+                        label: const Text(
+                          'Send Payment Reminder (WhatsApp / SMS)',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(
+                    height: 12,
+                  ),
+
+                  // =================================================
+                  // BANK DETAILS QUICK ACTION
+                  // =================================================
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF111111),
+                        side: BorderSide(color: Colors.grey.shade400),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const BankDetailsScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.account_balance_outlined, size: 20),
+                      label: const Text(
+                        'Office Bank Details & QR Settings',
+                        style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                   ),

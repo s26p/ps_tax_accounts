@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 
 class AddPaymentScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -193,6 +194,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         'payment_mode': selectedPaymentMode,
         'notes': notesController.text.trim(),
       });
+
+      FirestoreSyncService.instance.triggerBackgroundSync();
 
       // ========================================================
       // GET UPDATED PAYMENT TOTAL

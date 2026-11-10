@@ -1,0 +1,381 @@
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../database/database_helper.dart';
+
+enum SyncState {
+  idle,
+  syncing,
+  success,
+  error,
+}
+
+class FirestoreSyncService {
+  FirestoreSyncService._internal();
+  static final FirestoreSyncService instance = FirestoreSyncService._internal();
+
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final DatabaseHelper _database = DatabaseHelper.instance;
+
+  final ValueNotifier<SyncState> stateNotifier =
+      ValueNotifier<SyncState>(SyncState.idle);
+  final ValueNotifier<DateTime?> lastSyncTimeNotifier =
+      ValueNotifier<DateTime?>(null);
+  final ValueNotifier<int> syncEventNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<String?> lastErrorNotifier = ValueNotifier<String?>(null);
+
+  StreamSubscription? _customerSubscription;
+  StreamSubscription? _invoiceSubscription;
+  StreamSubscription? _paymentSubscription;
+
+  bool _isSyncing = false;
+  bool _isInitialized = false;
+
+  /// Starts real-time cloud sync listeners and executes initial pull & push.
+  Future<void> initialize() async {
+    if (_isInitialized) return;
+    _isInitialized = true;
+
+    try {
+      // Setup real-time listeners for live multi-user syncing
+      _setupRealtimeListeners();
+
+      // Perform initial push & pull in background
+      unawaited(syncAll());
+    } catch (e) {
+      debugPrint('FirestoreSyncService initialize error: $e');
+    }
+  }
+
+  void _setupRealtimeListeners() {
+    _customerSubscription?.cancel();
+    _invoiceSubscription?.cancel();
+    _paymentSubscription?.cancel();
+
+    // Listen to customers collection
+    _customerSubscription = _firestore
+        .collection('pstc_customers')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.added ||
+            change.type == DocumentChangeType.modified) {
+          final data = change.doc.data();
+          if (data != null) {
+            final syncId = change.doc.id;
+            final map = Map<String, dynamic>.from(data);
+            map['sync_id'] = syncId;
+            await _database.applyRemoteCustomer(map);
+          }
+        } else if (change.type == DocumentChangeType.removed) {
+          await _database.applyRemoteCustomer({
+            'sync_id': change.doc.id,
+            'deleted_at': DateTime.now().toIso8601String(),
+          });
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Customers realtime sync listener error: $error');
+    });
+
+    // Listen to invoices collection
+    _invoiceSubscription = _firestore
+        .collection('pstc_invoices')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.added ||
+            change.type == DocumentChangeType.modified) {
+          final data = change.doc.data();
+          if (data != null) {
+            final syncId = change.doc.id;
+            final map = Map<String, dynamic>.from(data);
+            map['sync_id'] = syncId;
+            await _database.applyRemoteInvoice(map);
+          }
+        } else if (change.type == DocumentChangeType.removed) {
+          await _database.applyRemoteInvoice({
+            'sync_id': change.doc.id,
+            'deleted_at': DateTime.now().toIso8601String(),
+          });
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Invoices realtime sync listener error: $error');
+    });
+
+    // Listen to payments collection
+    _paymentSubscription = _firestore
+        .collection('pstc_payments')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.added ||
+            change.type == DocumentChangeType.modified) {
+          final data = change.doc.data();
+          if (data != null) {
+            final syncId = change.doc.id;
+            final map = Map<String, dynamic>.from(data);
+            map['sync_id'] = syncId;
+            await _database.applyRemotePayment(map);
+          }
+        } else if (change.type == DocumentChangeType.removed) {
+          await _database.applyRemotePayment({
+            'sync_id': change.doc.id,
+            'deleted_at': DateTime.now().toIso8601String(),
+          });
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Payments realtime sync listener error: $error');
+    });
+  }
+
+  /// Fire-and-forget background sync. Call after creating/editing records.
+  void triggerBackgroundSync() {
+    unawaited(syncPendingQueue());
+  }
+
+  /// Force-resets sync state if stuck or interrupted
+  void resetSyncState() {
+    _isSyncing = false;
+    stateNotifier.value = SyncState.idle;
+    lastErrorNotifier.value = null;
+  }
+
+  /// Complete 2-way sync: push pending local changes, then pull remote changes.
+  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 15)}) async {
+    if (_isSyncing) return;
+    _isSyncing = true;
+    stateNotifier.value = SyncState.syncing;
+    lastErrorNotifier.value = null;
+
+    try {
+      await _runSyncCycle().timeout(overallTimeout);
+      stateNotifier.value = SyncState.success;
+      lastSyncTimeNotifier.value = DateTime.now();
+      syncEventNotifier.value++;
+    } catch (e) {
+      debugPrint('SyncAll finished with notice or timeout: $e');
+      lastErrorNotifier.value = e.toString();
+      stateNotifier.value = SyncState.error;
+    } finally {
+      _isSyncing = false;
+      if (stateNotifier.value == SyncState.syncing) {
+        stateNotifier.value = SyncState.idle;
+      }
+    }
+  }
+
+  Future<void> _runSyncCycle() async {
+    await syncPendingQueue();
+    await pullFromCloud();
+  }
+
+  /// Push all local pending changes from sync_queue to Firestore.
+  Future<int> syncPendingQueue({
+    int batchLimit = 100,
+    Duration itemTimeout = const Duration(seconds: 5),
+  }) async {
+    final queue = await _database.getPendingSyncQueue(limit: batchLimit);
+    if (queue.isEmpty) return 0;
+
+    final user = _auth.currentUser;
+    final updatedBy = user?.email ?? user?.phoneNumber ?? user?.uid ?? 'unknown_user';
+    int syncedCount = 0;
+
+    for (final queueItem in queue) {
+      final queueId = (queueItem['id'] as num).toInt();
+      final entityType = queueItem['entity_type']?.toString() ?? '';
+      final operation = queueItem['operation']?.toString() ?? '';
+      final syncId = queueItem['sync_id']?.toString() ?? '';
+      final localId = (queueItem['local_id'] as num).toInt();
+      final recordVersion = (queueItem['record_version'] as num).toInt();
+
+      // Invoice items are already embedded into invoices payload; acknowledge and proceed
+      if (entityType == 'invoice_items') {
+        await _database.acknowledgeSyncQueueItem(
+          queueId: queueId,
+          entityType: entityType,
+          localId: localId,
+          syncId: syncId,
+          recordVersion: recordVersion,
+          cloudId: 1,
+        );
+        continue;
+      }
+
+      try {
+        final payload = await _database.buildSyncQueuePayload(queueItem);
+        if (payload == null && operation != 'delete') {
+          // Record was deleted locally before sync
+          await _database.acknowledgeSyncQueueItem(
+            queueId: queueId,
+            entityType: entityType,
+            localId: localId,
+            syncId: syncId,
+            recordVersion: recordVersion,
+            cloudId: 1,
+          );
+          continue;
+        }
+
+        final collectionName = _getCollectionName(entityType);
+        final docRef = _firestore.collection(collectionName).doc(syncId);
+
+        if (operation == 'delete') {
+          await docRef.set({
+            'sync_id': syncId,
+            'deleted_at': DateTime.now().toIso8601String(),
+            'updated_by': updatedBy,
+            'version': recordVersion,
+          }, SetOptions(merge: true)).timeout(itemTimeout);
+        } else {
+          final data = Map<String, dynamic>.from(payload?['data'] as Map? ?? {});
+          data['sync_id'] = syncId;
+          data['version'] = recordVersion;
+          data['updated_by'] = updatedBy;
+          data['updated_at'] = DateTime.now().toIso8601String();
+          data['deleted_at'] = null;
+
+          await docRef.set(data, SetOptions(merge: true)).timeout(itemTimeout);
+        }
+
+        await _database.acknowledgeSyncQueueItem(
+          queueId: queueId,
+          entityType: entityType,
+          localId: localId,
+          syncId: syncId,
+          recordVersion: recordVersion,
+          cloudId: 1,
+        );
+        syncedCount++;
+      } catch (err) {
+        debugPrint('Error syncing queue item $queueId ($entityType $syncId): $err');
+        await _database.recordSyncFailure(
+          queueId: queueId,
+          message: err.toString(),
+        );
+      }
+    }
+
+    return syncedCount;
+  }
+
+  /// Pull all documents from Firestore collections into local SQLite with safe per-collection timeouts.
+  Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 6)}) async {
+    // 1. Pull Customers
+    try {
+      final custSnapshot = await _firestore
+          .collection('pstc_customers')
+          .get(const GetOptions(source: Source.serverAndCache))
+          .timeout(timeout);
+      for (final doc in custSnapshot.docs) {
+        final data = doc.data();
+        data['sync_id'] = doc.id;
+        await _database.applyRemoteCustomer(data);
+      }
+    } catch (e) {
+      debugPrint('Pull customers notice/timeout: $e');
+    }
+
+    // 2. Pull Invoices
+    try {
+      final invSnapshot = await _firestore
+          .collection('pstc_invoices')
+          .get(const GetOptions(source: Source.serverAndCache))
+          .timeout(timeout);
+      for (final doc in invSnapshot.docs) {
+        final data = doc.data();
+        data['sync_id'] = doc.id;
+        await _database.applyRemoteInvoice(data);
+      }
+    } catch (e) {
+      debugPrint('Pull invoices notice/timeout: $e');
+    }
+
+    // 3. Pull Payments
+    try {
+      final paySnapshot = await _firestore
+          .collection('pstc_payments')
+          .get(const GetOptions(source: Source.serverAndCache))
+          .timeout(timeout);
+      for (final doc in paySnapshot.docs) {
+        final data = doc.data();
+        data['sync_id'] = doc.id;
+        await _database.applyRemotePayment(data);
+      }
+    } catch (e) {
+      debugPrint('Pull payments notice/timeout: $e');
+    }
+
+    // 4. Pull Company Profile & Bank Details
+    try {
+      final doc = await _firestore
+          .collection('pstc_company_profile')
+          .doc('bank_details')
+          .get(const GetOptions(source: Source.serverAndCache))
+          .timeout(timeout);
+      if (doc.exists && doc.data() != null) {
+        final data = doc.data()!;
+        final prefs = await SharedPreferences.getInstance();
+        if (data['bank_name'] != null) {
+          await prefs.setString('bank_name', data['bank_name'].toString());
+        }
+        if (data['bank_account_holder'] != null) {
+          await prefs.setString('bank_account_holder', data['bank_account_holder'].toString());
+        }
+        if (data['bank_account_number'] != null) {
+          final acc = data['bank_account_number'].toString();
+          await prefs.setString('bank_account_number', acc);
+          await prefs.setString('account_number', acc);
+        }
+        if (data['bank_ifsc'] != null) {
+          final ifsc = data['bank_ifsc'].toString();
+          await prefs.setString('bank_ifsc', ifsc);
+          await prefs.setString('ifsc_code', ifsc);
+        }
+        if (data['bank_branch'] != null) {
+          final branch = data['bank_branch'].toString();
+          await prefs.setString('bank_branch', branch);
+          await prefs.setString('branch', branch);
+        }
+        if (data['bank_upi'] != null) {
+          final upi = data['bank_upi'].toString();
+          await prefs.setString('bank_upi', upi);
+          await prefs.setString('upi_id', upi);
+        }
+      }
+    } catch (e) {
+      debugPrint('Pull company bank profile notice/timeout: $e');
+    }
+  }
+
+  String _getCollectionName(String entityType) {
+    switch (entityType) {
+      case 'customers':
+        return 'pstc_customers';
+      case 'invoices':
+      case 'invoice_items':
+        return 'pstc_invoices';
+      case 'payments':
+        return 'pstc_payments';
+      default:
+        return 'pstc_$entityType';
+    }
+  }
+
+  void dispose() {
+    _customerSubscription?.cancel();
+    _invoiceSubscription?.cancel();
+    _paymentSubscription?.cancel();
+  }
+}
+

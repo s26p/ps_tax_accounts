@@ -55,7 +55,7 @@ class _TermsConditionsSettingsScreenState
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Settings load செய்ய முடியவில்லை: $e'),
+          content: Text('Failed to load settings: $e'),
         ),
       );
     }
@@ -87,7 +87,7 @@ class _TermsConditionsSettingsScreenState
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Terms & Conditions சேமிக்கப்பட்டது'),
+          content: Text('Terms & Conditions saved successfully'),
           backgroundColor: Colors.green,
         ),
       );
@@ -96,7 +96,7 @@ class _TermsConditionsSettingsScreenState
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('சேமிக்க முடியவில்லை: $e'),
+          content: Text('Failed to save settings: $e'),
         ),
       );
     } finally {
@@ -165,9 +165,9 @@ class _TermsConditionsSettingsScreenState
                           ),
                           const SizedBox(height: 12),
                           const Text(
-                            'ஒவ்வொரு வரியிலும் ஒரு நிபந்தனையை உள்ளிடுங்கள். '
-                            'சேமித்த பிறகு இந்த விவரங்களை Invoice PDF-ல் '
-                            'பயன்படுத்தலாம்.',
+                            'Enter one condition per line. '
+                            'Saved terms will appear on your generated '
+                            'invoice PDFs.',
                             style: TextStyle(
                               color: Colors.black87,
                               height: 1.5,
@@ -178,13 +178,13 @@ class _TermsConditionsSettingsScreenState
                             contentPadding: EdgeInsets.zero,
                             activeThumbColor: primaryRed,
                             title: const Text(
-                              'Invoice-ல் Terms காட்டவும்',
+                              'Show Terms on Invoice',
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                             subtitle: const Text(
-                              'Invoice PDF-ல் நிபந்தனைகளைக் காட்டும் அமைப்பு',
+                              'Display terms & conditions on the invoice PDF',
                             ),
                             value: _includeTermsInInvoice,
                             onChanged: (value) {
@@ -203,7 +203,7 @@ class _TermsConditionsSettingsScreenState
                             decoration: InputDecoration(
                               labelText: 'Terms & Conditions',
                               hintText:
-                                  'ஒவ்வொரு நிபந்தனையையும் தனி வரியில் எழுதவும்',
+                                  'Enter each term or condition on a new line',
                               alignLabelWithHint: true,
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10),
@@ -211,9 +211,9 @@ class _TermsConditionsSettingsScreenState
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10),
                                 borderSide: const BorderSide(
-                                  color: primaryRed,
-                                  width: 1.5,
-                                ),
+                                    color: primaryRed,
+                                    width: 1.5,
+                                  ),
                               ),
                             ),
                           ),
@@ -235,7 +235,7 @@ class _TermsConditionsSettingsScreenState
                                     )
                                   : const Icon(Icons.save_outlined),
                               label: Text(
-                                _isSaving ? 'சேமிக்கிறது...' : 'சேமிக்கவும்',
+                                _isSaving ? 'Saving...' : 'Save Terms',
                               ),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: primaryRed,
@@ -252,9 +252,8 @@ class _TermsConditionsSettingsScreenState
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'குறிப்பு: இந்தத் திரை Terms-ஐச் சேமிக்கிறது. '
-                    'PDF உருவாக்கும் code-உடன் இணைத்த பிறகே, '
-                    'சேமித்த Terms Invoice PDF-ல் தோன்றும்.',
+                    'Note: These terms will automatically appear in the '
+                    'Terms & Conditions section of generated invoice PDFs.',
                     style: TextStyle(
                       color: Colors.black54,
                       fontSize: 12,

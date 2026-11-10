@@ -71,6 +71,18 @@ class NotificationService {
 
     if (!permissionGranted) return false;
 
+    String testBody = 'Test Notification - Your notification alerts are working properly.';
+    try {
+      final invoices = await DatabaseHelper.instance.getInvoices();
+      int pendingCount = 0;
+      for (final invoice in invoices) {
+        final status = (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
+        if (status == 'PENDING' || status == 'PARTIAL') pendingCount++;
+      }
+      final outstanding = await DatabaseHelper.instance.getTotalOutstandingAmount();
+      testBody = 'Alerts Active • Pending Invoices: $pendingCount • Balance: ₹${outstanding.toStringAsFixed(2)}';
+    } catch (_) {}
+
     const androidDetails = AndroidNotificationDetails(
       'pstc_test_notifications',
       'PS Tax Consultancy Notifications',
@@ -87,7 +99,7 @@ class NotificationService {
     await _plugin.show(
       id: _testNotificationId,
       title: 'PS Tax Consultancy',
-      body: 'Test Notification - உங்கள் மொபைல் அறிவிப்பு சரியாக வேலை செய்கிறது.',
+      body: testBody,
       notificationDetails: details,
     );
 
@@ -112,13 +124,13 @@ class NotificationService {
       }
 
       if (pendingCount == 0) {
-        return 'தற்போது நிலுவையில் உள்ள Invoice இல்லை.';
+        return 'No pending invoices at this time.';
       }
 
-      return 'நிலுவையில் உள்ள Invoice எண்ணிக்கை: $pendingCount. '
-          'PS Tax Consultancy App-ல் சரிபார்க்கவும்.';
+      return 'Pending invoices count: $pendingCount. '
+          'Please review in PS Tax Consultancy App.';
     } catch (e) {
-      return 'நிலுவையில் உள்ள Invoice-களைச் சரிபார்க்கவும்.';
+      return 'Please review pending invoices.';
     }
   }
 
@@ -130,21 +142,23 @@ class NotificationService {
       final amount = outstandingAmount < 0 ? 0.0 : outstandingAmount;
 
       if (amount == 0) {
-        return 'தற்போது கணக்கிடப்பட்ட நிலுவைத் தொகை இல்லை.';
+        return 'No outstanding balance at this time.';
       }
 
       final formattedAmount = amount.toStringAsFixed(2);
 
-      return 'மொத்த நிலுவைத் தொகை: ₹$formattedAmount. '
-          'Payment விவரங்களைச் சரிபார்க்கவும்.';
+      return 'Total outstanding amount: ₹$formattedAmount. '
+          'Please review pending payment collections.';
     } catch (e) {
-      return 'பெற வேண்டிய Payment-களைச் சரிபார்க்கவும்.';
+      return 'Please review pending payment collections.';
     }
   }
 
   Future<bool> scheduleDailyReminders({
     required bool invoiceEnabled,
     required bool paymentEnabled,
+    int hour = 10,
+    int minute = 0,
     bool requestPermission = true,
   }) async {
     await _initialize();
@@ -177,8 +191,8 @@ class NotificationService {
       now.year,
       now.month,
       now.day,
-      10,
-      0,
+      hour,
+      minute,
     );
 
     if (!scheduledTime.isAfter(now)) {

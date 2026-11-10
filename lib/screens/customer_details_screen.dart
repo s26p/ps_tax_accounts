@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/customer_ledger_pdf_service.dart';
+import '../services/firestore_sync_service.dart';
+import '../services/payment_reminder_service.dart';
+import '../utils/financial_year.dart';
 import 'add_payment_screen.dart';
 import 'payment_history_screen.dart';
 
@@ -21,6 +25,7 @@ class _CustomerDetailsScreenState
     extends State<CustomerDetailsScreen> {
   bool isLoading = true;
 
+  late Map<String, dynamic> _customerData;
   double totalInvoiced = 0.0;
   double totalPaid = 0.0;
   double outstanding = 0.0;
@@ -28,6 +33,7 @@ class _CustomerDetailsScreenState
   @override
   void initState() {
     super.initState();
+    _customerData = Map<String, dynamic>.from(widget.customer);
     loadPaymentSummary();
   }
 
@@ -39,11 +45,17 @@ class _CustomerDetailsScreenState
     try {
       final customerId =
           int.tryParse(
-                widget.customer['id'].toString(),
+                _customerData['id'].toString(),
               ) ??
               0;
 
       if (customerId > 0) {
+        final fresh =
+            await DatabaseHelper.instance.getCustomerById(customerId);
+        if (fresh != null) {
+          _customerData = Map<String, dynamic>.from(fresh);
+        }
+
         totalInvoiced =
             await DatabaseHelper.instance
                 .getCustomerTotalInvoiced(
@@ -73,6 +85,175 @@ class _CustomerDetailsScreenState
     setState(() {
       isLoading = false;
     });
+  }
+
+  // ============================================================
+  // UPDATE DSC EXPIRY DATE
+  // ============================================================
+
+  Future<void> _updateDscExpiry() async {
+    final currentStr = _customerData['dsc_expiry_date']?.toString();
+    DateTime initial = DateTime.now();
+    if (currentStr != null && currentStr.isNotEmpty) {
+      initial = DateTime.tryParse(currentStr) ?? DateTime.now();
+    }
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2040),
+      helpText: 'Select DSC Expiry Date',
+    );
+
+    if (picked == null || !mounted) return;
+
+    final formattedDate = picked.toIso8601String().split('T').first;
+    final customerId = int.tryParse(_customerData['id'].toString()) ?? 0;
+
+    await DatabaseHelper.instance.updateCustomer(
+      customerId,
+      {
+        'dsc_expiry_date': formattedDate,
+      },
+    );
+
+    FirestoreSyncService.instance.triggerBackgroundSync();
+    await loadPaymentSummary();
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('DSC Expiry updated to $formattedDate'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
+  // ============================================================
+  // OPEN CUSTOMER STATEMENT (LEDGER) MODAL
+  // ============================================================
+
+  Future<void> _openLedgerOptions() async {
+    final customerId = int.tryParse(_customerData['id'].toString()) ?? 0;
+    if (customerId <= 0) return;
+
+    String selectedFy = FinancialYear.allTime;
+    final fyOptions = FinancialYear.options;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Customer Statement (Ledger)',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Formal A4 account statement with billings, payments, and bank remittance QR.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedFy,
+                    decoration: const InputDecoration(
+                      labelText: 'Select Period / Financial Year',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: fyOptions.map((fy) {
+                      return DropdownMenuItem(value: fy, child: Text(fy));
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedFy = val);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            side: const BorderSide(color: Color(0xFFE50914)),
+                            foregroundColor: const Color(0xFFE50914),
+                          ),
+                          icon: const Icon(Icons.picture_as_pdf_rounded),
+                          label: const Text('Preview / Print'),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            final ledgerData = await DatabaseHelper.instance
+                                .getCustomerLedgerData(customerId);
+                            if (!mounted) return;
+                            await CustomerLedgerPdfService.previewLedger(
+                              context,
+                              ledgerData: ledgerData,
+                              fyFilter: selectedFy,
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF25D366),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          icon: const Icon(Icons.share_rounded),
+                          label: const Text('Share PDF'),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            final ledgerData = await DatabaseHelper.instance
+                                .getCustomerLedgerData(customerId);
+                            await CustomerLedgerPdfService.shareLedgerPdf(
+                              ledgerData: ledgerData,
+                              fyFilter: selectedFy,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   // ============================================================
@@ -113,6 +294,25 @@ class _CustomerDetailsScreenState
     if (!mounted) return;
 
     await loadPaymentSummary();
+  }
+
+  // ============================================================
+  // SEND PAYMENT REMINDER
+  // ============================================================
+
+  Future<void> sendPaymentReminder() async {
+    if (outstanding <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pending balance for this customer.')),
+      );
+      return;
+    }
+
+    await PaymentReminderService.showReminderSheet(
+      context,
+      customer: _customerData,
+      pendingAmount: outstanding,
+    );
   }
 
   // ============================================================
@@ -162,6 +362,110 @@ class _CustomerDetailsScreenState
   // ============================================================
   // INFORMATION ROW
   // ============================================================
+
+  Widget _buildDscExpiryTile() {
+    final dscStr = _customerData['dsc_expiry_date']?.toString().trim() ?? '';
+    final dscDate = dscStr.isNotEmpty ? DateTime.tryParse(dscStr) : null;
+
+    final Color badgeColor;
+    final String statusText;
+    final IconData statusIcon;
+
+    if (dscDate == null) {
+      badgeColor = Colors.grey.shade600;
+      statusText = 'Not set (Tap to configure)';
+      statusIcon = Icons.add_circle_outline;
+    } else {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final dscDay = DateTime(dscDate.year, dscDate.month, dscDate.day);
+      final diff = dscDay.difference(today).inDays;
+      final formatted =
+          '${dscDate.day.toString().padLeft(2, '0')}-${dscDate.month.toString().padLeft(2, '0')}-${dscDate.year}';
+
+      if (dscDay.isBefore(today)) {
+        badgeColor = const Color(0xFFE50914);
+        statusText = 'Expired on $formatted';
+        statusIcon = Icons.error_outline_rounded;
+      } else if (diff <= 30) {
+        badgeColor = Colors.orange.shade800;
+        statusText = 'Expiring in $diff days ($formatted)';
+        statusIcon = Icons.warning_amber_rounded;
+      } else {
+        badgeColor = Colors.green.shade700;
+        statusText = 'Valid until $formatted';
+        statusIcon = Icons.check_circle_outline_rounded;
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: InkWell(
+        onTap: _updateDscExpiry,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: badgeColor.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: badgeColor.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  Icons.verified_user_outlined,
+                  size: 20,
+                  color: badgeColor,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'DSC Expiry Tracker',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Icon(statusIcon, size: 14, color: badgeColor),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            statusText,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: badgeColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.edit_outlined, size: 18, color: badgeColor),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget infoRow(
     IconData icon,
@@ -404,37 +708,39 @@ class _CustomerDetailsScreenState
   @override
   Widget build(BuildContext context) {
     final name =
-        (widget.customer['name'] ?? '')
+        (_customerData['name'] ??
+                _customerData['customer_name'] ??
+                '')
             .toString()
             .trim();
 
     final business =
-        (widget.customer['business_name'] ?? '')
+        (_customerData['business_name'] ?? '')
             .toString()
             .trim();
 
     final mobile =
-        (widget.customer['mobile'] ?? '')
+        (_customerData['mobile'] ?? '')
             .toString()
             .trim();
 
     final email =
-        (widget.customer['email'] ?? '')
+        (_customerData['email'] ?? '')
             .toString()
             .trim();
 
     final address =
-        (widget.customer['address'] ?? '')
+        (_customerData['address'] ?? '')
             .toString()
             .trim();
 
     final gstin =
-        (widget.customer['gstin'] ?? '')
+        (_customerData['gstin'] ?? '')
             .toString()
             .trim();
 
     final pan =
-        (widget.customer['pan'] ?? '')
+        (_customerData['pan'] ?? '')
             .toString()
             .trim();
 
@@ -486,6 +792,13 @@ class _CustomerDetailsScreenState
         ),
 
         actions: [
+          IconButton(
+            tooltip: 'Statement / Ledger PDF',
+            onPressed: _openLedgerOptions,
+            icon: const Icon(
+              Icons.picture_as_pdf_rounded,
+            ),
+          ),
           IconButton(
             tooltip: 'Refresh',
             onPressed:
@@ -707,6 +1020,8 @@ class _CustomerDetailsScreenState
                       'PAN',
                       pan,
                     ),
+
+                    _buildDscExpiryTile(),
                   ],
                 ),
               ),
@@ -1007,6 +1322,50 @@ class _CustomerDetailsScreenState
                         ),
                       ],
                     ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon:
+                          Icons.picture_as_pdf_rounded,
+                      title:
+                          'Statement of Account (Ledger PDF)',
+                      subtitle:
+                          'Formal client statement, print or share on WhatsApp',
+                      onTap:
+                          _openLedgerOptions,
+                      primary: false,
+                    ),
+
+                    if (outstanding > 0) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: sendPaymentReminder,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF25D366),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            elevation: 0,
+                          ),
+                          icon: const Icon(
+                            Icons.notifications_active_rounded,
+                            size: 18,
+                          ),
+                          label: const Text(
+                            'Send Reminder (WhatsApp / SMS)',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
 
                     const SizedBox(height: 14),
 

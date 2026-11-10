@@ -1,7 +1,9 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 
 class CreateInvoiceScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -46,6 +48,9 @@ class _CreateInvoiceScreenState
   // Default GST loaded from Invoice Settings
   double defaultGst = 18;
 
+  List<Map<String, String>> availableServices = [];
+  final preparedByController = TextEditingController();
+
   double subtotal = 0;
   double cgst = 0;
   double sgst = 0;
@@ -84,6 +89,16 @@ class _CreateInvoiceScreenState
   @override
   void initState() {
     super.initState();
+
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final staffName = widget.invoice?['prepared_by']?.toString() ??
+        (currentUser?.displayName != null &&
+                currentUser!.displayName!.isNotEmpty
+            ? currentUser.displayName!
+            : (currentUser?.email != null && currentUser!.email!.isNotEmpty
+                ? currentUser.email!.split('@').first
+                : 'Office Staff'));
+    preparedByController.text = staffName;
 
     if (isEditMode) {
       // EDIT MODE:
@@ -133,10 +148,23 @@ class _CreateInvoiceScreenState
       }
 
       // -------------------------------------------------
-      // DEFAULT GST TYPE
+      // DEFAULT GST TYPE & SMART INTERSTATE DETECTION
       // -------------------------------------------------
 
-      if (savedGstType == 'LOCAL' ||
+      final String custGstin =
+          (widget.customer['gstin'] ?? '').toString().trim().toUpperCase();
+
+      if (custGstin.length >= 2) {
+        final custStateCode = custGstin.substring(0, 2);
+        // Tamil Nadu GST code is 33. If from another state, auto-switch to INTERSTATE (IGST)
+        if (custStateCode != '33' && custStateCode != '00') {
+          gstType = 'INTERSTATE';
+        } else if (savedGstType == 'WITHOUT_GST') {
+          gstType = 'WITHOUT_GST';
+        } else {
+          gstType = 'LOCAL';
+        }
+      } else if (savedGstType == 'LOCAL' ||
           savedGstType == 'INTERSTATE' ||
           savedGstType == 'WITHOUT_GST') {
         gstType = savedGstType!;
@@ -153,6 +181,40 @@ class _CreateInvoiceScreenState
       } else {
         gstController.text =
             formatGst(defaultGst);
+      }
+
+      final savedServices = prefs.getStringList('consultancy_services');
+      if (savedServices != null && savedServices.isNotEmpty) {
+        availableServices = savedServices.map((str) {
+          if (str.contains('|')) {
+            final parts = str.split('|');
+            return {
+              'name': parts[0].trim(),
+              'sac': parts.length > 1 ? parts[1].trim() : '998233',
+            };
+          }
+          return {
+            'name': str.trim(),
+            'sac': _defaultSac(str.trim()),
+          };
+        }).toList();
+      } else {
+        availableServices = [
+          {'name': 'GST Monthly Filing (GSTR-1 & 3B)', 'sac': '998233'},
+          {'name': 'GST Registration', 'sac': '998233'},
+          {'name': 'GST Annual Return (GSTR-9 & 9C)', 'sac': '998233'},
+          {'name': 'Income Tax Return (ITR) Filing', 'sac': '998233'},
+          {'name': 'Accounting & Bookkeeping Services', 'sac': '998231'},
+          {'name': 'Tax Audit & Certification', 'sac': '998232'},
+          {'name': 'TDS / TCS Return Filing', 'sac': '998233'},
+          {'name': 'PAN & TAN Card Services', 'sac': '998239'},
+          {'name': 'EPF & ESI Monthly Compliance', 'sac': '998311'},
+          {'name': 'MSME / Udyam Registration', 'sac': '998319'},
+          {'name': 'Trademark & IP Registration', 'sac': '998399'},
+          {'name': 'Import Export Code (IEC)', 'sac': '998319'},
+          {'name': 'Company / LLP Incorporation & ROC', 'sac': '998211'},
+          {'name': 'Business & Financial Consultancy', 'sac': '998311'},
+        ];
       }
 
       if (!mounted) return;
@@ -172,6 +234,42 @@ class _CreateInvoiceScreenState
         calculateTotal();
       }
     }
+  }
+
+  String _defaultSac(String serviceName) {
+    final lower = serviceName.toLowerCase();
+    if (lower.contains('accounting') || lower.contains('bookkeeping')) {
+      return '998231';
+    } else if (lower.contains('audit')) {
+      return '998232';
+    } else if (lower.contains('gst') ||
+        lower.contains('income tax') ||
+        lower.contains('itr') ||
+        lower.contains('tds') ||
+        lower.contains('tcs') ||
+        lower.contains('tax')) {
+      return '998233';
+    } else if (lower.contains('pan') || lower.contains('tan')) {
+      return '998239';
+    } else if (lower.contains('epf') ||
+        lower.contains('esi') ||
+        lower.contains('consultancy') ||
+        lower.contains('advisory')) {
+      return '998311';
+    } else if (lower.contains('msme') ||
+        lower.contains('udyam') ||
+        lower.contains('iec') ||
+        lower.contains('import') ||
+        lower.contains('export')) {
+      return '998319';
+    } else if (lower.contains('trademark') || lower.contains('patent')) {
+      return '998399';
+    } else if (lower.contains('company') ||
+        lower.contains('llp') ||
+        lower.contains('roc')) {
+      return '998211';
+    }
+    return '998233';
   }
 
   // =====================================================
@@ -202,6 +300,7 @@ class _CreateInvoiceScreenState
     String rate = '',
     String sacCode = '',
   }) {
+    final effectiveSac = sacCode.isNotEmpty ? sacCode : _defaultSac(service);
     serviceItems.add({
       'service':
           TextEditingController(text: service),
@@ -210,7 +309,7 @@ class _CreateInvoiceScreenState
       'rate':
           TextEditingController(text: rate),
       'sac_code':
-          TextEditingController(text: sacCode),
+          TextEditingController(text: effectiveSac),
     });
 
     if (mounted) {
@@ -394,6 +493,95 @@ class _CreateInvoiceScreenState
         Colors.red,
       );
     }
+  }
+
+  // =====================================================
+  // SELECT FROM MASTER SERVICES
+  // =====================================================
+
+  void showServicePicker() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Select Service & SAC Code',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: darkBlack,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: availableServices.length,
+                  separatorBuilder: (context, index) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final item = availableServices[index];
+                    final sName = item['name'] ?? '';
+                    final sac = item['sac'] ?? '998233';
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      leading: CircleAvatar(
+                        backgroundColor: primaryRed.withValues(alpha: 0.1),
+                        child: const Icon(Icons.business_center_rounded, color: primaryRed, size: 20),
+                      ),
+                      title: Text(
+                        sName,
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          'SAC Code: $sac',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: primaryRed,
+                          ),
+                        ),
+                      ),
+                      trailing: const Icon(Icons.add_circle_outline_rounded, color: primaryRed),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        addServiceItem(
+                          service: sName,
+                          quantity: '1',
+                          sacCode: sac,
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   // =====================================================
@@ -813,6 +1001,10 @@ class _CreateInvoiceScreenState
 
         'payment_mode':
             widget.invoice?['payment_mode'],
+
+        'prepared_by': preparedByController.text.trim().isNotEmpty
+            ? preparedByController.text.trim()
+            : 'Office Staff',
       };
 
       // ===================================================
@@ -836,6 +1028,8 @@ class _CreateInvoiceScreenState
           invoice: invoiceData,
           items: items,
         );
+
+        FirestoreSyncService.instance.triggerBackgroundSync();
 
         if (!mounted) return;
 
@@ -882,6 +1076,8 @@ class _CreateInvoiceScreenState
         invoice: invoiceData,
         items: items,
       );
+
+      FirestoreSyncService.instance.triggerBackgroundSync();
 
       if (!mounted) return;
 
@@ -1297,7 +1493,10 @@ class _CreateInvoiceScreenState
                 !isSaving,
             textCapitalization:
                 TextCapitalization.sentences,
-            onChanged: (_) {
+            onChanged: (text) {
+              if (sacCode.text.trim().isEmpty && text.trim().isNotEmpty) {
+                sacCode.text = _defaultSac(text);
+              }
               setState(() {});
               calculateTotal();
             },
@@ -1365,7 +1564,7 @@ class _CreateInvoiceScreenState
             textCapitalization: TextCapitalization.characters,
             decoration: InputDecoration(
               labelText: 'SAC Code',
-              hintText: 'Enter service SAC code',
+              hintText: 'Enter service SAC code (e.g. 998233)',
               prefixIcon: const Icon(
                 Icons.qr_code_2_rounded,
                 color: primaryRed,
@@ -1376,6 +1575,36 @@ class _CreateInvoiceScreenState
                 borderRadius: BorderRadius.circular(14),
               ),
             ),
+          ),
+
+          const SizedBox(height: 6),
+
+          // Common SAC Quick Select Chips
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              _sacChip('998233 (Tax)', () {
+                sacCode.text = '998233';
+                setState(() {});
+              }),
+              _sacChip('998231 (Accounts)', () {
+                sacCode.text = '998231';
+                setState(() {});
+              }),
+              _sacChip('998232 (Audit)', () {
+                sacCode.text = '998232';
+                setState(() {});
+              }),
+              _sacChip('998311 (Consultancy)', () {
+                sacCode.text = '998311';
+                setState(() {});
+              }),
+              _sacChip('998319 (Business Support)', () {
+                sacCode.text = '998319';
+                setState(() {});
+              }),
+            ],
           ),
 
           const SizedBox(height: 12),
@@ -1891,6 +2120,19 @@ class _CreateInvoiceScreenState
                         ),
                       ),
 
+                      ElevatedButton.icon(
+                        onPressed: isSaving ? null : showServicePicker,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: primaryRed,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.list_alt_rounded, size: 18),
+                        label: const Text('Pick Service', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                      const SizedBox(width: 8),
                       OutlinedButton.icon(
                         onPressed:
                             isSaving
@@ -2235,6 +2477,45 @@ class _CreateInvoiceScreenState
                     ),
                   ),
 
+                  const SizedBox(height: 16),
+
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.badge_outlined,
+                            color: primaryRed, size: 20),
+                        const SizedBox(width: 10),
+                        const Text(
+                          'Prepared by:',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: Colors.grey),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: preparedByController,
+                            decoration: const InputDecoration(
+                              hintText: 'Staff Name / Signature',
+                              border: InputBorder.none,
+                              isDense: true,
+                            ),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
                   const SizedBox(height: 25),
 
                   // =================================================
@@ -2311,6 +2592,29 @@ class _CreateInvoiceScreenState
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _sacChip(String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: isSaving ? null : onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: primaryRed.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: primaryRed.withValues(alpha: 0.2)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: primaryRed,
+          ),
+        ),
+      ),
     );
   }
 }

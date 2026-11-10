@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import 'create_invoice_screen.dart';
 import 'invoice_details_screen.dart';
+import '../services/firestore_sync_service.dart';
 
 class InvoiceListScreen extends StatefulWidget {
   const InvoiceListScreen({super.key});
@@ -29,10 +30,19 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     searchController.addListener(() {
       searchInvoices(searchController.text);
     });
+
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) {
+      loadInvoices();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSync);
     searchController.dispose();
     super.dispose();
   }
@@ -243,6 +253,8 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
     try {
       await DatabaseHelper.instance.deleteInvoice(invoiceId);
+
+      FirestoreSyncService.instance.triggerBackgroundSync();
 
       if (!mounted) return;
 

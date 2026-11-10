@@ -36,10 +36,7 @@ class DefaultFirebaseOptions {
           'you can reconfigure this by running the FlutterFire CLI again.',
         );
       case TargetPlatform.windows:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for windows - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return windows;
       case TargetPlatform.linux:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for linux - '
@@ -55,6 +52,14 @@ class DefaultFirebaseOptions {
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyCIO0ciJqCHP7T1iArmkAyRjXtLFTBWdZM',
     appId: '1:902344702971:android:10b5d72e4aa91e477a295e',
+    messagingSenderId: '902344702971',
+    projectId: 'ps-tax-consultancy-210bf',
+    storageBucket: 'ps-tax-consultancy-210bf.firebasestorage.app',
+  );
+
+  static const FirebaseOptions windows = FirebaseOptions(
+    apiKey: 'AIzaSyCIO0ciJqCHP7T1iArmkAyRjXtLFTBWdZM',
+    appId: '1:902344702971:web:10b5d72e4aa91e477a295e',
     messagingSenderId: '902344702971',
     projectId: 'ps-tax-consultancy-210bf',
     storageBucket: 'ps-tax-consultancy-210bf.firebasestorage.app',

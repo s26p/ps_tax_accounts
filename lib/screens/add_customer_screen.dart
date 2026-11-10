@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
+import '../services/gst_lookup_service.dart';
 
 class AddCustomerScreen extends StatefulWidget {
   final Map<String, dynamic>? customer;
@@ -34,8 +36,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   final addressController = TextEditingController();
   final gstinController = TextEditingController();
   final panController = TextEditingController();
+  DateTime? _dscExpiryDate;
 
   bool isSaving = false;
+  bool _isFetchingGst = false;
+  GstDetails? _gstDetails;
 
   // ==========================================================
   // INIT
@@ -44,6 +49,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   @override
   void initState() {
     super.initState();
+
+    gstinController.addListener(_handleGstinInput);
 
     if (widget.customer != null) {
       final customer = widget.customer!;
@@ -68,6 +75,15 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
       panController.text =
           customer['pan']?.toString() ?? '';
+
+      final dscStr = customer['dsc_expiry_date']?.toString();
+      if (dscStr != null && dscStr.isNotEmpty) {
+        _dscExpiryDate = DateTime.tryParse(dscStr);
+      }
+    }
+
+    if (gstinController.text.trim().length >= 15) {
+      _gstDetails = GstLookupService.parseOffline(gstinController.text);
     }
   }
 
@@ -77,6 +93,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
   @override
   void dispose() {
+    gstinController.removeListener(_handleGstinInput);
+
     nameController.dispose();
     businessController.dispose();
     mobileController.dispose();
@@ -86,6 +104,356 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     panController.dispose();
 
     super.dispose();
+  }
+
+  // ==========================================================
+  // GST AUTO-FILL LOGIC
+  // ==========================================================
+
+  void _handleGstinInput() {
+    final clean = GstLookupService.cleanGstin(gstinController.text);
+    if (clean.length == 15) {
+      final offline = GstLookupService.parseOffline(clean);
+      if (panController.text.trim().isEmpty) {
+        panController.text = offline.pan;
+      }
+      if (_gstDetails == null || _gstDetails!.gstin != clean) {
+        setState(() {
+          _gstDetails = offline;
+        });
+      }
+    } else if (_gstDetails != null && clean.length < 15) {
+      setState(() {
+        _gstDetails = null;
+      });
+    }
+  }
+
+  Future<void> _fetchGstDetails() async {
+    final clean = GstLookupService.cleanGstin(gstinController.text);
+    if (clean.length != 15) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Please enter a valid 15-digit GSTIN (15 இலக்க GSTIN எண்ணை உள்ளிடவும்)',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isFetchingGst = true;
+    });
+
+    final result = await GstLookupService.fetchGstDetails(clean);
+
+    if (!mounted) return;
+
+    setState(() {
+      _isFetchingGst = false;
+      _gstDetails = result;
+    });
+
+    if (result.isOnlineVerified) {
+      if (result.pan.isNotEmpty) {
+        panController.text = result.pan;
+      }
+      if (result.tradeName.isNotEmpty) {
+        businessController.text = result.tradeName;
+      }
+      if (result.legalName.isNotEmpty) {
+        nameController.text = result.legalName;
+      } else if (result.tradeName.isNotEmpty && nameController.text.trim().isEmpty) {
+        nameController.text = result.tradeName;
+      }
+      if (businessController.text.trim().isEmpty && result.legalName.isNotEmpty) {
+        businessController.text = result.legalName;
+      }
+      if (result.address.isNotEmpty) {
+        addressController.text = result.address;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('✅ GST Verified: ${result.displayName} (${result.status})'),
+          backgroundColor: Colors.green.shade700,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } else {
+      if (result.pan.isNotEmpty) {
+        panController.text = result.pan;
+      }
+      if (addressController.text.trim().isEmpty && result.state.isNotEmpty) {
+        addressController.text = '${result.state}, India';
+      }
+
+      final savedKey = await GstLookupService.getSavedApiKey();
+      if (!mounted) return;
+
+      if (savedKey == null || savedKey.isEmpty) {
+        _showGstApiKeyDialog(result);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.message ?? 'Could not fetch GST details online.'),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showGstApiKeyDialog(GstDetails details) async {
+    final keyController = TextEditingController();
+    final clientIdController = TextEditingController();
+
+    final currentKey = await GstLookupService.getSavedApiKey();
+    final currentProvider = await GstLookupService.getSavedProvider();
+    final currentClientId = await GstLookupService.getSavedClientId();
+
+    if (!mounted) return;
+
+    if (currentKey != null) keyController.text = currentKey;
+    if (currentClientId != null) clientIdController.text = currentClientId;
+
+    String selectedProvider = currentProvider;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        bool isDialogSaving = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.key_rounded,
+                      color: Color(0xFFE50914),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'GST API Provider & Key',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'GSTIN: ${details.gstin}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            'State: ${details.state}  •  PAN: ${details.pan}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    const Text(
+                      'Select API Provider (வழங்குநர் தேர்வு):',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedProvider,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: GstLookupService.providerGstinApi,
+                          child: Text(
+                            'gstinapi.in (75 Free Credits - பரிந்துரை)',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: GstLookupService.providerGstinCheck,
+                          child: Text(
+                            'gstincheck.co.in',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: GstLookupService.providerMastersIndia,
+                          child: Text(
+                            'Masters India (Token + Client ID)',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() => selectedProvider = val);
+                        }
+                      },
+                    ),
+
+                    const SizedBox(height: 14),
+                    Text(
+                      selectedProvider == GstLookupService.providerMastersIndia
+                          ? 'Masters India Access Token (Bearer):'
+                          : selectedProvider == GstLookupService.providerGstinApi
+                              ? 'gstinapi.in API Key (starts with gak_...):'
+                              : 'gstincheck.co.in API Key:',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: keyController,
+                      decoration: InputDecoration(
+                        hintText: selectedProvider == GstLookupService.providerGstinApi
+                            ? 'gak_your_api_key_here'
+                            : 'Enter API Key / Token',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                      ),
+                    ),
+
+                    if (selectedProvider == GstLookupService.providerMastersIndia) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Masters India Client ID:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: clientIdController,
+                        decoration: InputDecoration(
+                          hintText: 'Enter Client ID',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 10),
+                    Text(
+                      selectedProvider == GstLookupService.providerGstinApi
+                          ? '💡 gstinapi.in தளத்தில் இலவசமாகப் பதிவு செய்து (No credit card) 75 நிரந்தர free credits பெறலாம்.'
+                          : selectedProvider == GstLookupService.providerGstinCheck
+                              ? '💡 sheet.gstincheck.co.in தளத்தின் API Key மட்டுமே இங்கு வேலை செய்யும்.'
+                              : '💡 Masters India தளத்தின் Bearer Token மற்றும் Client ID தேவை.',
+                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    // Apply offline details right away
+                    if (details.pan.isNotEmpty) panController.text = details.pan;
+                    if (addressController.text.trim().isEmpty && details.state.isNotEmpty) {
+                      addressController.text = '${details.state}, India';
+                    }
+                    Navigator.pop(ctx);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          '✅ PAN (${details.pan}) & State (${details.state}) நிரப்பப்பட்டது',
+                        ),
+                        backgroundColor: Colors.teal.shade700,
+                      ),
+                    );
+                  },
+                  child: const Text('Use Offline PAN'),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFE50914),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: isDialogSaving
+                      ? null
+                      : () async {
+                          final key = keyController.text.trim();
+                          if (key.isEmpty) return;
+                          setDialogState(() => isDialogSaving = true);
+                          await GstLookupService.saveApiKey(key);
+                          await GstLookupService.saveProvider(selectedProvider);
+                          await GstLookupService.saveClientId(
+                            clientIdController.text.trim(),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          _fetchGstDetails();
+                        },
+                  child: const Text('Save & Fetch'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   // ==========================================================
@@ -133,6 +501,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       'address': addressController.text.trim(),
       'gstin': gstinController.text.trim().toUpperCase(),
       'pan': panController.text.trim().toUpperCase(),
+      'dsc_expiry_date':
+          _dscExpiryDate?.toIso8601String().split('T').first,
     };
 
     try {
@@ -154,6 +524,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           customer,
         );
 
+        FirestoreSyncService.instance.triggerBackgroundSync();
+
         if (!mounted) return;
 
         ScaffoldMessenger.of(context).showSnackBar(
@@ -174,6 +546,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
       else {
         await db.insertCustomer(customer);
+
+        FirestoreSyncService.instance.triggerBackgroundSync();
 
         if (!mounted) return;
 
@@ -218,6 +592,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     TextInputType? keyboardType,
     int maxLines = 1,
     bool textCapitalization = false,
+    Widget? suffix,
+    Widget? suffixIcon,
+    String? helperText,
+    ValueChanged<String>? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 15),
@@ -228,12 +606,16 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         textCapitalization: textCapitalization
             ? TextCapitalization.characters
             : TextCapitalization.none,
+        onChanged: onChanged,
         decoration: InputDecoration(
           labelText: label,
+          helperText: helperText,
           prefixIcon: Icon(
             icon,
             color: Colors.red.shade700,
           ),
+          suffix: suffix,
+          suffixIcon: suffixIcon,
           filled: true,
           fillColor: Colors.white,
           border: OutlineInputBorder(
@@ -256,6 +638,188 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildGstDetailsCard() {
+    final d = _gstDetails!;
+    final isOnline = d.isOnlineVerified;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 15),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isOnline ? Colors.green.shade400 : Colors.red.shade200,
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isOnline ? Icons.verified_rounded : Icons.info_outline_rounded,
+                color: isOnline ? Colors.green.shade600 : const Color(0xFFE50914),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isOnline
+                      ? 'GST Verified (${d.status.isNotEmpty ? d.status : "ACTIVE"})'
+                      : 'GST Detected (${d.state})',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: isOnline ? Colors.green.shade800 : const Color(0xFF111111),
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.key_rounded, size: 18, color: Colors.grey),
+                tooltip: 'Configure GST API Key',
+                onPressed: () => _showGstApiKeyDialog(d),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'State: ${d.state} (${d.stateCode})  •  PAN: ${d.pan}',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF222222),
+            ),
+          ),
+          if (d.constitution.isNotEmpty)
+            Text(
+              'Entity: ${d.constitution}',
+              style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+            ),
+          if (isOnline && d.tradeName.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Trade: ${d.tradeName}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Colors.green.shade900,
+              ),
+            ),
+          ],
+          if (!isOnline && d.message != null && d.message!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade50,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.orange.shade200),
+              ),
+              child: Text(
+                d.message!,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.orange.shade900,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+          if (!isOnline) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: SizedBox(
+                    height: 38,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFE50914),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        elevation: 0,
+                      ),
+                      onPressed: _isFetchingGst ? null : _fetchGstDetails,
+                      icon: _isFetchingGst
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.cloud_download_outlined, size: 16),
+                      label: Text(
+                        _isFetchingGst ? 'Fetching...' : 'Fetch Online Details',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 38,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF111111),
+                        side: BorderSide(color: Colors.grey.shade400),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () {
+                        if (d.pan.isNotEmpty) panController.text = d.pan;
+                        if (addressController.text.trim().isEmpty && d.state.isNotEmpty) {
+                          addressController.text = '${d.state}, India';
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '✅ ஆஃப்லைன் PAN (${d.pan}) & State (${d.state}) நிரப்பப்பட்டது',
+                            ),
+                            backgroundColor: Colors.teal.shade700,
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.flash_on_rounded, size: 16, color: Colors.amber),
+                      label: const Text(
+                        'Apply Offline',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -380,16 +944,114 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               ),
             ),
 
-            const SizedBox(height: 22),
+            const SizedBox(height: 18),
 
             // =================================================
-            // BASIC INFORMATION
+            // GST AUTO-FILL & TAX SECTION
             // =================================================
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE50914).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.flash_on_rounded,
+                          color: Color(0xFFE50914),
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'GST Auto-Fetch (விரைவுப் பதிவு)',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF111111),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'GST API Key Settings',
+                        icon: const Icon(Icons.key_rounded, size: 18, color: Colors.grey),
+                        onPressed: () {
+                          final dummy = _gstDetails ??
+                              GstLookupService.parseOffline(gstinController.text);
+                          _showGstApiKeyDialog(dummy);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'வாடிக்கையாளரின் GSTIN பதிவு செய்தவுடன் பெயர், PAN மற்றும் முகவரி தானாகவே வரும்.',
+                    style: TextStyle(fontSize: 11.5, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  inputField(
+                    label: 'GSTIN (15 Digits)',
+                    icon: Icons.receipt_long_outlined,
+                    controller: gstinController,
+                    textCapitalization: true,
+                    suffixIcon: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: gstinController.text.trim().length >= 15
+                          ? TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFFE50914),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                              ),
+                              onPressed: _isFetchingGst ? null : _fetchGstDetails,
+                              icon: _isFetchingGst
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Color(0xFFE50914),
+                                      ),
+                                    )
+                                  : const Icon(Icons.search_rounded, size: 18),
+                              label: Text(_isFetchingGst ? 'Fetching...' : 'Fetch'),
+                            )
+                          : null,
+                    ),
+                  ),
+                  if (_gstDetails != null && _gstDetails!.gstin.length >= 15) ...[
+                    _buildGstDetailsCard(),
+                  ],
+                  inputField(
+                    label: 'PAN (Auto-filled from GSTIN)',
+                    icon: Icons.badge_outlined,
+                    controller: panController,
+                    textCapitalization: true,
+                  ),
+                ],
+              ),
+            ),
 
+            const SizedBox(height: 20),
+
+            // =================================================
+            // BASIC / CONTACT INFORMATION
+            // =================================================
             const Text(
-              'Basic Information',
+              'Customer & Contact Information',
               style: TextStyle(
-                fontSize: 19,
+                fontSize: 18,
                 fontWeight: FontWeight.bold,
                 color: Color(0xFF111111),
               ),
@@ -398,7 +1060,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             const SizedBox(height: 12),
 
             inputField(
-              label: 'Customer Name *',
+              label: 'Customer / Proprietor Name *',
               icon: Icons.person_outline_rounded,
               controller: nameController,
             ),
@@ -413,16 +1075,14 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               label: 'Mobile Number *',
               icon: Icons.phone_outlined,
               controller: mobileController,
-              keyboardType:
-                  TextInputType.phone,
+              keyboardType: TextInputType.phone,
             ),
 
             inputField(
               label: 'Email Address',
               icon: Icons.email_outlined,
               controller: emailController,
-              keyboardType:
-                  TextInputType.emailAddress,
+              keyboardType: TextInputType.emailAddress,
             ),
 
             inputField(
@@ -434,33 +1094,56 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
             const SizedBox(height: 8),
 
-            // =================================================
-            // TAX DETAILS
-            // =================================================
-
-            const Text(
-              'Tax Information',
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF111111),
+            Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.grey.shade300),
               ),
-            ),
-
-            const SizedBox(height: 12),
-
-            inputField(
-              label: 'GSTIN',
-              icon: Icons.receipt_long_outlined,
-              controller: gstinController,
-              textCapitalization: true,
-            ),
-
-            inputField(
-              label: 'PAN',
-              icon: Icons.badge_outlined,
-              controller: panController,
-              textCapitalization: true,
+              child: ListTile(
+                leading: const Icon(
+                  Icons.verified_user_outlined,
+                  color: Color(0xFFE50914),
+                ),
+                title: Text(
+                  _dscExpiryDate != null
+                      ? 'DSC Expiry: ${_dscExpiryDate!.day.toString().padLeft(2, '0')}-${_dscExpiryDate!.month.toString().padLeft(2, '0')}-${_dscExpiryDate!.year}'
+                      : 'DSC Expiry Date (Optional)',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: _dscExpiryDate != null
+                        ? const Color(0xFF111111)
+                        : Colors.grey.shade600,
+                    fontWeight: _dscExpiryDate != null
+                        ? FontWeight.w600
+                        : FontWeight.normal,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Digital Signature Certificate renewal tracker',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                trailing: _dscExpiryDate != null
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 20),
+                        onPressed: () => setState(() => _dscExpiryDate = null),
+                      )
+                    : const Icon(Icons.calendar_month, color: Colors.grey),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _dscExpiryDate ?? DateTime.now(),
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2040),
+                    helpText: 'Select DSC Expiry Date',
+                  );
+                  if (!mounted) return;
+                  if (picked != null) {
+                    setState(() => _dscExpiryDate = picked);
+                  }
+                },
+              ),
             ),
 
             const SizedBox(height: 8),

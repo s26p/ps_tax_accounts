@@ -124,9 +124,12 @@ class InvoicePdfService {
 
     final bankName = safeText(preferences.getString('bank_name'));
 
-    final bankAccountHolder = safeText(
+    final savedAccountHolder = safeText(
       preferences.getString('bank_account_holder'),
     );
+    final bankAccountHolder = savedAccountHolder.isNotEmpty
+        ? savedAccountHolder
+        : (businessName.isNotEmpty ? businessName : 'PS TAX CONSULTANCY');
 
     final savedBankAccountNumber = safeText(
       preferences.getString('bank_account_number'),
@@ -562,6 +565,7 @@ class InvoicePdfService {
                       bankBranch: bankBranch,
                       swiftCode: swiftCode,
                       upiId: upiId,
+                      invoiceTotal: total,
                       boldFont: boldFont,
                       regularFont: regularFont,
                     ),
@@ -648,6 +652,7 @@ class InvoicePdfService {
               _buildSignature(
                 businessName: businessName,
                 ownerName: ownerName,
+                preparedBy: invoice['prepared_by']?.toString(),
                 signatureImage: signatureImage,
                 boldFont: boldFont,
                 regularFont: regularFont,
@@ -1355,11 +1360,14 @@ class InvoicePdfService {
         item['details'],
       ]);
 
-      final sacCode = firstNonEmpty([
+      var sacCode = firstNonEmpty([
         item['sac_code'],
         item['sac'],
         item['sacCode'],
       ]);
+      if (sacCode.isEmpty) {
+        sacCode = '998233';
+      }
 
       final itemQuantity = toDouble(item['quantity']);
 
@@ -1524,6 +1532,7 @@ class InvoicePdfService {
     required String bankBranch,
     required String swiftCode,
     required String upiId,
+    double invoiceTotal = 0.0,
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
@@ -1539,53 +1548,90 @@ class InvoicePdfService {
       return pw.Container(height: 95);
     }
 
+    // Build standard UPI payment URI if UPI ID is present
+    final upiUri = upiId.isNotEmpty
+        ? 'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(businessName.isNotEmpty ? businessName : "PS Tax Consultancy")}&am=${invoiceTotal > 0 ? invoiceTotal.toStringAsFixed(2) : ""}&cu=INR'
+        : '';
+
     return pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.fromLTRB(9, 7, 9, 7),
       decoration: pw.BoxDecoration(
         border: pw.Border.all(color: lightGrey, width: 0.7),
       ),
-      child: pw.Column(
+      child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Text(
-            'CORPORATE WIRE REMITTANCE INSTRUCTIONS',
-            style: pw.TextStyle(
-              font: boldFont,
-              fontSize: 7.2,
-              color: black,
-              letterSpacing: 0.25,
+          pw.Expanded(
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  'CORPORATE WIRE REMITTANCE INSTRUCTIONS',
+                  style: pw.TextStyle(
+                    font: boldFont,
+                    fontSize: 7.2,
+                    color: black,
+                    letterSpacing: 0.25,
+                  ),
+                ),
+                pw.SizedBox(height: 3),
+                pw.Container(height: 1.2, width: 145, color: red),
+                pw.SizedBox(height: 5),
+                if ((accountTitle.isNotEmpty ? accountTitle : businessName)
+                    .isNotEmpty)
+                  _bankLine(
+                    'Account Title',
+                    accountTitle.isNotEmpty ? accountTitle : businessName,
+                    boldFont,
+                    regularFont,
+                  ),
+                if (bankName.isNotEmpty)
+                  _bankLine('Bank', bankName, boldFont, regularFont),
+                if (accountNumber.isNotEmpty)
+                  _bankLine('Account Number', accountNumber, boldFont, regularFont),
+                if (ifscCode.isNotEmpty || bankBranch.isNotEmpty)
+                  _bankLine(
+                    'IFSC / Branch',
+                    _combineIfscBranch(ifscCode, bankBranch),
+                    boldFont,
+                    regularFont,
+                  ),
+                if (swiftCode.isNotEmpty || upiId.isNotEmpty)
+                  _bankLine(
+                    'SWIFT / UPI',
+                    _combineSwiftUpi(swiftCode, upiId),
+                    boldFont,
+                    regularFont,
+                  ),
+              ],
             ),
           ),
-          pw.SizedBox(height: 3),
-          pw.Container(height: 1.2, width: 145, color: red),
-          pw.SizedBox(height: 5),
-          if ((accountTitle.isNotEmpty ? accountTitle : businessName)
-              .isNotEmpty)
-            _bankLine(
-              'Account Title',
-              accountTitle.isNotEmpty ? accountTitle : businessName,
-              boldFont,
-              regularFont,
+          if (upiUri.isNotEmpty) ...[
+            pw.SizedBox(width: 8),
+            pw.Column(
+              children: [
+                pw.Container(
+                  width: 58,
+                  height: 58,
+                  child: pw.BarcodeWidget(
+                    barcode: pw.Barcode.qrCode(),
+                    data: upiUri,
+                    drawText: false,
+                  ),
+                ),
+                pw.SizedBox(height: 2),
+                pw.Text(
+                  'Scan to Pay',
+                  style: pw.TextStyle(
+                    font: boldFont,
+                    fontSize: 6,
+                    color: darkGrey,
+                  ),
+                ),
+              ],
             ),
-          if (bankName.isNotEmpty)
-            _bankLine('Bank', bankName, boldFont, regularFont),
-          if (accountNumber.isNotEmpty)
-            _bankLine('Account Number', accountNumber, boldFont, regularFont),
-          if (ifscCode.isNotEmpty || bankBranch.isNotEmpty)
-            _bankLine(
-              'IFSC / Branch',
-              _combineIfscBranch(ifscCode, bankBranch),
-              boldFont,
-              regularFont,
-            ),
-          if (swiftCode.isNotEmpty || upiId.isNotEmpty)
-            _bankLine(
-              'SWIFT / UPI',
-              _combineSwiftUpi(swiftCode, upiId),
-              boldFont,
-              regularFont,
-            ),
+          ],
         ],
       ),
     );
@@ -1763,6 +1809,7 @@ class InvoicePdfService {
   static pw.Widget _buildSignature({
     required String businessName,
     required String ownerName,
+    String? preparedBy,
     required pw.Font boldFont,
     required pw.Font regularFont,
     required pw.MemoryImage? signatureImage,
@@ -1818,6 +1865,18 @@ class InvoicePdfService {
                     color: grey,
                   ),
                 ),
+              if (preparedBy != null && preparedBy.trim().isNotEmpty) ...[
+                pw.SizedBox(height: 2),
+                pw.Text(
+                  'Prepared by: $preparedBy',
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                    font: regularFont,
+                    fontSize: 5.2,
+                    color: darkGrey,
+                  ),
+                ),
+              ],
             ],
           ),
         ),

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/payment_reminder_service.dart';
 import 'add_customer_screen.dart';
 import 'create_invoice_screen.dart';
+import 'customer_details_screen.dart';
+import '../services/firestore_sync_service.dart';
 
 class CustomerListScreen extends StatefulWidget {
   const CustomerListScreen({super.key});
@@ -15,12 +18,54 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   final DatabaseHelper db = DatabaseHelper.instance;
 
   List<Map<String, dynamic>> customers = [];
+  List<Map<String, dynamic>> filteredCustomers = [];
+  Map<int, double> customerBalances = {};
   bool isLoading = true;
+  final TextEditingController searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     loadCustomers();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) {
+      loadCustomers();
+    }
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSync);
+    searchController.dispose();
+    super.dispose();
+  }
+
+  void filterCustomers(String query) {
+    if (query.trim().isEmpty) {
+      setState(() {
+        filteredCustomers = customers;
+      });
+      return;
+    }
+
+    final lower = query.toLowerCase();
+    setState(() {
+      filteredCustomers = customers.where((c) {
+        final name = (c['name'] ?? '').toString().toLowerCase();
+        final bName = (c['business_name'] ?? '').toString().toLowerCase();
+        final mobile = (c['mobile'] ?? '').toString().toLowerCase();
+        final gstin = (c['gstin'] ?? '').toString().toLowerCase();
+        final pan = (c['pan'] ?? '').toString().toLowerCase();
+        return name.contains(lower) ||
+            bName.contains(lower) ||
+            mobile.contains(lower) ||
+            gstin.contains(lower) ||
+            pan.contains(lower);
+      }).toList();
+    });
   }
 
   Future<void> loadCustomers() async {
@@ -31,12 +76,22 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     try {
       final data = await db.getCustomers();
 
+      final balances = <int, double>{};
+      for (final c in data) {
+        final id = (c['id'] as num?)?.toInt() ?? 0;
+        if (id > 0) {
+          balances[id] = await db.getCustomerOutstanding(id);
+        }
+      }
+
       if (!mounted) return;
 
       setState(() {
         customers = data;
+        customerBalances = balances;
         isLoading = false;
       });
+      filterCustomers(searchController.text);
     } catch (e) {
       if (!mounted) return;
 
@@ -137,6 +192,8 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
             : int.parse(customerId.toString()),
       );
 
+      FirestoreSyncService.instance.triggerBackgroundSync();
+
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -176,6 +233,27 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     await loadCustomers();
   }
 
+  Future<void> _sendCustomerReminder(Map<String, dynamic> customer) async {
+    final id = (customer['id'] as num).toInt();
+    final due = await DatabaseHelper.instance.getCustomerOutstanding(id);
+    if (!mounted) return;
+
+    if (due <= 0.009) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This customer has no outstanding balance.'),
+        ),
+      );
+      return;
+    }
+
+    await PaymentReminderService.showReminderSheet(
+      context,
+      customer: customer,
+      pendingAmount: due,
+    );
+  }
+
   Widget customerCard(
     Map<String, dynamic> customer,
   ) {
@@ -197,22 +275,36 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
         customer['pan']?.toString() ?? '';
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade200),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(15),
-        child: Column(
-          children: [
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CustomerDetailsScreen(customer: customer),
+              ),
+            );
+            loadCustomers();
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -288,6 +380,57 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           ],
                         ),
                       ],
+
+                      Builder(
+                        builder: (context) {
+                          final int cId = (customer['id'] as num?)?.toInt() ?? 0;
+                          final double due = customerBalances[cId] ?? 0.0;
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: due > 0 ? Colors.red.shade50 : Colors.green.shade50,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: due > 0 ? Colors.red.shade200 : Colors.green.shade200,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    due > 0 ? 'Due: ₹${due.toStringAsFixed(2)}' : 'No Dues (Cleared)',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: due > 0 ? const Color(0xFFE50914) : Colors.green.shade700,
+                                    ),
+                                  ),
+                                ),
+                                if (gstin.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blue.shade50,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: Colors.blue.shade200),
+                                    ),
+                                    child: Text(
+                                      'GST: $gstin',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.blue.shade800,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -304,9 +447,25 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                       confirmDeleteCustomer(customer);
                     } else if (value == 'invoice') {
                       createInvoice(customer);
+                    } else if (value == 'reminder') {
+                      _sendCustomerReminder(customer);
                     }
                   },
                   itemBuilder: (context) => const [
+                    PopupMenuItem<String>(
+                      value: 'reminder',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.notifications_active_outlined,
+                            size: 20,
+                            color: Color(0xFF0288D1),
+                          ),
+                          SizedBox(width: 10),
+                          Text('Payment Reminder'),
+                        ],
+                      ),
+                    ),
                     PopupMenuItem<String>(
                       value: 'edit',
                       child: Row(
@@ -443,6 +602,23 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
                 IconButton(
                   onPressed: () {
+                    _sendCustomerReminder(customer);
+                  },
+                  tooltip: 'Send Payment Reminder',
+                  style: IconButton.styleFrom(
+                    backgroundColor:
+                        const Color(0xFF0288D1).withValues(alpha: 0.1),
+                  ),
+                  icon: const Icon(
+                    Icons.notifications_active_outlined,
+                    color: Color(0xFF0288D1),
+                  ),
+                ),
+
+                const SizedBox(width: 8),
+
+                IconButton(
+                  onPressed: () {
                     confirmDeleteCustomer(customer);
                   },
                   tooltip: 'Delete',
@@ -460,7 +636,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           ],
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 
   Widget _infoItem(
@@ -589,23 +767,69 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     ),
                   ),
                 )
-              : RefreshIndicator(
-                  color: const Color(0xFFE50914),
-                  onRefresh: loadCustomers,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(
-                      16,
-                      16,
-                      16,
-                      100,
+              : Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: TextField(
+                        controller: searchController,
+                        onChanged: filterCustomers,
+                        decoration: InputDecoration(
+                          hintText: 'Search by name, business, phone, GST, PAN...',
+                          prefixIcon: const Icon(Icons.search, color: Colors.grey),
+                          suffixIcon: searchController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear, size: 20),
+                                  onPressed: () {
+                                    searchController.clear();
+                                    filterCustomers('');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
                     ),
-                    itemCount: customers.length,
-                    itemBuilder: (context, index) {
-                      return customerCard(
-                        customers[index],
-                      );
-                    },
-                  ),
+                    Expanded(
+                      child: filteredCustomers.isEmpty
+                          ? Center(
+                              child: Text(
+                                'No matching customers found',
+                                style: TextStyle(
+                                  color: Colors.grey.shade600,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            )
+                          : RefreshIndicator(
+                              color: const Color(0xFFE50914),
+                              onRefresh: loadCustomers,
+                              child: ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  8,
+                                  16,
+                                  100,
+                                ),
+                                itemCount: filteredCustomers.length,
+                                itemBuilder: (context, index) {
+                                  return customerCard(
+                                    filteredCustomers[index],
+                                  );
+                                },
+                              ),
+                            ),
+                    ),
+                  ],
                 ),
 
       floatingActionButton: FloatingActionButton.extended(

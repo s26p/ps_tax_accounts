@@ -1,0 +1,512 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class PaymentReminderService {
+  /// Builds the complete payment reminder text including office bank details and UPI ID.
+  static Future<String> buildReminderMessage({
+    required Map<String, dynamic> customer,
+    required double pendingAmount,
+    String? invoiceNumber,
+    String? invoiceDate,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final businessName =
+        prefs.getString('business_name') ?? 'PS TAX CONSULTANCY';
+    final businessPhone = prefs.getString('business_phone') ??
+        prefs.getString('business_mobile') ??
+        '7339533148 / 7010309360';
+    final businessEmail = prefs.getString('business_email') ??
+        'pskumarconsultant@gmail.com';
+
+    // Bank Details
+    final bankName =
+        prefs.getString('bank_name') ?? 'STATE BANK OF INDIA';
+    final bankHolder =
+        prefs.getString('bank_account_holder') ?? businessName;
+    final bankAcc = prefs.getString('bank_account_number') ??
+        prefs.getString('account_number') ??
+        '';
+    final bankIfsc = prefs.getString('bank_ifsc') ??
+        prefs.getString('ifsc_code') ??
+        '';
+    final bankBranch = prefs.getString('bank_branch') ??
+        prefs.getString('branch') ??
+        '';
+    final upiId = prefs.getString('bank_upi') ??
+        prefs.getString('upi_id') ??
+        '';
+
+    final name = (customer['name'] ?? customer['customer_name'] ?? 'Sir/Madam')
+        .toString();
+    final business = customer['business_name']?.toString() ?? '';
+    final amountFormatted = '₹${pendingAmount.toStringAsFixed(2)}';
+
+    final buffer = StringBuffer();
+    buffer.writeln('Dear $name${business.isNotEmpty ? ' ($business)' : ''},');
+    buffer.writeln();
+    buffer.writeln('Greetings from $businessName!');
+    buffer.writeln();
+
+    if (invoiceNumber != null && invoiceNumber.isNotEmpty) {
+      buffer.writeln(
+        'This is a gentle reminder that payment for Tax Invoice #$invoiceNumber${invoiceDate != null ? ' dated $invoiceDate' : ''} for the amount of $amountFormatted is due for payment.',
+      );
+    } else {
+      buffer.writeln(
+        'This is a gentle reminder that your outstanding balance amount of $amountFormatted is due for payment.',
+      );
+    }
+
+    buffer.writeln();
+    buffer.writeln('Kindly arrange to clear the dues via UPI or Bank Transfer:');
+    buffer.writeln();
+
+    // Bank section
+    if (bankAcc.isNotEmpty || bankName.isNotEmpty) {
+      buffer.writeln('🏦 BANK ACCOUNT DETAILS:');
+      buffer.writeln('• Account Name: $bankHolder');
+      if (bankName.isNotEmpty) buffer.writeln('• Bank: $bankName');
+      if (bankAcc.isNotEmpty) buffer.writeln('• Account No: $bankAcc');
+      if (bankIfsc.isNotEmpty) buffer.writeln('• IFSC Code: $bankIfsc');
+      if (bankBranch.isNotEmpty) buffer.writeln('• Branch: $bankBranch');
+      buffer.writeln();
+    }
+
+    // UPI section
+    if (upiId.isNotEmpty) {
+      buffer.writeln('📲 UPI PAYMENT:');
+      buffer.writeln('• UPI ID: $upiId');
+      buffer.writeln();
+    }
+
+    buffer.writeln(
+      'For any queries regarding your statement, please feel free to reach out to us at $businessPhone${businessEmail.isNotEmpty ? ' or $businessEmail' : ''}.',
+    );
+    buffer.writeln();
+    buffer.writeln('Thank you for your valued association!');
+    buffer.writeln(businessName);
+
+    return buffer.toString().trim();
+  }
+
+  /// Formats phone number for WhatsApp with India (+91) country code.
+  static String formatPhoneForWhatsApp(String rawPhone) {
+    String digits = rawPhone.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return '';
+
+    // If 10 digits Indian mobile, prefix with 91
+    if (digits.length == 10) {
+      return '91$digits';
+    }
+
+    // If starts with 0 and 11 digits, strip leading 0 and prefix with 91
+    if (digits.length == 11 && digits.startsWith('0')) {
+      return '91${digits.substring(1)}';
+    }
+
+    return digits;
+  }
+
+  /// Formats phone number for SMS.
+  static String formatPhoneForSms(String rawPhone) {
+    return rawPhone.trim();
+  }
+
+  /// Sends reminder directly via WhatsApp.
+  static Future<bool> sendWhatsApp({
+    required String rawPhone,
+    required String message,
+  }) async {
+    final formattedPhone = formatPhoneForWhatsApp(rawPhone);
+    final encodedText = Uri.encodeComponent(message);
+
+    // Try direct WhatsApp scheme first on mobile, then web link
+    final List<Uri> urisToTry = [];
+
+    if (formattedPhone.isNotEmpty) {
+      urisToTry.add(
+        Uri.parse('whatsapp://send?phone=$formattedPhone&text=$encodedText'),
+      );
+      urisToTry.add(
+        Uri.parse('https://wa.me/$formattedPhone?text=$encodedText'),
+      );
+    } else {
+      urisToTry.add(
+        Uri.parse('whatsapp://send?text=$encodedText'),
+      );
+      urisToTry.add(
+        Uri.parse('https://api.whatsapp.com/send?text=$encodedText'),
+      );
+    }
+
+    for (final uri in urisToTry) {
+      try {
+        if (await canLaunchUrl(uri)) {
+          final launched = await launchUrl(
+            uri,
+            mode: LaunchMode.externalApplication,
+          );
+          if (launched) return true;
+        }
+      } catch (_) {
+        // Try next URI
+      }
+    }
+
+    // Fallback: system share sheet
+    await SharePlus.instance.share(
+      ShareParams(
+        text: message,
+        subject: 'Payment Reminder - PS Tax Consultancy',
+      ),
+    );
+    return true;
+  }
+
+  /// Sends reminder directly via SMS.
+  static Future<bool> sendSms({
+    required String rawPhone,
+    required String message,
+  }) async {
+    final phone = formatPhoneForSms(rawPhone);
+
+    try {
+      final Uri smsUri = Uri(
+        scheme: 'sms',
+        path: phone,
+        queryParameters: <String, String>{
+          'body': message,
+        },
+      );
+
+      if (await canLaunchUrl(smsUri)) {
+        final launched = await launchUrl(
+          smsUri,
+          mode: LaunchMode.externalApplication,
+        );
+        if (launched) return true;
+      }
+    } catch (_) {
+      // Fallback
+    }
+
+    // Fallback to native share
+    await SharePlus.instance.share(
+      ShareParams(
+        text: message,
+        subject: 'Payment Reminder - PS Tax Consultancy',
+      ),
+    );
+    return true;
+  }
+
+  /// Opens the interactive Reminder Sheet allowing staff to choose WhatsApp, SMS, or Share.
+  static Future<void> showReminderSheet(
+    BuildContext context, {
+    required Map<String, dynamic> customer,
+    required double pendingAmount,
+    String? invoiceNumber,
+    String? invoiceDate,
+  }) async {
+    final name = (customer['name'] ?? customer['customer_name'] ?? 'Customer')
+        .toString();
+    final mobile = (customer['mobile'] ?? customer['phone'] ?? '').toString();
+
+    final message = await buildReminderMessage(
+      customer: customer,
+      pendingAmount: pendingAmount,
+      invoiceNumber: invoiceNumber,
+      invoiceDate: invoiceDate,
+    );
+
+    if (!context.mounted) return;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE50914).withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.notifications_active_rounded,
+                            color: Color(0xFFE50914),
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Payment Reminder',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF111111),
+                              ),
+                            ),
+                            Text(
+                              name,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 14),
+
+                // Amount Highlight Card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF6F7F9),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Outstanding Balance',
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          Text(
+                            '₹${pendingAmount.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFE50914),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (mobile.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.grey.shade300),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.phone, size: 14, color: Colors.grey),
+                              const SizedBox(width: 4),
+                              Text(
+                                mobile,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 14),
+
+                // Message Preview
+                const Text(
+                  'Message Preview (with Office Bank & UPI Details):',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF444444),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      message,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        height: 1.45,
+                        color: Color(0xFF222222),
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 18),
+
+                // Delivery Options (WhatsApp, SMS, Copy)
+                Row(
+                  children: [
+                    // WhatsApp Button
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF25D366),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          elevation: 1,
+                        ),
+                        icon: const Icon(Icons.chat_bubble_rounded, size: 18),
+                        label: const Text(
+                          'WhatsApp',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await sendWhatsApp(
+                            rawPhone: mobile,
+                            message: message,
+                          );
+                        },
+                      ),
+                    ),
+
+                    const SizedBox(width: 10),
+
+                    // SMS Button
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0288D1),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          elevation: 1,
+                        ),
+                        icon: const Icon(Icons.sms_rounded, size: 18),
+                        label: const Text(
+                          'SMS',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await sendSms(
+                            rawPhone: mobile,
+                            message: message,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 10),
+
+                // Secondary Row: Share / Copy
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: const Icon(Icons.share_rounded, size: 16),
+                        label: const Text('Share Other Apps'),
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await SharePlus.instance.share(
+                            ShareParams(
+                              text: message,
+                              subject: 'Payment Reminder - PS Tax Consultancy',
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 14,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('Copy'),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: message));
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Reminder message copied to clipboard!'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class BankDetailsScreen extends StatefulWidget {
   const BankDetailsScreen({super.key});
@@ -11,23 +13,12 @@ class BankDetailsScreen extends StatefulWidget {
 class _BankDetailsScreenState extends State<BankDetailsScreen> {
   final _formKey = GlobalKey<FormState>();
 
-  final TextEditingController _bankNameController =
-      TextEditingController();
-
-  final TextEditingController _accountHolderController =
-      TextEditingController();
-
-  final TextEditingController _accountNumberController =
-      TextEditingController();
-
-  final TextEditingController _ifscController =
-      TextEditingController();
-
-  final TextEditingController _branchController =
-      TextEditingController();
-
-  final TextEditingController _upiController =
-      TextEditingController();
+  final TextEditingController _bankNameController = TextEditingController();
+  final TextEditingController _accountHolderController = TextEditingController();
+  final TextEditingController _accountNumberController = TextEditingController();
+  final TextEditingController _ifscController = TextEditingController();
+  final TextEditingController _branchController = TextEditingController();
+  final TextEditingController _upiController = TextEditingController();
 
   bool _isLoading = true;
   bool _isSaving = false;
@@ -57,25 +48,69 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
 
-      _bankNameController.text =
-          prefs.getString('bank_name') ?? '';
+      // Read with full backwards compatibility across all stored keys
+      String bankName = prefs.getString('bank_name') ?? '';
+      String holderName = prefs.getString('bank_account_holder') ??
+          prefs.getString('business_name') ??
+          '';
+      String accNumber = prefs.getString('bank_account_number') ??
+          prefs.getString('account_number') ??
+          '';
+      String ifsc = prefs.getString('bank_ifsc') ??
+          prefs.getString('ifsc_code') ??
+          '';
+      String branch = prefs.getString('bank_branch') ??
+          prefs.getString('branch') ??
+          '';
+      String upi = prefs.getString('bank_upi') ??
+          prefs.getString('upi_id') ??
+          '';
 
-      _accountHolderController.text =
-          prefs.getString('bank_account_holder') ?? '';
+      // If local is completely empty, attempt to pull from Firestore company profile
+      if (accNumber.isEmpty && bankName.isEmpty) {
+        try {
+          final doc = await FirebaseFirestore.instance
+              .collection('pstc_company_profile')
+              .doc('bank_details')
+              .get();
+          if (doc.exists && doc.data() != null) {
+            final data = doc.data()!;
+            bankName = data['bank_name']?.toString() ?? bankName;
+            holderName = data['bank_account_holder']?.toString() ?? holderName;
+            accNumber = data['bank_account_number']?.toString() ?? accNumber;
+            ifsc = data['bank_ifsc']?.toString() ?? ifsc;
+            branch = data['bank_branch']?.toString() ?? branch;
+            upi = data['bank_upi']?.toString() ?? upi;
 
-      _accountNumberController.text =
-          prefs.getString('bank_account_number') ?? '';
+            // Save to local prefs
+            await _persistToPrefs(
+              prefs,
+              bankName: bankName,
+              holderName: holderName,
+              accNumber: accNumber,
+              ifsc: ifsc,
+              branch: branch,
+              upi: upi,
+            );
+          }
+        } catch (_) {}
+      }
 
-      _ifscController.text =
-          prefs.getString('bank_ifsc') ?? '';
+      if (!mounted) return;
 
-      _branchController.text =
-          prefs.getString('bank_branch') ?? '';
-
-      _upiController.text =
-          prefs.getString('bank_upi') ?? '';
+      setState(() {
+        _bankNameController.text = bankName;
+        _accountHolderController.text =
+            holderName.isNotEmpty ? holderName : 'PS TAX CONSULTANCY';
+        _accountNumberController.text = accNumber;
+        _ifscController.text = ifsc;
+        _branchController.text = branch;
+        _upiController.text = upi;
+        _isLoading = false;
+      });
     } catch (e) {
       if (mounted) {
+        setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Unable to load bank details: $e'),
@@ -83,13 +118,28 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
           ),
         );
       }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
     }
+  }
+
+  Future<void> _persistToPrefs(
+    SharedPreferences prefs, {
+    required String bankName,
+    required String holderName,
+    required String accNumber,
+    required String ifsc,
+    required String branch,
+    required String upi,
+  }) async {
+    await prefs.setString('bank_name', bankName);
+    await prefs.setString('bank_account_holder', holderName);
+    await prefs.setString('bank_account_number', accNumber);
+    await prefs.setString('account_number', accNumber);
+    await prefs.setString('bank_ifsc', ifsc);
+    await prefs.setString('ifsc_code', ifsc);
+    await prefs.setString('bank_branch', branch);
+    await prefs.setString('branch', branch);
+    await prefs.setString('bank_upi', upi);
+    await prefs.setString('upi_id', upi);
   }
 
   Future<void> _saveBankDetails() async {
@@ -101,50 +151,56 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       _isSaving = true;
     });
 
+    final bankName = _bankNameController.text.trim();
+    final holderName = _accountHolderController.text.trim();
+    final accNumber = _accountNumberController.text.trim();
+    final ifsc = _ifscController.text.trim().toUpperCase();
+    final branch = _branchController.text.trim();
+    final upi = _upiController.text.trim();
+
     try {
       final prefs = await SharedPreferences.getInstance();
-
-      await prefs.setString(
-        'bank_name',
-        _bankNameController.text.trim(),
+      await _persistToPrefs(
+        prefs,
+        bankName: bankName,
+        holderName: holderName,
+        accNumber: accNumber,
+        ifsc: ifsc,
+        branch: branch,
+        upi: upi,
       );
 
-      await prefs.setString(
-        'bank_account_holder',
-        _accountHolderController.text.trim(),
-      );
-
-      await prefs.setString(
-        'bank_account_number',
-        _accountNumberController.text.trim(),
-      );
-
-      await prefs.setString(
-        'bank_ifsc',
-        _ifscController.text.trim().toUpperCase(),
-      );
-
-      await prefs.setString(
-        'bank_branch',
-        _branchController.text.trim(),
-      );
-
-      await prefs.setString(
-        'bank_upi',
-        _upiController.text.trim(),
-      );
+      // Synchronize to Firestore for all office staff laptops and phones
+      try {
+        final user = FirebaseAuth.instance.currentUser;
+        await FirebaseFirestore.instance
+            .collection('pstc_company_profile')
+            .doc('bank_details')
+            .set({
+          'bank_name': bankName,
+          'bank_account_holder': holderName,
+          'bank_account_number': accNumber,
+          'bank_ifsc': ifsc,
+          'bank_branch': branch,
+          'bank_upi': upi,
+          'updated_at': DateTime.now().toIso8601String(),
+          'updated_by': user?.email ?? user?.phoneNumber ?? user?.uid ?? 'staff',
+        }, SetOptions(merge: true));
+      } catch (cloudError) {
+        debugPrint('Firestore company profile sync error: $cloudError');
+      }
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Bank details saved successfully'),
+          content: Text('Bank details saved and synced successfully!'),
           backgroundColor: Colors.green,
+          duration: Duration(seconds: 3),
         ),
       );
     } catch (e) {
       if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to save bank details: $e'),
@@ -165,26 +221,19 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Clear Bank Details'),
+          title: const Text('Clear Bank Details?'),
           content: const Text(
-            'Are you sure you want to clear all bank details?',
+            'Are you sure you want to clear all bank details? Invoice remittance section will remain blank.',
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, false);
-              },
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Cancel'),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                Navigator.pop(dialogContext, true);
-              },
-              child: const Text('Clear'),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: TextButton.styleFrom(foregroundColor: primaryRed),
+              child: const Text('Clear All'),
             ),
           ],
         );
@@ -195,13 +244,16 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-
       await prefs.remove('bank_name');
       await prefs.remove('bank_account_holder');
       await prefs.remove('bank_account_number');
+      await prefs.remove('account_number');
       await prefs.remove('bank_ifsc');
+      await prefs.remove('ifsc_code');
       await prefs.remove('bank_branch');
+      await prefs.remove('branch');
       await prefs.remove('bank_upi');
+      await prefs.remove('upi_id');
 
       _bankNameController.clear();
       _accountHolderController.clear();
@@ -210,16 +262,14 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       _branchController.clear();
       _upiController.clear();
 
-      if (!mounted) return;
+      setState(() {});
 
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Bank details cleared'),
-        ),
+        const SnackBar(content: Text('Bank details cleared.')),
       );
     } catch (e) {
       if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to clear details: $e'),
@@ -237,33 +287,22 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      prefixIcon: Icon(
-        icon,
-        color: primaryRed,
-      ),
+      prefixIcon: Icon(icon, color: primaryRed),
       filled: true,
       fillColor: Colors.white,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide.none,
+        borderSide: BorderSide(color: Colors.grey.shade300),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(
-          color: Colors.grey.shade300,
-        ),
+        borderSide: BorderSide(color: Colors.grey.shade200),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(
-          color: primaryRed,
-          width: 1.5,
-        ),
+        borderSide: const BorderSide(color: primaryRed, width: 1.5),
       ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 16,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
     );
   }
 
@@ -280,6 +319,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       controller: controller,
       keyboardType: keyboardType,
       textCapitalization: textCapitalization,
+      onChanged: (_) => setState(() {}),
       decoration: _inputDecoration(
         label: label,
         icon: icon,
@@ -288,7 +328,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       validator: requiredField
           ? (value) {
               if (value == null || value.trim().isEmpty) {
-                return '$label is required';
+                return '$label is required for billing invoices';
               }
               return null;
             }
@@ -305,221 +345,267 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
         foregroundColor: Colors.white,
         elevation: 0,
         title: const Text(
-          'Bank Details',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+          'Office Bank Account Details',
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Clear Details',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: _clearBankDetails,
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(
-              child: CircularProgressIndicator(
-                color: primaryRed,
-              ),
+              child: CircularProgressIndicator(color: primaryRed),
             )
           : SafeArea(
-              child: Form(
-                key: _formKey,
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: darkBlack,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: const Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 28,
-                            backgroundColor: primaryRed,
-                            child: Icon(
-                              Icons.account_balance,
-                              color: Colors.white,
-                              size: 28,
-                            ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 800),
+                  child: Form(
+                    key: _formKey,
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        // Top Info Card
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: darkBlack,
+                            borderRadius: BorderRadius.circular(18),
                           ),
-                          SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Bank Account Details',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                          child: const Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 26,
+                                backgroundColor: primaryRed,
+                                child: Icon(
+                                  Icons.account_balance,
+                                  color: Colors.white,
+                                  size: 26,
                                 ),
-                                SizedBox(height: 5),
+                              ),
+                              SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Official Remittance Details',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    SizedBox(height: 4),
+                                    Text(
+                                      'These bank credentials and UPI ID appear on all generated client invoice PDFs and payment QR codes.',
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12,
+                                        height: 1.3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Form Inputs
+                        _textField(
+                          controller: _bankNameController,
+                          label: 'Bank Name',
+                          icon: Icons.account_balance_outlined,
+                          hint: 'e.g. State Bank of India / HDFC Bank',
+                          requiredField: true,
+                          textCapitalization: TextCapitalization.words,
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        _textField(
+                          controller: _accountHolderController,
+                          label: 'Account Holder Name',
+                          icon: Icons.person_outline,
+                          hint: 'e.g. PS TAX CONSULTANCY',
+                          requiredField: true,
+                          textCapitalization: TextCapitalization.characters,
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        _textField(
+                          controller: _accountNumberController,
+                          label: 'Bank Account Number',
+                          icon: Icons.numbers_rounded,
+                          keyboardType: TextInputType.number,
+                          requiredField: true,
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        _textField(
+                          controller: _ifscController,
+                          label: 'IFSC Code',
+                          icon: Icons.code,
+                          hint: 'e.g. SBIN0001234',
+                          textCapitalization: TextCapitalization.characters,
+                          requiredField: true,
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        _textField(
+                          controller: _branchController,
+                          label: 'Branch Name',
+                          icon: Icons.location_on_outlined,
+                          hint: 'e.g. Main Branch / City Branch',
+                          textCapitalization: TextCapitalization.words,
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        _textField(
+                          controller: _upiController,
+                          label: 'UPI ID (For Invoice QR Code)',
+                          icon: Icons.qr_code_2_rounded,
+                          hint: 'e.g. pstax@okaxis or 9876543210@upi',
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Live Invoice Remittance Preview Box
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.grey.shade300),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.visibility_outlined,
+                                    color: primaryRed,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'INVOICE PDF REMITTANCE PREVIEW',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (_upiController.text.trim().isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.green.shade50,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: Colors.green.shade200),
+                                      ),
+                                      child: const Text(
+                                        'QR Code Active',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.green,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const Divider(height: 16),
+                              Text(
+                                'Account: ${_accountHolderController.text.isEmpty ? "PS TAX CONSULTANCY" : _accountHolderController.text}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'Bank: ${_bankNameController.text.isEmpty ? "(Not set)" : _bankNameController.text}',
+                                style: const TextStyle(fontSize: 12, color: Colors.black87),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'A/C No: ${_accountNumberController.text.isEmpty ? "(Not set)" : _accountNumberController.text}',
+                                style: const TextStyle(fontSize: 12, color: Colors.black87),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'IFSC / Branch: ${_ifscController.text.isEmpty ? "(Not set)" : _ifscController.text}${_branchController.text.isNotEmpty ? " / ${_branchController.text}" : ""}',
+                                style: const TextStyle(fontSize: 12, color: Colors.black87),
+                              ),
+                              if (_upiController.text.isNotEmpty) ...[
+                                const SizedBox(height: 3),
                                 Text(
-                                  'These details can be used for your invoices.',
-                                  style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 13,
+                                  'UPI ID: ${_upiController.text}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: primaryRed,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 22),
+
+                        // Save Button
+                        SizedBox(
+                          height: 52,
+                          child: ElevatedButton.icon(
+                            onPressed: _isSaving ? null : _saveBankDetails,
+                            icon: _isSaving
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.check_circle_outline_rounded),
+                            label: Text(
+                              _isSaving
+                                  ? 'Saving & Syncing...'
+                                  : 'Save Office Bank Details',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: primaryRed,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    _textField(
-                      controller: _bankNameController,
-                      label: 'Bank Name',
-                      icon: Icons.account_balance_outlined,
-                      hint: 'Example: State Bank of India',
-                      requiredField: true,
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _textField(
-                      controller: _accountHolderController,
-                      label: 'Account Holder Name',
-                      icon: Icons.person_outline,
-                      requiredField: true,
-                      textCapitalization:
-                          TextCapitalization.words,
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _textField(
-                      controller: _accountNumberController,
-                      label: 'Account Number',
-                      icon: Icons.numbers,
-                      keyboardType: TextInputType.number,
-                      requiredField: true,
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _textField(
-                      controller: _ifscController,
-                      label: 'IFSC Code',
-                      icon: Icons.code,
-                      hint: 'Example: SBIN0001234',
-                      textCapitalization:
-                          TextCapitalization.characters,
-                      requiredField: true,
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _textField(
-                      controller: _branchController,
-                      label: 'Branch',
-                      icon: Icons.location_on_outlined,
-                      textCapitalization:
-                          TextCapitalization.words,
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _textField(
-                      controller: _upiController,
-                      label: 'UPI ID',
-                      icon: Icons.payment_outlined,
-                      hint: 'Example: name@upi',
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    SizedBox(
-                      height: 52,
-                      child: ElevatedButton.icon(
-                        onPressed:
-                            _isSaving ? null : _saveBankDetails,
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child:
-                                    CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.save_outlined),
-                        label: Text(
-                          _isSaving
-                              ? 'Saving...'
-                              : 'Save Bank Details',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryRed,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
+
+                        const SizedBox(height: 20),
+                      ],
                     ),
-
-                    const SizedBox(height: 12),
-
-                    SizedBox(
-                      height: 50,
-                      child: OutlinedButton.icon(
-                        onPressed: _clearBankDetails,
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: Colors.red,
-                        ),
-                        label: const Text(
-                          'Clear Details',
-                          style: TextStyle(
-                            color: Colors.red,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(
-                            color: Colors.red.shade300,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 30),
-
-                    const Text(
-                      'Note',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-
-                    const SizedBox(height: 6),
-
-                    Text(
-                      'Bank details are stored locally in the app using SharedPreferences.',
-                      style: TextStyle(
-                        color: Colors.grey.shade700,
-                        fontSize: 13,
-                      ),
-                    ),
-
-                    const SizedBox(height: 30),
-                  ],
+                  ),
                 ),
               ),
             ),

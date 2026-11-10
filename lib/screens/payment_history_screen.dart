@@ -28,7 +28,7 @@ class _PaymentHistoryScreenState
   double outstanding = 0;
 
   int get customerId {
-    return (widget.customer['id'] as num).toInt();
+    return int.tryParse(widget.customer['id']?.toString() ?? '') ?? 0;
   }
 
   String get customerName {
@@ -188,7 +188,7 @@ class _PaymentHistoryScreenState
             'Delete Payment?',
           ),
           content: Text(
-            'இந்த payment entry-ஐ delete செய்ய வேண்டுமா?\n\n'
+            'Are you sure you want to delete this payment record?\n\n'
             '${money(amount)}',
           ),
           actions: [
@@ -787,7 +787,7 @@ class _PaymentHistoryScreenState
             const SizedBox(height: 7),
 
             const Text(
-              'இந்த customer-க்கு இதுவரை payment பதிவு செய்யப்படவில்லை.',
+              'No payment records found for this customer.',
               textAlign:
                   TextAlign.center,
               style: TextStyle(

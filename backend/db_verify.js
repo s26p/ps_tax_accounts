@@ -1,3 +1,10 @@
+// PSTC_IPV6_NETWORK_FIX
+const dns = require('node:dns');
+const net = require('node:net');
+
+dns.setDefaultResultOrder('ipv6first');
+net.setDefaultAutoSelectFamily(false);
+
 const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });

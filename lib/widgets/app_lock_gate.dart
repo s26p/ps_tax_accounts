@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -114,9 +115,16 @@ class _AppLockGateState extends State<AppLockGate>
       if (!mounted) return;
 
       if (!supported) {
+        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+          setState(() {
+            _isLocked = false;
+            _isAuthenticating = false;
+          });
+          return;
+        }
         setState(() {
           _errorMessage =
-              'Device authentication is unavailable. Please set up a screen lock on your phone.';
+              'Device authentication is unavailable. Please set up a screen lock on your device.';
         });
         return;
       }

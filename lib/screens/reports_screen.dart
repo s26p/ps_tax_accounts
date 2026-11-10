@@ -1,4 +1,5 @@
-﻿import 'dart:io';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -9,6 +10,8 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
+import '../services/payment_reminder_service.dart';
+import '../utils/financial_year.dart';
 
 const Color _primaryRed = Color(0xFFE50914);
 const Color _darkBlack = Color(0xFF111111);
@@ -29,6 +32,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   bool _isExporting = false;
 
   String _selectedReport = 'Monthly Billing';
+  String _selectedFy = FinancialYear.allTime;
 
   DateTime _selectedMonth = DateTime.now();
 
@@ -189,8 +193,31 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
+  Map<String, dynamic>? _getCustomer(dynamic customerId) {
+    for (final customer in _customers) {
+      if (customer['id'].toString() == customerId.toString()) {
+        return customer;
+      }
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> get _filteredInvoices {
+    if (_selectedFy == FinancialYear.allTime) return _invoices;
+    return _invoices
+        .where((inv) => FinancialYear.matches(inv['invoice_date'], _selectedFy))
+        .toList();
+  }
+
+  List<Map<String, dynamic>> get _filteredPayments {
+    if (_selectedFy == FinancialYear.allTime) return _payments;
+    return _payments
+        .where((pay) => FinancialYear.matches(pay['payment_date'], _selectedFy))
+        .toList();
+  }
+
   List<Map<String, dynamic>> get _monthlyInvoices {
-    return _invoices.where((invoice) {
+    return _filteredInvoices.where((invoice) {
       final date = _parseDate(invoice['invoice_date']);
 
       return date != null &&
@@ -203,7 +230,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final from = _dateOnly(_fromDate);
     final to = _dateOnly(_toDate);
 
-    return _payments.where((payment) {
+    return _filteredPayments.where((payment) {
       final date = _parseDate(payment['payment_date']);
       if (date == null) return false;
 
@@ -267,7 +294,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   // CUSTOMER TOTALS
 
   double _customerBilling(dynamic customerId) {
-    return _invoices.where((invoice) {
+    return _filteredInvoices.where((invoice) {
       return invoice['customer_id'].toString() == customerId.toString();
     }).fold<double>(
       0,
@@ -276,7 +303,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   double _customerPaid(dynamic customerId) {
-    return _payments.where((payment) {
+    return _filteredPayments.where((payment) {
       return payment['customer_id'].toString() == customerId.toString();
     }).fold<double>(
       0,
@@ -289,12 +316,140 @@ class _ReportsScreenState extends State<ReportsScreen> {
         .clamp(0.0, double.infinity);
   }
 
+  // ============================================================
+  // GSTR-1 OUTWARD SUPPLIES CSV EXPORT
+  // ============================================================
+
+  Future<void> _exportGstr1Csv({bool share = false}) async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+
+    try {
+      final invoices = _monthlyInvoices;
+      final buffer = StringBuffer();
+
+      // Official GSTR-1 CSV Header
+      buffer.writeln(
+        '"GSTIN/UIN of Recipient","Receiver Name","Invoice Number","Invoice Date","Invoice Value","Place Of Supply","Reverse Charge","Applicable % of Tax Rate","Invoice Type","E-Commerce GSTIN","Rate","Taxable Value","Cess Amount","SAC Code","CGST Amount","SGST Amount","IGST Amount"',
+      );
+
+      for (final inv in invoices) {
+        final invId = (inv['id'] as num).toInt();
+        final cust = _getCustomer(inv['customer_id']);
+        final gstin = (cust?['gstin'] ?? '').toString().trim();
+        final custName = (cust?['name'] ??
+                cust?['customer_name'] ??
+                _customerName(inv['customer_id']))
+            .toString()
+            .replaceAll('"', '""');
+        final invNo = (inv['invoice_number'] ?? 'INV')
+            .toString()
+            .replaceAll('"', '""');
+        final invDate = _date(inv['invoice_date']);
+        final invTotal = _number(inv['total']).toStringAsFixed(2);
+        final gstType = (inv['gst_type'] ?? 'LOCAL').toString().toUpperCase();
+        final isInterState =
+            gstType == 'INTER_STATE' || gstType == 'INTERSTATE';
+        final placeOfSupply =
+            isInterState ? '97-Other Territory' : '33-Tamil Nadu';
+        final invType = gstin.isNotEmpty ? 'Regular B2B' : 'B2C';
+
+        final items = await _database.getInvoiceItems(invId);
+
+        if (items.isNotEmpty) {
+          for (final item in items) {
+            final rate = _number(item['gst_percent']).toStringAsFixed(2);
+            final taxable = _number(item['subtotal']).toStringAsFixed(2);
+            final sac = (item['sac_code'] ?? '998233').toString();
+            final cgst = _number(item['cgst']).toStringAsFixed(2);
+            final sgst = _number(item['sgst']).toStringAsFixed(2);
+            final igst = _number(item['igst']).toStringAsFixed(2);
+
+            buffer.writeln(
+              '"$gstin","$custName","$invNo","$invDate","$invTotal","$placeOfSupply","N","","$invType","","$rate","$taxable","0.00","$sac","$cgst","$sgst","$igst"',
+            );
+          }
+        } else {
+          final rate = _number(inv['gst_percent']).toStringAsFixed(2);
+          final taxable = _number(inv['subtotal']).toStringAsFixed(2);
+          final sac = '998233';
+          final cgst = _number(inv['cgst']).toStringAsFixed(2);
+          final sgst = _number(inv['sgst']).toStringAsFixed(2);
+          final igst = _number(inv['igst']).toStringAsFixed(2);
+
+          buffer.writeln(
+            '"$gstin","$custName","$invNo","$invDate","$invTotal","$placeOfSupply","N","","$invType","","$rate","$taxable","0.00","$sac","$cgst","$sgst","$igst"',
+          );
+        }
+      }
+
+      final csvString = buffer.toString();
+      final bytes = Uint8List.fromList(utf8.encode(csvString));
+      final fileName =
+          'GSTR1_${_selectedMonth.year}_${_selectedMonth.month.toString().padLeft(2, '0')}.csv';
+
+      if (share) {
+        final tempDir = await Directory.systemTemp.createTemp('gstr1_');
+        final file = File('${tempDir.path}/$fileName');
+        await file.writeAsBytes(bytes);
+        await SharePlus.instance.share(
+          ShareParams(
+            text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
+            subject: 'GSTR-1 Outward Supplies - PS Tax Consultancy',
+            files: [XFile(file.path)],
+          ),
+        );
+      } else {
+        final savedPath = await FilePicker.saveFile(
+          dialogTitle: 'Save GSTR-1 Outward Supplies CSV / Excel',
+          fileName: fileName,
+          type: FileType.custom,
+          allowedExtensions: ['csv'],
+          bytes: bytes,
+        );
+
+        if (!mounted) return;
+        if (savedPath != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('GSTR-1 CSV saved to $savedPath'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error exporting GSTR-1: $e'),
+          backgroundColor: _primaryRed,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
+  }
+
   // REPORT DATA
 
   List<String> get _pdfHeaders {
     switch (_selectedReport) {
       case 'Monthly Billing':
         return ['Invoice No.', 'Customer', 'Date', 'Amount'];
+
+      case 'GSTR-1 Outward Supplies':
+        return [
+          'GSTIN / UIN',
+          'Customer',
+          'Inv No.',
+          'Date',
+          'Taxable (Rs.)',
+          'Tax (Rs.)',
+          'Total (Rs.)'
+        ];
 
       case 'Payment Collection':
         return [
@@ -325,6 +480,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
             _customerName(invoice['customer_id']),
             _date(invoice['invoice_date']),
             _pdfMoney(_number(invoice['total'])),
+          ];
+        }).toList();
+
+      case 'GSTR-1 Outward Supplies':
+        return _monthlyInvoices.map((invoice) {
+          final cust = _getCustomer(invoice['customer_id']);
+          final gstin = (cust?['gstin'] ?? '').toString().trim();
+          final taxable = _number(invoice['subtotal']);
+          final tax = _number(invoice['gst_amount']);
+          final total = _number(invoice['total']);
+          return [
+            gstin.isNotEmpty ? gstin : 'URP (B2C)',
+            _customerName(invoice['customer_id']),
+            (invoice['invoice_number'] ?? 'Invoice').toString(),
+            _date(invoice['invoice_date']),
+            _pdfMoney(taxable),
+            _pdfMoney(tax),
+            _pdfMoney(total),
           ];
         }).toList();
 
@@ -387,6 +560,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   double get _selectedReportTotal {
     switch (_selectedReport) {
       case 'Monthly Billing':
+      case 'GSTR-1 Outward Supplies':
         return _monthlyInvoices.fold<double>(
           0,
           (sum, invoice) => sum + _number(invoice['total']),
@@ -419,6 +593,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     switch (_selectedReport) {
       case 'Monthly Billing':
         return _monthLabel;
+
+      case 'GSTR-1 Outward Supplies':
+        return 'GSTR-1 Outward Supplies: $_monthLabel';
 
       case 'Payment Collection':
         return _dateRangeLabel;
@@ -774,6 +951,253 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  // GSTR-1 OUTWARD SUPPLIES UI
+
+  Widget _buildGstr1Report() {
+    final invoices = _monthlyInvoices;
+
+    final totalValue = invoices.fold<double>(
+      0,
+      (sum, invoice) => sum + _number(invoice['total']),
+    );
+    final totalTaxable = invoices.fold<double>(
+      0,
+      (sum, invoice) => sum + _number(invoice['subtotal']),
+    );
+    final totalTax = invoices.fold<double>(
+      0,
+      (sum, invoice) => sum + _number(invoice['gst_amount']),
+    );
+
+    int b2bCount = 0;
+    int b2cCount = 0;
+    for (final inv in invoices) {
+      final cust = _getCustomer(inv['customer_id']);
+      final gstin = (cust?['gstin'] ?? '').toString().trim();
+      if (gstin.isNotEmpty) {
+        b2bCount++;
+      } else {
+        b2cCount++;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _summaryCard(
+          'Total Outward Supplies',
+          totalValue,
+          Icons.account_balance_outlined,
+          _primaryRed,
+        ),
+        const SizedBox(height: 12),
+
+        // Quick Stats Row
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Taxable Value',
+                        style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const SizedBox(height: 4),
+                    Text(_money(totalTaxable),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Total GST Tax',
+                        style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const SizedBox(height: 4),
+                    Text(_money(totalTax),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: _primaryRed)),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 12),
+
+        // Export Actions
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1B5E20),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: invoices.isEmpty
+                    ? null
+                    : () => _exportGstr1Csv(share: false),
+                icon: const Icon(Icons.table_chart_rounded, size: 18),
+                label: const Text('Export GSTR-1 CSV'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  side: const BorderSide(color: Color(0xFF25D366)),
+                  foregroundColor: const Color(0xFF25D366),
+                ),
+                onPressed: invoices.isEmpty
+                    ? null
+                    : () => _exportGstr1Csv(share: true),
+                icon: const Icon(Icons.share_rounded, size: 18),
+                label: const Text('Share CSV'),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Supplies: ${invoices.length} (B2B: $b2bCount | B2C: $b2cCount)',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade200,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text('HSN/SAC: 998233',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        if (invoices.isEmpty)
+          const _EmptyReport(
+            message: 'No outward tax invoices found for this month.',
+          )
+        else
+          ...invoices.map((invoice) {
+            final cust = _getCustomer(invoice['customer_id']);
+            final gstin = (cust?['gstin'] ?? '').toString().trim();
+            final isB2B = gstin.isNotEmpty;
+
+            return Card(
+              color: Colors.white,
+              elevation: 0.5,
+              margin: const EdgeInsets.only(bottom: 8),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: isB2B
+                                    ? const Color(0xFFE8F5E9)
+                                    : Colors.grey.shade100,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                isB2B ? 'B2B' : 'B2C',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: isB2B
+                                      ? const Color(0xFF2E7D32)
+                                      : Colors.grey.shade700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              (invoice['invoice_number'] ?? 'Invoice')
+                                  .toString(),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          _money(_number(invoice['total'])),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, color: _primaryRed),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _customerName(invoice['customer_id']),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                    if (isB2B)
+                      Text(
+                        'GSTIN: $gstin',
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.blueGrey),
+                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Date: ${_date(invoice['invoice_date'])}',
+                          style:
+                              const TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                        Text(
+                          'Taxable: ${_money(_number(invoice['subtotal']))} | Tax: ${_money(_number(invoice['gst_amount']))}',
+                          style:
+                              const TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
   // MONTHLY BILLING UI
 
   Widget _buildMonthlyBilling() {
@@ -943,6 +1367,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
       if (outstanding > 0.009) {
         rows.add({
+          'customer': customer,
           'name': _customerDisplayName(customer),
           'outstanding': outstanding,
         });
@@ -975,6 +1400,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
           )
         else
           ...rows.map((row) {
+            final cust = row['customer'] as Map<String, dynamic>;
+            final mobile = (cust['mobile'] ?? cust['phone'] ?? '').toString();
+
             return Card(
               color: Colors.white,
               child: ListTile(
@@ -983,12 +1411,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   color: _primaryRed,
                 ),
                 title: Text(row['name'] as String),
-                trailing: Text(
-                  _money(row['outstanding'] as double),
-                  style: const TextStyle(
-                    color: _primaryRed,
-                    fontWeight: FontWeight.bold,
-                  ),
+                subtitle: mobile.isNotEmpty
+                    ? Text(
+                        'Mobile: $mobile',
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey),
+                      )
+                    : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _money(row['outstanding'] as double),
+                      style: const TextStyle(
+                        color: _primaryRed,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: 'Send Reminder (WhatsApp / SMS)',
+                      icon: const Icon(
+                        Icons.notifications_active_rounded,
+                        color: Color(0xFF0288D1),
+                      ),
+                      onPressed: () {
+                        PaymentReminderService.showReminderSheet(
+                          context,
+                          customer: cust,
+                          pendingAmount: row['outstanding'] as double,
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
             );
@@ -1001,6 +1456,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     switch (_selectedReport) {
       case 'Monthly Billing':
         return _buildMonthlyBilling();
+
+      case 'GSTR-1 Outward Supplies':
+        return _buildGstr1Report();
 
       case 'Payment Collection':
         return _buildPaymentReport();
@@ -1070,11 +1528,31 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Select Report',
+                            'Select Report & Period',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 16,
                             ),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            initialValue: _selectedFy,
+                            decoration: const InputDecoration(
+                              border: OutlineInputBorder(),
+                              labelText: 'Financial Year (FY)',
+                              prefixIcon: Icon(Icons.date_range_rounded),
+                            ),
+                            items: FinancialYear.options.map((fy) {
+                              return DropdownMenuItem(
+                                value: fy,
+                                child: Text(fy),
+                              );
+                            }).toList(),
+                            onChanged: (val) {
+                              if (val != null) {
+                                setState(() => _selectedFy = val);
+                              }
+                            },
                           ),
                           const SizedBox(height: 12),
                           DropdownButtonFormField<String>(
@@ -1087,6 +1565,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               DropdownMenuItem(
                                 value: 'Monthly Billing',
                                 child: Text('Monthly Billing'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'GSTR-1 Outward Supplies',
+                                child:
+                                    Text('GSTR-1 Outward Supplies (GST Return)'),
                               ),
                               DropdownMenuItem(
                                 value: 'Payment Collection',
@@ -1111,7 +1594,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           ),
                           const SizedBox(height: 12),
 
-                          if (_selectedReport == 'Monthly Billing')
+                          if (_selectedReport == 'Monthly Billing' ||
+                              _selectedReport == 'GSTR-1 Outward Supplies')
                             SizedBox(
                               width: double.infinity,
                               child: OutlinedButton.icon(

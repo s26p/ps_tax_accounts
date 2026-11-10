@@ -1,4 +1,4 @@
-﻿# This file configures the analyzer, which statically analyzes Dart code to
+# This file configures the analyzer, which statically analyzes Dart code to
 # check for errors, warnings, and lints.
 #
 # The issues identified by the analyzer are surfaced in the UI of Dart-enabled
@@ -18,8 +18,12 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
-
     - backups/**
+    - '**/*.bak'
+    - '**/*.backup'
+    - '**/*_backup*'
+    - '**/*.pre-*'
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`
@@ -37,4 +41,5 @@ linter:
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
 
