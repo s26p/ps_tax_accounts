@@ -2,8 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../widgets/app_lock_gate.dart';
+import 'home_screen.dart';
+
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({
+    super.key,
+    this.isFirebaseAvailable = true,
+  });
+
+  final bool isFirebaseAvailable;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -101,6 +109,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (credential.user == null) {
         _showMessage('Login failed. Please try again.');
+      } else {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('is_logged_in', true);
+        await prefs.setString('logged_in_email', email);
       }
     } on FirebaseAuthException catch (error) {
       debugPrint('[LOGIN] FirebaseAuthException code: ${error.code}');
@@ -382,6 +394,41 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
 
+                      if (!widget.isFirebaseAvailable) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.amber.shade300),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.cloud_off_rounded,
+                                size: 18,
+                                color: Colors.amber.shade900,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Cloud offline • Tap "Continue to Local Accounts" below to work locally.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.amber.shade900,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+
                       const SizedBox(height: 25),
 
                       // EMAIL LABEL
@@ -543,6 +590,44 @@ class _LoginScreenState extends State<LoginScreen> {
                                     letterSpacing: 1,
                                   ),
                                 ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      // OFFLINE ACCESS BUTTON
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool('is_offline_mode', true);
+                            if (!context.mounted) return;
+                            Navigator.pushReplacement(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const AppLockGate(
+                                  child: HomeScreen(),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.storage_rounded, size: 18),
+                          label: const Text(
+                            'Continue to Local Accounts (ஆஃப்லைன்)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: darkBlack,
+                            side: BorderSide(color: Colors.grey.shade400),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
                         ),
                       ),
                     ],

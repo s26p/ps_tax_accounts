@@ -2,6 +2,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import '../screens/login_screen.dart';
 
 class AppLockGate extends StatefulWidget {
   const AppLockGate({
@@ -250,6 +253,49 @@ class _AppLockGateState extends State<AppLockGate>
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
+                  ),
+                ),
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final preferences = await SharedPreferences.getInstance();
+                      await preferences.setBool('security_login_protection', false);
+                      if (!context.mounted) return;
+                      setState(() {
+                        _isLocked = false;
+                        _errorMessage = null;
+                      });
+                    },
+                    icon: const Icon(Icons.lock_open_rounded, size: 18),
+                    label: const Text(
+                      'Bypass Lock (பூட்டு இல்லாமல் தொடரவும்)',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF111111),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () async {
+                    try {
+                      await FirebaseAuth.instance.signOut();
+                    } catch (_) {}
+                    final preferences = await SharedPreferences.getInstance();
+                    await preferences.setBool('is_logged_in', false);
+                    if (!context.mounted) return;
+                    Navigator.pushAndRemoveUntil(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      (route) => false,
+                    );
+                  },
+                  icon: const Icon(Icons.logout_rounded, size: 16),
+                  label: const Text(
+                    'Sign Out / Switch Account (வெளியேறு)',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                 ),
               ],

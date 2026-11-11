@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -247,7 +247,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: const Icon(Icons.receipt_long_rounded, color: Colors.white),
       ),
       children: const [
-        Text('GST Ã¢â‚¬Â¢ TAX Ã¢â‚¬Â¢ ACCOUNTS'),
+        Text('GST • TAX • ACCOUNTS'),
         SizedBox(height: 8),
         Text(
           'PS Tax Consultancy helps manage customers, invoices, '
