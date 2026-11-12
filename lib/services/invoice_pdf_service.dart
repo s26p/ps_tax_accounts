@@ -262,39 +262,6 @@ class InvoicePdfService {
     }
 
     // ----------------------------------------------------------
-    // ENGAGEMENT DETAILS (REAL OR DERIVED FROM INVOICE SERVICE)
-    // ----------------------------------------------------------
-    final engagementTitle = firstNonEmpty([
-      invoice['engagement_title'],
-      invoice['engagement_type'],
-      invoice['service'],
-    ], fallback: 'Professional Tax & Accounting Services');
-
-    final masterAgreement = firstNonEmpty([
-      invoice['master_agreement'],
-      invoice['agreement_reference'],
-      invoice['quotation_number'],
-    ], fallback: invoiceNumber != '-' ? 'REF-$invoiceNumber' : '');
-
-    final serviceScope = firstNonEmpty([
-      invoice['service_scope'],
-      invoice['service_description'],
-      invoice['description'],
-      invoice['service'],
-    ], fallback: 'Statutory GST & Corporate Tax Compliance');
-
-    final billingCycle = firstNonEmpty([
-      invoice['billing_cycle'],
-      invoice['service_period'],
-    ], fallback: 'FY ${DateTime.now().year}-${(DateTime.now().year + 1).toString().substring(2)}');
-
-    final engagementPartner = firstNonEmpty([
-      invoice['engagement_partner'],
-      invoice['consultant_assigned'],
-      ownerName,
-    ], fallback: 'Direct & Indirect Tax');
-
-    // ----------------------------------------------------------
     // ITEMS / SERVICES (READ REAL DATA FROM DATABASE)
     // ----------------------------------------------------------
     final List<Map<String, dynamic>> items = [];
@@ -460,39 +427,18 @@ class InvoicePdfService {
           return [
             pw.SizedBox(height: 8),
 
-            // 1. BILLED TO & ENGAGEMENT (Two Columns)
-            pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Expanded(
-                  flex: 5,
-                  child: _buildBilledToBox(
-                    customerName: customerName,
-                    customerContactName: customerContactName,
-                    customerAddress: customerAddress,
-                    customerGstin: customerGstin,
-                    customerPan: customerPan,
-                    customerMobile: customerMobile,
-                    customerEmail: customerEmail,
-                    billingContact: billingContact,
-                    boldFont: boldFont,
-                    regularFont: regularFont,
-                  ),
-                ),
-                pw.SizedBox(width: 10),
-                pw.Expanded(
-                  flex: 5,
-                  child: _buildEngagementBox(
-                    engagementTitle: engagementTitle,
-                    masterAgreement: masterAgreement,
-                    serviceScope: serviceScope,
-                    billingCycle: billingCycle,
-                    engagementPartner: engagementPartner,
-                    boldFont: boldFont,
-                    regularFont: regularFont,
-                  ),
-                ),
-              ],
+            // 1. BILLED TO (CLIENT DETAILS)
+            _buildBilledToBox(
+              customerName: customerName,
+              customerContactName: customerContactName,
+              customerAddress: customerAddress,
+              customerGstin: customerGstin,
+              customerPan: customerPan,
+              customerMobile: customerMobile,
+              customerEmail: customerEmail,
+              billingContact: billingContact,
+              boldFont: boldFont,
+              regularFont: regularFont,
             ),
 
             pw.SizedBox(height: 10),
@@ -872,7 +818,7 @@ class InvoicePdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'BILLED TO (CLIENT ENTERPRISE)',
+            'BILLED TO (CLIENT DETAILS)',
             style: pw.TextStyle(
               font: boldFont,
               fontSize: 7.0,
@@ -881,124 +827,95 @@ class InvoicePdfService {
             ),
           ),
           pw.SizedBox(height: 5),
-          pw.Text(
-            customerName,
-            style: pw.TextStyle(
-              font: boldFont,
-              fontSize: 8.5,
-              color: black,
-            ),
-          ),
-          if (customerContactName.isNotEmpty && customerContactName != customerName) ...[
-            pw.SizedBox(height: 1.5),
-            pw.Text(
-              customerContactName,
-              style: pw.TextStyle(
-                font: regularFont,
-                fontSize: 6.3,
-                color: darkGrey,
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Expanded(
+                flex: 6,
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      customerName,
+                      style: pw.TextStyle(
+                        font: boldFont,
+                        fontSize: 9.0,
+                        color: black,
+                      ),
+                    ),
+                    if (customerContactName.isNotEmpty &&
+                        customerContactName != customerName) ...[
+                      pw.SizedBox(height: 1.5),
+                      pw.Text(
+                        customerContactName,
+                        style: pw.TextStyle(
+                          font: regularFont,
+                          fontSize: 6.3,
+                          color: darkGrey,
+                        ),
+                      ),
+                    ],
+                    if (customerAddress.isNotEmpty) ...[
+                      pw.SizedBox(height: 2.5),
+                      pw.Text(
+                        customerAddress,
+                        style: pw.TextStyle(
+                          font: regularFont,
+                          fontSize: 6.3,
+                          color: darkGrey,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
-          if (customerAddress.isNotEmpty) ...[
-            pw.SizedBox(height: 2.5),
-            pw.Text(
-              customerAddress,
-              style: pw.TextStyle(
-                font: regularFont,
-                fontSize: 6.3,
-                color: darkGrey,
-              ),
-            ),
-          ],
-          if (customerReg.isNotEmpty) ...[
-            pw.SizedBox(height: 3),
-            pw.Text(
-              customerReg,
-              style: pw.TextStyle(
-                font: boldFont,
-                fontSize: 6.2,
-                color: darkGrey,
-              ),
-            ),
-          ],
-          if (billingContact.isNotEmpty) ...[
-            pw.SizedBox(height: 2),
-            pw.Text(
-              'Attn: $billingContact',
-              style: pw.TextStyle(
-                font: regularFont,
-                fontSize: 6.2,
-                color: darkGrey,
-              ),
-            ),
-          ],
-          if (customerContact.isNotEmpty) ...[
-            pw.SizedBox(height: 2),
-            pw.Text(
-              customerContact,
-              style: pw.TextStyle(
-                font: regularFont,
-                fontSize: 6.0,
-                color: grey,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  // ============================================================
-  // ENGAGEMENT & CONTRACT REFERENCE BOX
-  // ============================================================
-  static pw.Widget _buildEngagementBox({
-    required String engagementTitle,
-    required String masterAgreement,
-    required String serviceScope,
-    required String billingCycle,
-    required String engagementPartner,
-    required pw.Font boldFont,
-    required pw.Font regularFont,
-  }) {
-    return pw.Container(
-      width: double.infinity,
-      padding: const pw.EdgeInsets.fromLTRB(10, 8, 10, 8),
-      decoration: pw.BoxDecoration(
-        color: veryLightGrey,
-        border: pw.Border.all(color: borderGrey, width: 0.7),
-      ),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Text(
-            'ENGAGEMENT & CONTRACT REFERENCE',
-            style: pw.TextStyle(
-              font: boldFont,
-              fontSize: 7.0,
-              color: red,
-              letterSpacing: 0.35,
-            ),
-          ),
-          pw.SizedBox(height: 5),
-          pw.Text(
-            engagementTitle,
-            style: pw.TextStyle(
-              font: boldFont,
-              fontSize: 8.0,
-              color: black,
-            ),
-          ),
-          pw.SizedBox(height: 3),
-          if (masterAgreement.isNotEmpty)
-            _kvLine('Master Agreement', masterAgreement, boldFont, regularFont),
-          if (serviceScope.isNotEmpty)
-            _kvLine('Scope', serviceScope, boldFont, regularFont),
-          _kvLine(
-            'Billing Cycle',
-            '$billingCycle | Partner: $engagementPartner',
-            boldFont,
-            regularFont,
+              if (customerReg.isNotEmpty || billingContact.isNotEmpty || customerContact.isNotEmpty) ...[
+                pw.SizedBox(width: 14),
+                pw.Expanded(
+                  flex: 4,
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      if (customerReg.isNotEmpty)
+                        pw.Text(
+                          customerReg,
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            font: boldFont,
+                            fontSize: 6.2,
+                            color: darkGrey,
+                          ),
+                        ),
+                      if (billingContact.isNotEmpty) ...[
+                        pw.SizedBox(height: 2),
+                        pw.Text(
+                          'Attn: $billingContact',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            font: regularFont,
+                            fontSize: 6.2,
+                            color: darkGrey,
+                          ),
+                        ),
+                      ],
+                      if (customerContact.isNotEmpty) ...[
+                        pw.SizedBox(height: 2),
+                        pw.Text(
+                          customerContact,
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            font: regularFont,
+                            fontSize: 6.0,
+                            color: grey,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ),
         ],
       ),
@@ -1512,26 +1429,6 @@ class InvoicePdfService {
             style: pw.TextStyle(font: bold, fontSize: 5.9, color: darkGrey),
           ),
         ],
-      ),
-    );
-  }
-
-  static pw.Widget _kvLine(String label, String value, pw.Font bold, pw.Font regular) {
-    return pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 2),
-      child: pw.RichText(
-        text: pw.TextSpan(
-          children: [
-            pw.TextSpan(
-              text: '$label: ',
-              style: pw.TextStyle(font: bold, fontSize: 6.0, color: darkGrey),
-            ),
-            pw.TextSpan(
-              text: value,
-              style: pw.TextStyle(font: regular, fontSize: 6.0, color: darkGrey),
-            ),
-          ],
-        ),
       ),
     );
   }
