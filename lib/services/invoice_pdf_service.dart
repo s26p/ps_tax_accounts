@@ -33,7 +33,7 @@ class InvoicePdfService {
     final preferences = await SharedPreferences.getInstance();
 
     // ----------------------------------------------------------
-    // DESIGN SETTINGS & IMAGES
+    // DISPLAY PREFERENCES
     // ----------------------------------------------------------
     final showLogo = preferences.getBool('invoice_pdf_show_logo') ?? true;
     final showSignature =
@@ -75,62 +75,103 @@ class InvoicePdfService {
     final boldFont = pw.Font.ttf(boldFontData);
 
     // ----------------------------------------------------------
-    // BUSINESS / CONSULTANCY PROFILE (ENTERPRISE DEFAULTS)
+    // REAL BUSINESS PROFILE (ORIGINAL STORED DATA)
     // ----------------------------------------------------------
     final businessName = safeText(
       preferences.getString('business_name'),
       fallback: 'PS TAX CONSULTANCY',
     );
 
+    final ownerName = safeText(preferences.getString('owner_name'));
+
     final businessTagline = safeText(
       preferences.getString('business_tagline'),
-      fallback:
-          'CORPORATE TAXATION • ENTERPRISE COMPLIANCE • MNC ADVISORY SERVICES',
+      fallback: 'GST • INCOME TAX • ACCOUNTS',
     );
 
     final businessLegalEntity = safeText(
       preferences.getString('business_legal_entity'),
-      fallback: 'PS Global Corporate Tax Consultants LLP',
     );
+
+    final businessAddress = firstNonEmpty([
+      preferences.getString('business_address'),
+      preferences.getString('address'),
+    ], fallback: 'Main Road, Sendurai, Ariyalur District, TN - 621714');
 
     final corporateOffice = safeText(
       preferences.getString('business_corporate_office'),
-      fallback:
-          'Corporate Office: Level 4, Olympia Tech Park, Guindy, Chennai, TN - 600032',
     );
 
     final regionalOffice = safeText(
       preferences.getString('business_regional_office'),
-      fallback:
-          'Regional Office: Main Road, Sendurai, Ariyalur District, TN - 621714',
     );
 
-    final businessAddress = safeText(preferences.getString('business_address'));
+    final businessMobile = firstNonEmpty([
+      preferences.getString('business_mobile'),
+      preferences.getString('business_phone'),
+      preferences.getString('mobile'),
+    ]);
 
-    final businessGstin = safeText(
+    final businessWhatsapp = safeText(
+      preferences.getString('business_whatsapp'),
+    );
+
+    final businessEmail = firstNonEmpty([
+      preferences.getString('business_email'),
+      preferences.getString('email'),
+    ], fallback: 'pstaxconsultancyoffice@gmail.com');
+
+    final businessGstin = firstNonEmpty([
       preferences.getString('business_gstin'),
-      fallback: '33AAQFP4589K1Z4',
-    );
+      preferences.getString('gstin'),
+    ]);
 
-    final businessPan = safeText(
+    final businessPan = firstNonEmpty([
       preferences.getString('business_pan'),
-      fallback: 'AAQFP4589K',
-    );
+      preferences.getString('pan'),
+    ]);
 
     final businessLlpin = safeText(
       preferences.getString('business_llpin'),
-      fallback: 'AAQ-7789',
-    );
-
-    final businessEmail = safeText(
-      preferences.getString('business_email'),
-      fallback: 'corporate@pstaxconsultancy.in',
     );
 
     final businessWebsite = safeText(
       preferences.getString('business_website'),
-      fallback: 'www.pstaxconsultancy.in',
     );
+
+    // ----------------------------------------------------------
+    // REAL BANK DETAILS (ORIGINAL STORED DATA)
+    // ----------------------------------------------------------
+    final bankName = firstNonEmpty([
+      preferences.getString('bank_name'),
+    ]);
+
+    final bankAccountHolder = firstNonEmpty([
+      preferences.getString('bank_account_holder'),
+      businessName,
+    ], fallback: 'PS TAX CONSULTANCY');
+
+    final accountNumber = firstNonEmpty([
+      preferences.getString('bank_account_number'),
+      preferences.getString('account_number'),
+    ]);
+
+    final ifscCode = firstNonEmpty([
+      preferences.getString('bank_ifsc'),
+      preferences.getString('ifsc_code'),
+    ]);
+
+    final bankBranch = firstNonEmpty([
+      preferences.getString('bank_branch'),
+      preferences.getString('branch'),
+    ]);
+
+    final swiftCode = safeText(preferences.getString('swift_code'));
+
+    final upiId = firstNonEmpty([
+      preferences.getString('bank_upi'),
+      preferences.getString('upi_id'),
+    ]);
 
     // ----------------------------------------------------------
     // INVOICE METADATA
@@ -138,7 +179,7 @@ class InvoicePdfService {
     final invoiceNumber = firstNonEmpty([
       invoice['invoice_number'],
       invoice['invoice_no'],
-    ], fallback: 'PSTAX-MNC-2026-0941');
+    ], fallback: '-');
 
     final invoiceDate = formatDate(invoice['invoice_date']);
 
@@ -156,41 +197,56 @@ class InvoicePdfService {
       invoice['client_po_number'],
       invoice['po_number'],
       invoice['purchase_order_number'],
-    ], fallback: 'PO-GLB-2026-8819');
+    ]);
 
     // ----------------------------------------------------------
-    // CUSTOMER DETAILS
+    // REAL CUSTOMER DETAILS (FROM DATABASE / RECORD)
     // ----------------------------------------------------------
     final customerName = firstNonEmpty([
-      invoice['customer_business_name'],
-      invoice['customer_name'],
       customer['business_name'],
+      invoice['customer_business_name'],
       customer['name'],
-    ], fallback: 'Cognizant Technology Solutions India Pvt. Ltd.');
+      invoice['customer_name'],
+    ], fallback: 'Customer');
+
+    final customerContactName = firstNonEmpty([
+      customer['name'],
+      invoice['customer_name'],
+    ]);
 
     final customerAddress = firstNonEmpty([
-      invoice['customer_address'],
       customer['address'],
-    ], fallback: 'Plot No. 1, DLF Cyber City, Mount Poonamallee Rd, Chennai - 600089');
+      invoice['customer_address'],
+    ]);
+
+    final customerMobile = firstNonEmpty([
+      customer['mobile'],
+      invoice['customer_mobile'],
+    ]);
+
+    final customerEmail = firstNonEmpty([
+      customer['email'],
+      invoice['customer_email'],
+    ]);
 
     final customerGstin = firstNonEmpty([
-      invoice['customer_gstin'],
       customer['gstin'],
-    ], fallback: '33AAACC3881C1ZN');
+      invoice['customer_gstin'],
+    ]);
 
     final customerPan = firstNonEmpty([
-      invoice['customer_pan'],
       customer['pan'],
+      invoice['customer_pan'],
     ], fallback: customerGstin.length >= 12
         ? customerGstin.substring(2, 12)
-        : 'AAACC3881C');
+        : '');
 
     final billingContact = firstNonEmpty([
       invoice['billing_contact'],
       invoice['kind_attention'],
       invoice['kind_attn'],
       customer['contact_person'],
-    ], fallback: 'Corporate Finance & Vendor Procurement');
+    ]);
 
     // Place of Supply
     String placeOfSupply = firstNonEmpty([invoice['place_of_supply']]);
@@ -199,82 +255,47 @@ class InvoicePdfService {
         placeOfSupply = 'Tamil Nadu (State Code: 33)';
       } else if (customerGstin.length >= 2) {
         final code = customerGstin.substring(0, 2);
-        placeOfSupply = 'State Code: $code';
+        placeOfSupply = _getStateNameFromCode(code);
       } else {
         placeOfSupply = 'Tamil Nadu (State Code: 33)';
       }
     }
 
     // ----------------------------------------------------------
-    // ENGAGEMENT DETAILS
+    // ENGAGEMENT DETAILS (REAL OR DERIVED FROM INVOICE SERVICE)
     // ----------------------------------------------------------
     final engagementTitle = firstNonEmpty([
       invoice['engagement_title'],
       invoice['engagement_type'],
       invoice['service'],
-    ], fallback: 'Enterprise Tax Automation & Transfer Pricing');
+    ], fallback: 'Professional Tax & Accounting Services');
 
     final masterAgreement = firstNonEmpty([
       invoice['master_agreement'],
       invoice['agreement_reference'],
-    ], fallback: 'MSA-${customerGstin.length >= 5 ? customerGstin.substring(2, 5) : "CTS"}-IN-2025-042');
+      invoice['quotation_number'],
+    ], fallback: invoiceNumber != '-' ? 'REF-$invoiceNumber' : '');
 
     final serviceScope = firstNonEmpty([
       invoice['service_scope'],
       invoice['service_description'],
       invoice['description'],
-    ], fallback: 'Transfer Pricing Benchmarking & Cross-Border Advisory');
+      invoice['service'],
+    ], fallback: 'Statutory GST & Corporate Tax Compliance');
 
     final billingCycle = firstNonEmpty([
       invoice['billing_cycle'],
       invoice['service_period'],
-    ], fallback: 'Q2 FY 2026-27');
+    ], fallback: 'FY ${DateTime.now().year}-${(DateTime.now().year + 1).toString().substring(2)}');
 
     final engagementPartner = firstNonEmpty([
       invoice['engagement_partner'],
       invoice['consultant_assigned'],
-    ], fallback: 'Direct & International Tax');
+      ownerName,
+    ], fallback: 'Direct & Indirect Tax');
 
     // ----------------------------------------------------------
-    // BANK DETAILS
-    // ----------------------------------------------------------
-    final bankName = safeText(
-      preferences.getString('bank_name'),
-      fallback: 'HDFC Bank Ltd. / State Bank of India',
-    );
-
-    final bankAccountHolder = safeText(
-      preferences.getString('bank_account_holder'),
-      fallback: businessName.isNotEmpty ? businessName : 'PS TAX CONSULTANCY',
-    );
-
-    final accountNumber = safeText(
-      preferences.getString('bank_account_number'),
-      fallback: '50200078912345 (Current A/c)',
-    );
-
-    final ifscCode = safeText(
-      preferences.getString('bank_ifsc'),
-      fallback: 'HDFC0000123',
-    );
-
-    final bankBranch = safeText(
-      preferences.getString('bank_branch'),
-      fallback: 'Guindy, Chennai',
-    );
-
-    final swiftCode = safeText(
-      preferences.getString('swift_code'),
-      fallback: 'HDFCINBBXXX',
-    );
-
-    final upiId = safeText(
-      preferences.getString('bank_upi'),
-      fallback: 'pstax@hdfcbank',
-    );
-
-    // ----------------------------------------------------------
-    // ITEMS / SERVICES
+    // ITEMS / SERVICES (READ REAL DATA FROM DATABASE)
     // ----------------------------------------------------------
     final List<Map<String, dynamic>> items = [];
     final invoiceId = _invoiceId(invoice);
@@ -299,12 +320,15 @@ class InvoicePdfService {
     }
 
     if (items.isEmpty) {
-      final serviceName = firstNonEmpty([invoice['service']],
-          fallback: 'Enterprise Transfer Pricing Benchmarking & Documentation');
+      final serviceName = firstNonEmpty([
+        invoice['service'],
+      ], fallback: 'Professional Tax Services');
+
       final desc = firstNonEmpty([
         invoice['service_description'],
         invoice['description'],
-      ], fallback: 'Form 3CEB certification, economic analysis & TP study report compliance');
+      ]);
+
       final qty = toDouble(invoice['quantity']);
       final rateVal = toDouble(invoice['rate']);
       final sub = toDouble(invoice['subtotal']);
@@ -314,14 +338,14 @@ class InvoicePdfService {
         'description': desc,
         'sac_code': firstNonEmpty([invoice['sac_code'], invoice['sac']], fallback: '998231'),
         'quantity': qty > 0 ? qty : 1.0,
-        'unit': firstNonEmpty([invoice['unit']], fallback: '1 Study'),
-        'rate': rateVal > 0 ? rateVal : 125000.0,
-        'amount': sub > 0 ? sub : 125000.0,
+        'unit': firstNonEmpty([invoice['unit']], fallback: '${formatQuantity(qty > 0 ? qty : 1.0)} Nos'),
+        'rate': rateVal,
+        'amount': sub > 0 ? sub : (qty > 0 ? qty * rateVal : rateVal),
       });
     }
 
     // ----------------------------------------------------------
-    // FINANCIAL AMOUNTS
+    // FINANCIAL AMOUNTS (REAL NUMBERS)
     // ----------------------------------------------------------
     double subtotal = toDouble(invoice['subtotal']);
     if (subtotal <= 0) {
@@ -331,9 +355,7 @@ class InvoicePdfService {
       });
     }
 
-    final gstPercent = toDouble(invoice['gst_percent']) > 0
-        ? toDouble(invoice['gst_percent'])
-        : 18.0;
+    final gstPercent = toDouble(invoice['gst_percent']);
 
     String gstType = safeText(invoice['gst_type'], fallback: 'LOCAL').toUpperCase();
     if (customerGstin.length >= 2 && !customerGstin.startsWith('33')) {
@@ -344,7 +366,7 @@ class InvoicePdfService {
     double sgst = toDouble(invoice['sgst']);
     double igst = toDouble(invoice['igst']);
 
-    if (cgst == 0 && sgst == 0 && igst == 0) {
+    if (cgst == 0 && sgst == 0 && igst == 0 && gstPercent > 0) {
       if (gstType == 'INTERSTATE') {
         igst = subtotal * (gstPercent / 100.0);
       } else {
@@ -361,6 +383,12 @@ class InvoicePdfService {
     final amountInWords = amountToWords(total.round());
 
     // ----------------------------------------------------------
+    // SAVED TERMS & CONDITIONS
+    // ----------------------------------------------------------
+    final savedTerms =
+        preferences.getStringList('invoice_terms_conditions') ?? <String>[];
+
+    // ----------------------------------------------------------
     // BUILD MULTIPAGE A4 DOCUMENT
     // ----------------------------------------------------------
     pdf.addPage(
@@ -375,11 +403,14 @@ class InvoicePdfService {
             showLogo: showLogo,
             logoImage: logoImage,
             businessName: businessName,
+            ownerName: ownerName,
             businessTagline: businessTagline,
             businessLegalEntity: businessLegalEntity,
             corporateOffice: corporateOffice,
             regionalOffice: regionalOffice,
-            customAddress: businessAddress,
+            businessAddress: businessAddress,
+            businessMobile: businessMobile,
+            businessWhatsapp: businessWhatsapp,
             llpin: businessLlpin,
             gstin: businessGstin,
             pan: businessPan,
@@ -437,9 +468,12 @@ class InvoicePdfService {
                   flex: 5,
                   child: _buildBilledToBox(
                     customerName: customerName,
+                    customerContactName: customerContactName,
                     customerAddress: customerAddress,
                     customerGstin: customerGstin,
                     customerPan: customerPan,
+                    customerMobile: customerMobile,
+                    customerEmail: customerEmail,
                     billingContact: billingContact,
                     boldFont: boldFont,
                     regularFont: regularFont,
@@ -556,6 +590,7 @@ class InvoicePdfService {
                 pw.Expanded(
                   flex: 60,
                   child: _buildTermsBox(
+                    savedTerms: savedTerms,
                     invoiceNumber: invoiceNumber,
                     businessEmail: businessEmail,
                     paymentTerms: paymentTerms,
@@ -568,6 +603,7 @@ class InvoicePdfService {
                   flex: 40,
                   child: _buildSignatureBox(
                     businessName: businessName,
+                    ownerName: ownerName,
                     signatureImage: signatureImage,
                     boldFont: boldFont,
                     regularFont: regularFont,
@@ -584,17 +620,20 @@ class InvoicePdfService {
   }
 
   // ============================================================
-  // CORPORATE HEADER
+  // CORPORATE HEADER (USING REAL STORED DETAILS)
   // ============================================================
   static pw.Widget _buildCorporateHeader({
     required bool showLogo,
     required pw.MemoryImage? logoImage,
     required String businessName,
+    required String ownerName,
     required String businessTagline,
     required String businessLegalEntity,
     required String corporateOffice,
     required String regionalOffice,
-    required String customAddress,
+    required String businessAddress,
+    required String businessMobile,
+    required String businessWhatsapp,
     required String llpin,
     required String gstin,
     required String pan,
@@ -608,9 +647,26 @@ class InvoicePdfService {
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
+    // Build clean registration line from non-empty fields
+    final regParts = <String>[];
+    if (llpin.isNotEmpty) regParts.add('LLPIN: $llpin');
+    if (gstin.isNotEmpty) regParts.add('GSTIN: $gstin');
+    if (pan.isNotEmpty) regParts.add('PAN: $pan');
+    final registrationLine = regParts.join('  |  ');
+
+    // Build clean contact line
+    final contactParts = <String>[];
+    if (businessMobile.isNotEmpty) contactParts.add('Phone: $businessMobile');
+    if (businessWhatsapp.isNotEmpty && businessWhatsapp != businessMobile) {
+      contactParts.add('WhatsApp: $businessWhatsapp');
+    }
+    if (email.isNotEmpty) contactParts.add('Email: $email');
+    if (website.isNotEmpty) contactParts.add('Web: $website');
+    final contactLine = contactParts.join('  |  ');
+
     return pw.Column(
       children: [
-        // Top 2-color accent line
+        // Top 2-color accent bar
         pw.Row(
           children: [
             pw.Expanded(child: pw.Container(height: 3.5, color: black)),
@@ -621,7 +677,7 @@ class InvoicePdfService {
         pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            // Left Column: Business & Office Details
+            // Left Column: Business, Address & Identifiers
             pw.Expanded(
               flex: 68,
               child: pw.Row(
@@ -653,8 +709,8 @@ class InvoicePdfService {
                             letterSpacing: 0.35,
                           ),
                         ),
-                        pw.SizedBox(height: 3),
-                        if (businessLegalEntity.isNotEmpty)
+                        if (businessLegalEntity.isNotEmpty) ...[
+                          pw.SizedBox(height: 2),
                           pw.Text(
                             businessLegalEntity,
                             style: pw.TextStyle(
@@ -663,62 +719,73 @@ class InvoicePdfService {
                               color: darkGrey,
                             ),
                           ),
-                        if (customAddress.isNotEmpty)
-                          pw.Padding(
-                            padding: const pw.EdgeInsets.only(top: 1.5),
-                            child: pw.Text(
-                              customAddress,
-                              style: pw.TextStyle(
-                                font: regularFont,
-                                fontSize: 5.8,
-                                color: darkGrey,
-                              ),
-                            ),
-                          )
-                        else ...[
-                          if (corporateOffice.isNotEmpty)
-                            pw.Padding(
-                              padding: const pw.EdgeInsets.only(top: 1.5),
-                              child: pw.Text(
-                                corporateOffice,
-                                style: pw.TextStyle(
-                                  font: regularFont,
-                                  fontSize: 5.7,
-                                  color: darkGrey,
-                                ),
-                              ),
-                            ),
-                          if (regionalOffice.isNotEmpty)
-                            pw.Padding(
-                              padding: const pw.EdgeInsets.only(top: 1),
-                              child: pw.Text(
-                                regionalOffice,
-                                style: pw.TextStyle(
-                                  font: regularFont,
-                                  fontSize: 5.7,
-                                  color: darkGrey,
-                                ),
-                              ),
-                            ),
                         ],
-                        pw.SizedBox(height: 2.5),
-                        pw.Text(
-                          'LLPIN: $llpin | GSTIN: $gstin | PAN: $pan',
-                          style: pw.TextStyle(
-                            font: boldFont,
-                            fontSize: 5.8,
-                            color: darkGrey,
+                        if (ownerName.isNotEmpty) ...[
+                          pw.SizedBox(height: 1.5),
+                          pw.Text(
+                            ownerName,
+                            style: pw.TextStyle(
+                              font: regularFont,
+                              fontSize: 5.9,
+                              color: darkGrey,
+                            ),
                           ),
-                        ),
-                        pw.SizedBox(height: 1.5),
-                        pw.Text(
-                          'Email: $email | Web: $website',
-                          style: pw.TextStyle(
-                            font: regularFont,
-                            fontSize: 5.8,
-                            color: darkGrey,
+                        ],
+                        if (businessAddress.isNotEmpty) ...[
+                          pw.SizedBox(height: 1.5),
+                          pw.Text(
+                            businessAddress,
+                            style: pw.TextStyle(
+                              font: regularFont,
+                              fontSize: 5.8,
+                              color: darkGrey,
+                            ),
                           ),
-                        ),
+                        ],
+                        if (corporateOffice.isNotEmpty && corporateOffice != businessAddress) ...[
+                          pw.SizedBox(height: 1),
+                          pw.Text(
+                            corporateOffice,
+                            style: pw.TextStyle(
+                              font: regularFont,
+                              fontSize: 5.7,
+                              color: darkGrey,
+                            ),
+                          ),
+                        ],
+                        if (regionalOffice.isNotEmpty && regionalOffice != businessAddress) ...[
+                          pw.SizedBox(height: 1),
+                          pw.Text(
+                            regionalOffice,
+                            style: pw.TextStyle(
+                              font: regularFont,
+                              fontSize: 5.7,
+                              color: darkGrey,
+                            ),
+                          ),
+                        ],
+                        if (registrationLine.isNotEmpty) ...[
+                          pw.SizedBox(height: 2.5),
+                          pw.Text(
+                            registrationLine,
+                            style: pw.TextStyle(
+                              font: boldFont,
+                              fontSize: 5.8,
+                              color: darkGrey,
+                            ),
+                          ),
+                        ],
+                        if (contactLine.isNotEmpty) ...[
+                          pw.SizedBox(height: 1.5),
+                          pw.Text(
+                            contactLine,
+                            style: pw.TextStyle(
+                              font: regularFont,
+                              fontSize: 5.8,
+                              color: darkGrey,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -770,17 +837,30 @@ class InvoicePdfService {
   }
 
   // ============================================================
-  // BILLED TO BOX
+  // BILLED TO BOX (USING REAL CUSTOMER DATA)
   // ============================================================
   static pw.Widget _buildBilledToBox({
     required String customerName,
+    required String customerContactName,
     required String customerAddress,
     required String customerGstin,
     required String customerPan,
+    required String customerMobile,
+    required String customerEmail,
     required String billingContact,
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
+    final regParts = <String>[];
+    if (customerGstin.isNotEmpty) regParts.add('GSTIN: $customerGstin');
+    if (customerPan.isNotEmpty) regParts.add('PAN: $customerPan');
+    final customerReg = regParts.join('  |  ');
+
+    final contactParts = <String>[];
+    if (customerMobile.isNotEmpty) contactParts.add('Mobile: $customerMobile');
+    if (customerEmail.isNotEmpty) contactParts.add('Email: $customerEmail');
+    final customerContact = contactParts.join('  |  ');
+
     return pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.fromLTRB(10, 8, 10, 8),
@@ -809,6 +889,17 @@ class InvoicePdfService {
               color: black,
             ),
           ),
+          if (customerContactName.isNotEmpty && customerContactName != customerName) ...[
+            pw.SizedBox(height: 1.5),
+            pw.Text(
+              customerContactName,
+              style: pw.TextStyle(
+                font: regularFont,
+                fontSize: 6.3,
+                color: darkGrey,
+              ),
+            ),
+          ],
           if (customerAddress.isNotEmpty) ...[
             pw.SizedBox(height: 2.5),
             pw.Text(
@@ -820,23 +911,36 @@ class InvoicePdfService {
               ),
             ),
           ],
-          pw.SizedBox(height: 3),
-          pw.Text(
-            'GSTIN: $customerGstin | PAN: $customerPan',
-            style: pw.TextStyle(
-              font: boldFont,
-              fontSize: 6.2,
-              color: darkGrey,
+          if (customerReg.isNotEmpty) ...[
+            pw.SizedBox(height: 3),
+            pw.Text(
+              customerReg,
+              style: pw.TextStyle(
+                font: boldFont,
+                fontSize: 6.2,
+                color: darkGrey,
+              ),
             ),
-          ),
+          ],
           if (billingContact.isNotEmpty) ...[
-            pw.SizedBox(height: 2.5),
+            pw.SizedBox(height: 2),
             pw.Text(
               'Attn: $billingContact',
               style: pw.TextStyle(
                 font: regularFont,
                 fontSize: 6.2,
                 color: darkGrey,
+              ),
+            ),
+          ],
+          if (customerContact.isNotEmpty) ...[
+            pw.SizedBox(height: 2),
+            pw.Text(
+              customerContact,
+              style: pw.TextStyle(
+                font: regularFont,
+                fontSize: 6.0,
+                color: grey,
               ),
             ),
           ],
@@ -902,7 +1006,7 @@ class InvoicePdfService {
   }
 
   // ============================================================
-  // SERVICE TABLE
+  // SERVICE TABLE (WITH REAL INVOICE ITEMS)
   // ============================================================
   static pw.Widget _buildServiceTable({
     required List<Map<String, dynamic>> items,
@@ -939,7 +1043,7 @@ class InvoicePdfService {
         it['service'],
         it['name'],
         it['description'],
-      ], fallback: 'Corporate Tax Consulting');
+      ], fallback: 'Professional Tax Services');
 
       final deliverables = firstNonEmpty([
         it['description'],
@@ -1034,7 +1138,7 @@ class InvoicePdfService {
   }
 
   // ============================================================
-  // WIRE REMITTANCE BOX
+  // WIRE REMITTANCE BOX (REAL USER BANK DETAILS)
   // ============================================================
   static pw.Widget _buildWireRemittanceBox({
     required String accountTitle,
@@ -1049,6 +1153,13 @@ class InvoicePdfService {
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
+    final hasBankDetails =
+        bankName.isNotEmpty ||
+        accountNumber.isNotEmpty ||
+        ifscCode.isNotEmpty ||
+        bankBranch.isNotEmpty ||
+        upiId.isNotEmpty;
+
     final upiUri = upiId.isNotEmpty
         ? 'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(businessName.isNotEmpty ? businessName : "PS Tax Consultancy")}&am=${totalAmount > 0 ? totalAmount.toStringAsFixed(2) : ""}&cu=INR'
         : '';
@@ -1078,20 +1189,38 @@ class InvoicePdfService {
                 pw.Container(height: 1.2, width: 140, color: red),
                 pw.SizedBox(height: 4),
                 _bankLine('Account Title', accountTitle, boldFont, regularFont),
-                _bankLine('Bank', bankName, boldFont, regularFont),
-                _bankLine('Account Number', accountNumber, boldFont, regularFont),
-                _bankLine(
-                  'IFSC Code',
-                  bankBranch.isNotEmpty ? '$ifscCode | Branch: $bankBranch' : ifscCode,
-                  boldFont,
-                  regularFont,
-                ),
-                _bankLine(
-                  'SWIFT Code',
-                  upiId.isNotEmpty ? '$swiftCode | UPI: $upiId' : swiftCode,
-                  boldFont,
-                  regularFont,
-                ),
+                if (bankName.isNotEmpty)
+                  _bankLine('Bank', bankName, boldFont, regularFont),
+                if (accountNumber.isNotEmpty)
+                  _bankLine('Account Number', accountNumber, boldFont, regularFont),
+                if (ifscCode.isNotEmpty || bankBranch.isNotEmpty)
+                  _bankLine(
+                    'IFSC Code',
+                    bankBranch.isNotEmpty ? '$ifscCode | Branch: $bankBranch' : ifscCode,
+                    boldFont,
+                    regularFont,
+                  ),
+                if (swiftCode.isNotEmpty || upiId.isNotEmpty)
+                  _bankLine(
+                    swiftCode.isNotEmpty ? 'SWIFT / UPI' : 'UPI',
+                    swiftCode.isNotEmpty && upiId.isNotEmpty
+                        ? '$swiftCode | UPI: $upiId'
+                        : (upiId.isNotEmpty ? upiId : swiftCode),
+                    boldFont,
+                    regularFont,
+                  ),
+                if (!hasBankDetails)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(top: 2),
+                    child: pw.Text(
+                      'Please contact our office for wire remittance advice.',
+                      style: pw.TextStyle(
+                        font: regularFont,
+                        fontSize: 5.8,
+                        color: grey,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1139,13 +1268,17 @@ class InvoicePdfService {
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
-    final halfPercent = gstPercent > 0 ? gstPercent / 2.0 : 9.0;
+    final halfPercent = gstPercent > 0 ? gstPercent / 2.0 : 0.0;
 
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.end,
       children: [
         _calcRow('Taxable Subtotal:', money(subtotal), boldFont, regularFont),
-        if (gstType == 'INTERSTATE') ...[
+        if (gstPercent <= 0) ...[
+          _calcRow('CGST (0.0%):', money(0.0), boldFont, regularFont),
+          _calcRow('SGST (0.0%):', money(0.0), boldFont, regularFont),
+          _calcRow('IGST (0.0%):', money(0.0), boldFont, regularFont),
+        ] else if (gstType == 'INTERSTATE') ...[
           _calcRow('CGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow('SGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow(
@@ -1205,12 +1338,30 @@ class InvoicePdfService {
   // TERMS & CONDITIONS BOX
   // ============================================================
   static pw.Widget _buildTermsBox({
+    required List<String> savedTerms,
     required String invoiceNumber,
     required String businessEmail,
     required String paymentTerms,
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
+    final terms = <String>[];
+
+    if (savedTerms.isNotEmpty) {
+      terms.addAll(savedTerms);
+    } else {
+      terms.add('Payment terms are strictly $paymentTerms from date of invoice generation.');
+      if (invoiceNumber != '-') {
+        terms.add('Mandatory wire instruction: Cite invoice number $invoiceNumber in transaction advice.');
+      } else {
+        terms.add('Please mention the invoice number in your remittance transaction advice.');
+      }
+      terms.add('Corporate TDS deduction under Section 194J to be furnished via Form 16A quarterly.');
+      if (businessEmail.isNotEmpty) {
+        terms.add('For billing clarification or remittance advice, contact $businessEmail.');
+      }
+    }
+
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -1224,10 +1375,8 @@ class InvoicePdfService {
           ),
         ),
         pw.SizedBox(height: 3.5),
-        _termItem('1', 'Payment terms are strictly $paymentTerms from date of invoice generation.', regularFont),
-        _termItem('2', 'Mandatory wire instruction: Cite invoice number $invoiceNumber in transaction advice.', regularFont),
-        _termItem('3', 'Corporate TDS deduction under Section 194J to be furnished via Form 16A quarterly.', regularFont),
-        _termItem('4', 'For billing clarification or remittance advice, contact $businessEmail.', regularFont),
+        for (int i = 0; i < terms.length; i++)
+          _termItem('${i + 1}', terms[i], regularFont),
       ],
     );
   }
@@ -1255,6 +1404,7 @@ class InvoicePdfService {
   // ============================================================
   static pw.Widget _buildSignatureBox({
     required String businessName,
+    required String ownerName,
     required pw.MemoryImage? signatureImage,
     required pw.Font boldFont,
     required pw.Font regularFont,
@@ -1292,7 +1442,7 @@ class InvoicePdfService {
         ),
         pw.SizedBox(height: 1.5),
         pw.Text(
-          'Tax & Corporate Advisory Practice',
+          ownerName.isNotEmpty ? ownerName : 'Tax & Corporate Advisory Practice',
           textAlign: pw.TextAlign.center,
           style: pw.TextStyle(
             font: regularFont,
@@ -1562,6 +1712,34 @@ class InvoicePdfService {
     ];
     if (month < 1 || month > 12) return '';
     return months[month - 1];
+  }
+
+  static String _getStateNameFromCode(String code) {
+    const stateMap = {
+      '01': 'Jammu & Kashmir',
+      '02': 'Himachal Pradesh',
+      '03': 'Punjab',
+      '04': 'Chandigarh',
+      '05': 'Uttarakhand',
+      '06': 'Haryana',
+      '07': 'Delhi',
+      '08': 'Rajasthan',
+      '09': 'Uttar Pradesh',
+      '10': 'Bihar',
+      '19': 'West Bengal',
+      '24': 'Gujarat',
+      '27': 'Maharashtra',
+      '29': 'Karnataka',
+      '32': 'Kerala',
+      '33': 'Tamil Nadu',
+      '36': 'Telangana',
+      '37': 'Andhra Pradesh',
+    };
+    final name = stateMap[code];
+    if (name != null) {
+      return '$name (State Code: $code)';
+    }
+    return 'State Code: $code';
   }
 
   // ============================================================
