@@ -748,17 +748,13 @@ class InvoicePdfService {
                 children: [
                   pw.Container(
                     alignment: pw.Alignment.center,
-                    padding: const pw.EdgeInsets.symmetric(vertical: 5.5),
-                    decoration: pw.BoxDecoration(
-                      color: black,
-                      borderRadius: pw.BorderRadius.circular(2),
-                    ),
+                    padding: const pw.EdgeInsets.only(bottom: 4, top: 1),
                     child: pw.Text(
                       'TAX INVOICE',
                       style: pw.TextStyle(
                         font: boldFont,
-                        fontSize: 9.5,
-                        color: white,
+                        fontSize: 12.5,
+                        color: red,
                         letterSpacing: 1.2,
                       ),
                     ),
