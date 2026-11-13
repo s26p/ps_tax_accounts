@@ -182,18 +182,16 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       final customerId = widget.customer['id'] as int;
 
       // ========================================================
-      // INSERT PAYMENT
+      // RECORD PAYMENT & AUTO-SETTLE INVOICES
       // ========================================================
 
-      await database.insertPayment({
-        'customer_id': customerId,
-        'invoice_id': null,
-        'amount': amount,
-        'payment_date':
-            selectedDate.toIso8601String(),
-        'payment_mode': selectedPaymentMode,
-        'notes': notesController.text.trim(),
-      });
+      await database.recordQuickPayment(
+        customerId: customerId,
+        amount: amount,
+        paymentMode: selectedPaymentMode,
+        notes: notesController.text.trim(),
+        paymentDate: selectedDate,
+      );
 
       FirestoreSyncService.instance.triggerBackgroundSync();
 

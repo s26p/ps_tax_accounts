@@ -25,6 +25,7 @@ class InvoiceDetailsScreen extends StatefulWidget {
 class _InvoiceDetailsScreenState
     extends State<InvoiceDetailsScreen> {
   Map<String, dynamic>? customer;
+  Map<String, dynamic>? _updatedInvoice;
 
   bool isLoadingCustomer = true;
   bool isGeneratingPdf = false;
@@ -33,6 +34,210 @@ class _InvoiceDetailsScreenState
   void initState() {
     super.initState();
     loadCustomer();
+  }
+
+  // =====================================================
+  // RECORD DIRECT PAYMENT
+  // =====================================================
+
+  Future<void> _openRecordPaymentDialog(double pendingDue) async {
+    final inv = _updatedInvoice ?? widget.invoice;
+    final invId = (inv['id'] as num?)?.toInt();
+    if (invId == null) return;
+
+    final amountController =
+        TextEditingController(text: pendingDue.toStringAsFixed(2));
+    final notesController = TextEditingController();
+    String paymentMode = 'UPI';
+    DateTime paymentDate = DateTime.now();
+    bool isSaving = false;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.payments_rounded,
+                                color: Color(0xFF16A34A)),
+                            SizedBox(width: 8),
+                            Text(
+                              'Record Payment',
+                              style: TextStyle(
+                                  fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Invoice #${inv['invoice_number']} • Due: ₹${pendingDue.toStringAsFixed(2)}',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: amountController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Payment Amount (₹) *',
+                        prefixIcon: Icon(Icons.currency_rupee),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Quick Chips
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ActionChip(
+                          label: Text(
+                              'Full Due (₹${pendingDue.toStringAsFixed(0)})'),
+                          backgroundColor: Colors.green.shade50,
+                          side: BorderSide(color: Colors.green.shade200),
+                          onPressed: () => setModalState(() =>
+                              amountController.text =
+                                  pendingDue.toStringAsFixed(2)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Payment Mode
+                    const Text('Payment Mode',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children:
+                          ['UPI', 'Cash', 'Bank Transfer', 'Cheque'].map((mode) {
+                        final isSel = paymentMode == mode;
+                        return ChoiceChip(
+                          label: Text(mode),
+                          selected: isSel,
+                          selectedColor: const Color(0xFF16A34A),
+                          labelStyle: TextStyle(
+                            color: isSel ? Colors.white : Colors.black87,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                          onSelected: (_) =>
+                              setModalState(() => paymentMode = mode),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+
+                    TextField(
+                      controller: notesController,
+                      decoration: const InputDecoration(
+                        labelText: 'Notes / Reference (Optional)',
+                        hintText: 'e.g. UPI Ref #, Cheque #',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.notes_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2))
+                            : const Icon(Icons.check_circle_rounded),
+                        label: Text(
+                          isSaving ? 'Saving...' : 'Confirm Payment',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final amt = double.tryParse(
+                                        amountController.text.trim()) ??
+                                    0.0;
+                                if (amt <= 0) return;
+
+                                setModalState(() => isSaving = true);
+                                await DatabaseHelper.instance.recordInvoicePayment(
+                                  invoiceId: invId,
+                                  amount: amt,
+                                  paymentMode: paymentMode,
+                                  notes: notesController.text.trim(),
+                                  paymentDate: paymentDate,
+                                );
+
+                                final refreshed = await DatabaseHelper.instance
+                                    .getInvoiceById(invId);
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (!mounted) return;
+
+                                setState(() {
+                                  _updatedInvoice = refreshed;
+                                });
+
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                        'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully'),
+                                    backgroundColor: Colors.green,
+                                  ),
+                                );
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   // =====================================================
@@ -95,7 +300,7 @@ class _InvoiceDetailsScreenState
   }
 
   return await InvoicePdfService.createPdf(
-    widget.invoice,
+    _updatedInvoice ?? widget.invoice,
     customer!,
   );
 }
@@ -244,7 +449,7 @@ class _InvoiceDetailsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final invoice = widget.invoice;
+    final invoice = _updatedInvoice ?? widget.invoice;
 
     // =====================================================
     // BASIC VALUES
@@ -774,6 +979,31 @@ class _InvoiceDetailsScreenState
                   ),
 
                   if (paidAmount < total) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () => _openRecordPaymentDialog(
+                          (total - paidAmount).clamp(0.0, double.infinity),
+                        ),
+                        icon: const Icon(Icons.payments_rounded),
+                        label: const Text(
+                          'Record Payment / Mark as Paid',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,

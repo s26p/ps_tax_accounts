@@ -22,14 +22,14 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
   bool isLoading = true;
 
+  String selectedFilter = 'ALL';
+
   @override
   void initState() {
     super.initState();
     loadInvoices();
 
-    searchController.addListener(() {
-      searchInvoices(searchController.text);
-    });
+    searchController.addListener(_applyFilters);
 
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
   }
@@ -43,6 +43,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   @override
   void dispose() {
     FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSync);
+    searchController.removeListener(_applyFilters);
     searchController.dispose();
     super.dispose();
   }
@@ -65,9 +66,9 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
       setState(() {
         invoices = data;
-        filteredInvoices = data;
         isLoading = false;
       });
+      _applyFilters();
     } catch (e) {
       if (!mounted) return;
 
@@ -85,37 +86,59 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   }
 
   // =====================================================
-  // SEARCH
+  // APPLY FILTERS (SEARCH & STATUS)
   // =====================================================
 
-  void searchInvoices(String query) {
-    final search = query.trim().toLowerCase();
+  void _applyFilters() {
+    final search = searchController.text.trim().toLowerCase();
 
-    if (search.isEmpty) {
-      setState(() {
-        filteredInvoices = invoices;
-      });
-      return;
+    List<Map<String, dynamic>> results = invoices;
+
+    // 1. Status Filter
+    if (selectedFilter != 'ALL') {
+      results = results.where((inv) {
+        final st = (inv['payment_status'] ?? 'PENDING').toString().toUpperCase();
+        return st == selectedFilter;
+      }).toList();
     }
 
-    final results = invoices.where((invoice) {
-      final invoiceNumber =
-          (invoice['invoice_number'] ?? '').toString().toLowerCase();
+    // 2. Search Text
+    if (search.isNotEmpty) {
+      results = results.where((invoice) {
+        final invoiceNumber =
+            (invoice['invoice_number'] ?? '').toString().toLowerCase();
+        final service =
+            (invoice['service'] ?? '').toString().toLowerCase();
+        final gstType =
+            (invoice['gst_type'] ?? '').toString().toLowerCase();
+        final customerName =
+            (invoice['customer_name'] ?? '').toString().toLowerCase();
+        final businessName =
+            (invoice['business_name'] ?? '').toString().toLowerCase();
+        final personName =
+            (invoice['person_name'] ?? '').toString().toLowerCase();
+        final mobile =
+            (invoice['customer_mobile'] ?? invoice['mobile'] ?? '')
+                .toString()
+                .toLowerCase();
 
-      final service =
-          (invoice['service'] ?? '').toString().toLowerCase();
-
-      final gstType =
-          (invoice['gst_type'] ?? '').toString().toLowerCase();
-
-      return invoiceNumber.contains(search) ||
-          service.contains(search) ||
-          gstType.contains(search);
-    }).toList();
+        return invoiceNumber.contains(search) ||
+            service.contains(search) ||
+            gstType.contains(search) ||
+            customerName.contains(search) ||
+            businessName.contains(search) ||
+            personName.contains(search) ||
+            mobile.contains(search);
+      }).toList();
+    }
 
     setState(() {
       filteredInvoices = results;
     });
+  }
+
+  void searchInvoices(String query) {
+    _applyFilters();
   }
 
   // =====================================================
@@ -458,6 +481,33 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     }
   }
 
+  Widget _buildFilterChip(String filterKey, String label) {
+    final isSelected = selectedFilter == filterKey;
+    return ChoiceChip(
+      label: Text(label),
+      selected: isSelected,
+      selectedColor: const Color(0xFFE50914),
+      backgroundColor: Colors.white,
+      labelStyle: TextStyle(
+        color: isSelected ? Colors.white : const Color(0xFF111111),
+        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+        fontSize: 12,
+      ),
+      side: BorderSide(
+        color: isSelected ? const Color(0xFFE50914) : Colors.grey.shade300,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onSelected: (val) {
+        if (val) {
+          setState(() {
+            selectedFilter = filterKey;
+          });
+          _applyFilters();
+        }
+      },
+    );
+  }
+
   // =====================================================
   // INVOICE CARD
   // =====================================================
@@ -467,6 +517,13 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   ) {
     final invoiceNumber =
         (invoice['invoice_number'] ?? '-').toString();
+
+    final customerName = (invoice['customer_name'] ??
+            invoice['business_name'] ??
+            invoice['person_name'] ??
+            '')
+        .toString()
+        .trim();
 
     final service =
         (invoice['service'] ?? '-').toString();
@@ -486,6 +543,15 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               totalValue.toString(),
             ) ??
             0;
+
+    final paidAmount = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
+    final paymentStatus = (invoice['payment_status'] ?? 'PENDING')
+        .toString()
+        .toUpperCase();
+    final isPaid =
+        paymentStatus == 'PAID' || (paidAmount >= (total - 0.001) && total > 0);
+    final isPartial = !isPaid && (paymentStatus == 'PARTIAL' || paidAmount > 0);
+    final due = (total - paidAmount).clamp(0.0, double.infinity);
 
     final isInterState =
         gstType == 'INTERSTATE';
@@ -550,21 +616,79 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                       crossAxisAlignment:
                           CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          invoiceNumber,
-                          maxLines: 1,
-                          overflow:
-                              TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight:
-                                FontWeight.bold,
-                            color:
-                                Color(0xFF111111),
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                invoiceNumber,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF111111),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: isPaid
+                                    ? Colors.green.withValues(alpha: 0.12)
+                                    : isPartial
+                                        ? Colors.orange.withValues(alpha: 0.12)
+                                        : const Color(0xFFE50914)
+                                            .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                isPaid
+                                    ? 'PAID'
+                                    : isPartial
+                                        ? 'PARTIAL (Due: ₹${due.toStringAsFixed(0)})'
+                                        : 'PENDING',
+                                style: TextStyle(
+                                  color: isPaid
+                                      ? Colors.green.shade800
+                                      : isPartial
+                                          ? Colors.orange.shade900
+                                          : const Color(0xFFE50914),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
 
-                        const SizedBox(height: 5),
+                        if (customerName.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.person_outline_rounded,
+                                size: 14,
+                                color: Colors.grey.shade700,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  customerName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF111111),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+
+                        const SizedBox(height: 3),
 
                         Text(
                           service,
@@ -572,29 +696,29 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                           overflow:
                               TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 12,
                             color:
-                                Colors.grey.shade700,
+                                Colors.grey.shade600,
                             fontWeight:
-                                FontWeight.w500,
+                                FontWeight.w400,
                           ),
                         ),
 
-                        const SizedBox(height: 7),
+                        const SizedBox(height: 6),
 
                         Row(
                           children: [
                             Icon(
                               Icons.calendar_today_outlined,
-                              size: 14,
+                              size: 13,
                               color:
                                   Colors.grey.shade600,
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 5),
                             Text(
                               date,
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 11.5,
                                 color:
                                     Colors.grey.shade600,
                               ),
@@ -1084,8 +1208,35 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                             ),
                           ),
 
+                          const SizedBox(height: 12),
+
+                          // STATUS FILTER CHIPS
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _buildFilterChip('ALL', 'All (${invoices.length})'),
+                                const SizedBox(width: 8),
+                                _buildFilterChip(
+                                  'PENDING',
+                                  'Pending (${invoices.where((i) => (i['payment_status'] ?? '').toString().toUpperCase() == 'PENDING').length})',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildFilterChip(
+                                  'PARTIAL',
+                                  'Partial (${invoices.where((i) => (i['payment_status'] ?? '').toString().toUpperCase() == 'PARTIAL').length})',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildFilterChip(
+                                  'PAID',
+                                  'Paid (${invoices.where((i) => (i['payment_status'] ?? '').toString().toUpperCase() == 'PAID').length})',
+                                ),
+                              ],
+                            ),
+                          ),
+
                           const SizedBox(
-                            height: 20,
+                            height: 16,
                           ),
 
                           // SECTION TITLE

@@ -1637,17 +1637,44 @@ class DatabaseHelper {
   Future<List<Map<String, dynamic>>> getInvoices() async {
     final db = await database;
 
-    return await db.query('invoices', orderBy: 'id DESC');
+    return await db.rawQuery(
+      '''
+      SELECT i.*, 
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Customer') as customer_name,
+             c.name as person_name,
+             c.business_name,
+             c.mobile as customer_mobile,
+             c.email as customer_email,
+             c.gstin as customer_gstin,
+             c.pan as customer_pan,
+             c.address as customer_address
+      FROM invoices i
+      LEFT JOIN customers c ON i.customer_id = c.id
+      ORDER BY i.id DESC
+      ''',
+    );
   }
 
   Future<Map<String, dynamic>?> getInvoiceById(int invoiceId) async {
     final db = await database;
 
-    final result = await db.query(
-      'invoices',
-      where: 'id = ?',
-      whereArgs: [invoiceId],
-      limit: 1,
+    final result = await db.rawQuery(
+      '''
+      SELECT i.*, 
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Customer') as customer_name,
+             c.name as person_name,
+             c.business_name,
+             c.mobile as customer_mobile,
+             c.email as customer_email,
+             c.gstin as customer_gstin,
+             c.pan as customer_pan,
+             c.address as customer_address
+      FROM invoices i
+      LEFT JOIN customers c ON i.customer_id = c.id
+      WHERE i.id = ?
+      LIMIT 1
+      ''',
+      [invoiceId],
     );
 
     if (result.isEmpty) {
@@ -1878,17 +1905,24 @@ class DatabaseHelper {
   // ============================================================
 
   Future<double> getTotalOutstandingAmount() async {
-    final totalInvoice = await getTotalInvoiceAmount();
+    final db = await database;
+    final result = await db.rawQuery(
+      '''
+      SELECT SUM(
+        CASE 
+          WHEN UPPER(COALESCE(payment_status, '')) = 'PAID' THEN 0 
+          ELSE MAX(0, total - COALESCE(paid_amount, 0)) 
+        END
+      ) as total
+      FROM invoices
+      ''',
+    );
 
-    final totalPaid = await getTotalPaidAmount();
-
-    final outstanding = totalInvoice - totalPaid;
-
-    if (outstanding < 0) {
+    if (result.isEmpty || result.first['total'] == null) {
       return 0.0;
     }
 
-    return outstanding;
+    return (result.first['total'] as num).toDouble();
   }
 
   // ============================================================
@@ -1935,7 +1969,10 @@ class DatabaseHelper {
     final db = await database;
     return await db.rawQuery(
       '''
-      SELECT i.*, c.name as customer_name, c.business_name
+      SELECT i.*, 
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Customer') as customer_name,
+             c.business_name,
+             c.mobile as customer_mobile
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id
       ORDER BY i.id DESC
@@ -2081,17 +2118,26 @@ class DatabaseHelper {
   }
 
   Future<double> getCustomerOutstanding(int customerId) async {
-    final totalInvoiced = await getCustomerTotalInvoiced(customerId);
+    final db = await database;
+    final result = await db.rawQuery(
+      '''
+      SELECT SUM(
+        CASE 
+          WHEN UPPER(COALESCE(payment_status, '')) = 'PAID' THEN 0 
+          ELSE MAX(0, total - COALESCE(paid_amount, 0)) 
+        END
+      ) as due
+      FROM invoices
+      WHERE customer_id = ?
+      ''',
+      [customerId],
+    );
 
-    final totalPaid = await getCustomerTotalPaid(customerId);
-
-    final outstanding = totalInvoiced - totalPaid;
-
-    if (outstanding < 0) {
+    if (result.isEmpty || result.first['due'] == null) {
       return 0.0;
     }
 
-    return outstanding;
+    return (result.first['due'] as num).toDouble();
   }
 
   Future<List<Map<String, dynamic>>> getAllPayments() async {
@@ -2116,33 +2162,74 @@ class DatabaseHelper {
     required String paymentMode,
     String? notes,
     DateTime? paymentDate,
+    int? specificInvoiceId,
   }) async {
     final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
     final dateStr = (paymentDate ?? DateTime.now()).toIso8601String();
 
     return await db.transaction<int>((txn) async {
-      // 1. Insert Payment
-      final paymentId = await txn.insert('payments', {
-        'customer_id': customerId,
-        'invoice_id': null,
-        'amount': amount,
-        'payment_date': dateStr,
-        'payment_mode': paymentMode,
-        'notes': notes ?? '',
-      });
+      // 1. If a specific invoice was chosen:
+      if (specificInvoiceId != null && specificInvoiceId > 0) {
+        final invList = await txn.query(
+          'invoices',
+          where: 'id = ? AND customer_id = ?',
+          whereArgs: [specificInvoiceId, customerId],
+          limit: 1,
+        );
+
+        if (invList.isNotEmpty) {
+          final inv = invList.first;
+          final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+          final currentPaid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+          final newPaid = currentPaid + amount;
+          final status = (newPaid >= total - 0.001)
+              ? 'PAID'
+              : (newPaid > 0 ? 'PARTIAL' : 'PENDING');
+
+          await txn.update(
+            'invoices',
+            {
+              'paid_amount': newPaid > total ? total : newPaid,
+              'payment_status': status,
+              'payment_date': dateStr,
+              'payment_mode': paymentMode,
+              'sync_status': 'pending',
+              'updated_at': nowIso,
+            },
+            where: 'id = ?',
+            whereArgs: [specificInvoiceId],
+          );
+
+          return await txn.insert('payments', {
+            'customer_id': customerId,
+            'invoice_id': specificInvoiceId,
+            'amount': amount,
+            'payment_date': dateStr,
+            'payment_mode': paymentMode,
+            'notes': notes ?? '',
+            'created_at': nowIso,
+            'updated_at': nowIso,
+            'sync_status': 'pending',
+          });
+        }
+      }
 
       // 2. Auto-settle oldest pending invoices for this customer
       double remainingToApply = amount;
+      int? firstSettledInvoiceId;
+
       final invoices = await txn.query(
         'invoices',
-        where: 'customer_id = ? AND payment_status <> ?',
-        whereArgs: [customerId, 'PAID'],
+        where: "customer_id = ? AND (payment_status IS NULL OR UPPER(payment_status) <> 'PAID')",
+        whereArgs: [customerId],
         orderBy: 'invoice_date ASC, id ASC',
       );
 
       for (final inv in invoices) {
         if (remainingToApply <= 0.001) break;
         final invId = (inv['id'] as num).toInt();
+        firstSettledInvoiceId ??= invId;
         final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
         final currentPaid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
         final due = total - currentPaid;
@@ -2158,7 +2245,7 @@ class DatabaseHelper {
               'payment_date': dateStr,
               'payment_mode': paymentMode,
               'sync_status': 'pending',
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': nowIso,
             },
             where: 'id = ?',
             whereArgs: [invId],
@@ -2174,7 +2261,7 @@ class DatabaseHelper {
               'payment_date': dateStr,
               'payment_mode': paymentMode,
               'sync_status': 'pending',
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': nowIso,
             },
             where: 'id = ?',
             whereArgs: [invId],
@@ -2182,6 +2269,88 @@ class DatabaseHelper {
           remainingToApply = 0;
         }
       }
+
+      // 3. Insert Payment
+      final paymentId = await txn.insert('payments', {
+        'customer_id': customerId,
+        'invoice_id': firstSettledInvoiceId,
+        'amount': amount,
+        'payment_date': dateStr,
+        'payment_mode': paymentMode,
+        'notes': notes ?? '',
+        'created_at': nowIso,
+        'updated_at': nowIso,
+        'sync_status': 'pending',
+      });
+
+      return paymentId;
+    });
+  }
+
+  // ============================================================
+  // DIRECT INVOICE PAYMENT RECORDING
+  // ============================================================
+
+  Future<int> recordInvoicePayment({
+    required int invoiceId,
+    required double amount,
+    required String paymentMode,
+    String? notes,
+    DateTime? paymentDate,
+  }) async {
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+    final dateStr = (paymentDate ?? DateTime.now()).toIso8601String();
+
+    return await db.transaction<int>((txn) async {
+      final invoiceResult = await txn.query(
+        'invoices',
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+        limit: 1,
+      );
+
+      if (invoiceResult.isEmpty) return 0;
+      final invoice = invoiceResult.first;
+      final customerId = (invoice['customer_id'] as num).toInt();
+      final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
+      final currentPaid = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      final newPaid = currentPaid + amount;
+
+      String status;
+      if (newPaid >= total - 0.001) {
+        status = 'PAID';
+      } else if (newPaid > 0) {
+        status = 'PARTIAL';
+      } else {
+        status = 'PENDING';
+      }
+
+      await txn.update(
+        'invoices',
+        {
+          'paid_amount': newPaid > total ? total : newPaid,
+          'payment_status': status,
+          'payment_date': dateStr,
+          'payment_mode': paymentMode,
+          'sync_status': 'pending',
+          'updated_at': nowIso,
+        },
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+      );
+
+      final paymentId = await txn.insert('payments', {
+        'customer_id': customerId,
+        'invoice_id': invoiceId,
+        'amount': amount,
+        'payment_date': dateStr,
+        'payment_mode': paymentMode,
+        'notes': notes ?? '',
+        'created_at': nowIso,
+        'updated_at': nowIso,
+        'sync_status': 'pending',
+      });
 
       return paymentId;
     });
@@ -2232,8 +2401,7 @@ class DatabaseHelper {
 
     final totalInvoiced = await getCustomerTotalInvoiced(customerId);
     final totalPaid = await getCustomerTotalPaid(customerId);
-    final outstanding =
-        (totalInvoiced - totalPaid) < 0 ? 0.0 : (totalInvoiced - totalPaid);
+    final outstanding = await getCustomerOutstanding(customerId);
 
     final transactions = <Map<String, dynamic>>[];
 

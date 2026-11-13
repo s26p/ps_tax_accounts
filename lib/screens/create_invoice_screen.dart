@@ -987,10 +987,19 @@ class _CreateInvoiceScreenState
         'total':
             total,
 
-        // Keep existing payment information
-        'payment_status':
-            widget.invoice?['payment_status'] ??
-                'PENDING',
+        // Dynamic payment status check
+        'payment_status': isEditMode
+            ? (() {
+                final existingPaid =
+                    (widget.invoice?['paid_amount'] as num?)?.toDouble() ?? 0.0;
+                if (existingPaid >= total - 0.001 && total > 0) {
+                  return 'PAID';
+                } else if (existingPaid > 0) {
+                  return 'PARTIAL';
+                }
+                return 'PENDING';
+              })()
+            : (widget.invoice?['payment_status'] ?? 'PENDING'),
 
         'paid_amount':
             widget.invoice?['paid_amount'] ??

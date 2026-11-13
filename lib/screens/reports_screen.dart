@@ -117,10 +117,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String _customerName(dynamic customerId) {
     for (final customer in _customers) {
       if (customer['id'].toString() == customerId.toString()) {
-        return (customer['name'] ??
+        final bName = customer['business_name']?.toString().trim() ?? '';
+        final cName = (customer['name'] ??
                 customer['customer_name'] ??
                 'Customer ${customer['id']}')
-            .toString();
+            .toString()
+            .trim();
+        return bName.isNotEmpty ? bName : cName;
       }
     }
 
@@ -128,12 +131,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   String _customerDisplayName(Map<String, dynamic> customer) {
+    final bName = customer['business_name']?.toString().trim() ?? '';
     final id = customer['id'];
-
-    return (customer['name'] ??
+    final cName = (customer['name'] ??
             customer['customer_name'] ??
             'Customer $id')
-        .toString();
+        .toString()
+        .trim();
+
+    return bName.isNotEmpty ? bName : cName;
   }
 
   String get _monthLabel {
