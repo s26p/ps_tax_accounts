@@ -220,7 +220,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                                   );
                                 },
                                 icon: const Icon(Icons.storage_rounded),
-                                label: const Text('CONTINUE OFFLINE (ஆஃப்லைன் கணக்குகள்)'),
+                                label: const Text('CONTINUE OFFLINE'),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF111111),
                                   foregroundColor: Colors.white,

@@ -12,7 +12,7 @@ class InvoicePdfService {
   // PALETTE & COLORS
   // ============================================================
   static const PdfColor black = PdfColor.fromInt(0xFF111827);
-  static const PdfColor red = PdfColor.fromInt(0xFFE50914);
+  static const PdfColor red = PdfColor.fromInt(0xFFB91C1C); // Dense Dark Corporate Red (Docx B91C1C)
   static const PdfColor darkRed = PdfColor.fromInt(0xFF991B1B);
   static const PdfColor paleRed = PdfColor.fromInt(0xFFFEF2F2);
   static const PdfColor darkGrey = PdfColor.fromInt(0xFF374151);
@@ -198,6 +198,13 @@ class InvoicePdfService {
       invoice['po_number'],
       invoice['purchase_order_number'],
     ]);
+
+    final preparedBy = firstNonEmpty([
+      invoice['prepared_by'],
+      invoice['created_by'],
+      invoice['staff_name'],
+      invoice['preparedBy'],
+    ], fallback: 'Office Staff');
 
     // ----------------------------------------------------------
     // REAL CUSTOMER DETAILS (FROM DATABASE / RECORD)
@@ -388,6 +395,7 @@ class InvoicePdfService {
             paymentTerms: paymentTerms,
             clientPoNumber: clientPoNumber,
             placeOfSupply: placeOfSupply,
+            preparedBy: preparedBy,
             boldFont: boldFont,
             regularFont: regularFont,
           );
@@ -399,22 +407,33 @@ class InvoicePdfService {
           return pw.Container(
             padding: const pw.EdgeInsets.only(top: 6),
             child: pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text(
-                  customFooter,
-                  style: pw.TextStyle(
-                    font: regularFont,
-                    fontSize: 5.6,
-                    color: grey,
+                pw.Expanded(
+                  flex: 1,
+                  child: pw.SizedBox(),
+                ),
+                pw.Expanded(
+                  flex: 4,
+                  child: pw.Text(
+                    customFooter,
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(
+                      font: regularFont,
+                      fontSize: 6.0,
+                      color: grey,
+                    ),
                   ),
                 ),
-                pw.Text(
-                  'Page ${context.pageNumber} of ${context.pagesCount}',
-                  style: pw.TextStyle(
-                    font: boldFont,
-                    fontSize: 5.6,
-                    color: grey,
+                pw.Expanded(
+                  flex: 1,
+                  child: pw.Text(
+                    'Page ${context.pageNumber} of ${context.pagesCount}',
+                    textAlign: pw.TextAlign.right,
+                    style: pw.TextStyle(
+                      font: boldFont,
+                      fontSize: 6.0,
+                      color: grey,
+                    ),
                   ),
                 ),
               ],
@@ -550,6 +569,7 @@ class InvoicePdfService {
                   child: _buildSignatureBox(
                     businessName: businessName,
                     ownerName: ownerName,
+                    preparedBy: preparedBy,
                     signatureImage: signatureImage,
                     boldFont: boldFont,
                     regularFont: regularFont,
@@ -590,6 +610,7 @@ class InvoicePdfService {
     required String paymentTerms,
     required String clientPoNumber,
     required String placeOfSupply,
+    required String preparedBy,
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
@@ -767,6 +788,8 @@ class InvoicePdfService {
                     _metaRow('Client PO Number', clientPoNumber, boldFont, regularFont),
                   if (placeOfSupply.isNotEmpty)
                     _metaRow('Place of Supply', placeOfSupply, boldFont, regularFont),
+                  if (preparedBy.isNotEmpty)
+                    _metaRow('Prepared by', preparedBy, boldFont, regularFont),
                 ],
               ),
             ),
@@ -1318,6 +1341,7 @@ class InvoicePdfService {
   static pw.Widget _buildSignatureBox({
     required String businessName,
     required String ownerName,
+    required String preparedBy,
     required pw.MemoryImage? signatureImage,
     required pw.Font boldFont,
     required pw.Font regularFont,
@@ -1363,6 +1387,18 @@ class InvoicePdfService {
             color: darkGrey,
           ),
         ),
+        if (preparedBy.isNotEmpty) ...[
+          pw.SizedBox(height: 3),
+          pw.Text(
+            'Prepared by : $preparedBy',
+            textAlign: pw.TextAlign.center,
+            style: pw.TextStyle(
+              font: regularFont,
+              fontSize: 5.8,
+              color: darkGrey,
+            ),
+          ),
+        ],
       ],
     );
   }

@@ -135,7 +135,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Please enter a valid 15-digit GSTIN (15 இலக்க GSTIN எண்ணை உள்ளிடவும்)',
+            'Please enter a valid 15-digit GSTIN',
           ),
           backgroundColor: Colors.orange,
         ),
@@ -285,7 +285,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     const SizedBox(height: 14),
 
                     const Text(
-                      'Select API Provider (வழங்குநர் தேர்வு):',
+                      'Select API Provider:',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -309,7 +309,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                         DropdownMenuItem(
                           value: GstLookupService.providerGstinApi,
                           child: Text(
-                            'gstinapi.in (75 Free Credits - பரிந்துரை)',
+                            'gstinapi.in (75 Free Credits - Recommended)',
                             style: TextStyle(fontSize: 13),
                           ),
                         ),
@@ -394,10 +394,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     const SizedBox(height: 10),
                     Text(
                       selectedProvider == GstLookupService.providerGstinApi
-                          ? '💡 gstinapi.in தளத்தில் இலவசமாகப் பதிவு செய்து (No credit card) 75 நிரந்தர free credits பெறலாம்.'
+                          ? '💡 Register for free at gstinapi.in (No credit card) to get 75 permanent free credits.'
                           : selectedProvider == GstLookupService.providerGstinCheck
-                              ? '💡 sheet.gstincheck.co.in தளத்தின் API Key மட்டுமே இங்கு வேலை செய்யும்.'
-                              : '💡 Masters India தளத்தின் Bearer Token மற்றும் Client ID தேவை.',
+                              ? '💡 Only sheet.gstincheck.co.in API Key works here.'
+                              : '💡 Masters India Bearer Token and Client ID required.',
                       style: const TextStyle(fontSize: 11, color: Colors.grey),
                     ),
                   ],
@@ -415,7 +415,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          '✅ PAN (${details.pan}) & State (${details.state}) நிரப்பப்பட்டது',
+                          '✅ PAN (${details.pan}) & State (${details.state}) auto-filled',
                         ),
                         backgroundColor: Colors.teal.shade700,
                       ),
@@ -798,7 +798,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              '✅ ஆஃப்லைன் PAN (${d.pan}) & State (${d.state}) நிரப்பப்பட்டது',
+                              '✅ Offline PAN (${d.pan}) & State (${d.state}) auto-filled',
                             ),
                             backgroundColor: Colors.teal.shade700,
                             duration: const Duration(seconds: 2),
@@ -976,7 +976,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       const SizedBox(width: 8),
                       const Expanded(
                         child: Text(
-                          'GST Auto-Fetch (விரைவுப் பதிவு)',
+                          'GST Auto-Fetch (Quick Registration)',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -997,7 +997,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'வாடிக்கையாளரின் GSTIN பதிவு செய்தவுடன் பெயர், PAN மற்றும் முகவரி தானாகவே வரும்.',
+                    'Enter customer GSTIN to automatically fetch Legal Name, PAN, and Address.',
                     style: TextStyle(fontSize: 11.5, color: Colors.black54),
                   ),
                   const SizedBox(height: 12),

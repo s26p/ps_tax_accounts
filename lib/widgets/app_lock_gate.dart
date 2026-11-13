@@ -269,7 +269,7 @@ class _AppLockGateState extends State<AppLockGate>
                     },
                     icon: const Icon(Icons.lock_open_rounded, size: 18),
                     label: const Text(
-                      'Bypass Lock (பூட்டு இல்லாமல் தொடரவும்)',
+                      'Bypass Lock (Continue without PIN)',
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
                     style: TextButton.styleFrom(
@@ -294,7 +294,7 @@ class _AppLockGateState extends State<AppLockGate>
                   },
                   icon: const Icon(Icons.logout_rounded, size: 16),
                   label: const Text(
-                    'Sign Out / Switch Account (வெளியேறு)',
+                    'Sign Out / Switch Account',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                 ),

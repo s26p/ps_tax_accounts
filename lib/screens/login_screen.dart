@@ -615,7 +615,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           },
                           icon: const Icon(Icons.storage_rounded, size: 18),
                           label: const Text(
-                            'Continue to Local Accounts (ஆஃப்லைன்)',
+                            'Continue to Local Accounts (Offline)',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,

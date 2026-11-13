@@ -260,7 +260,7 @@ class GstLookupService {
         stateCode: offline.stateCode,
         constitution: offline.constitution,
         isOnlineVerified: false,
-        message: 'GSTIN 15 இலக்கங்களைக் கொண்டிருக்க வேண்டும்.',
+        message: 'GSTIN must be 15 characters long.',
       );
     }
 
@@ -274,7 +274,7 @@ class GstLookupService {
         stateCode: offline.stateCode,
         constitution: offline.constitution,
         isOnlineVerified: false,
-        message: 'ஆஃப்லைன் விவரங்கள் தயார் (PAN & State). முழு முகவரி பெற API Key உள்ளிடவும்.',
+        message: 'Offline details ready (PAN & State). Enter an API Key to fetch full address.',
       );
     }
 
@@ -423,7 +423,7 @@ class GstLookupService {
         }
       }
 
-      String errorMsg = 'HTTP ${response.statusCode} பிழை';
+      String errorMsg = 'HTTP ${response.statusCode} Error';
       try {
         final errJson = jsonDecode(response.body);
         if (errJson is Map && (errJson['message'] != null || errJson['error'] != null)) {
@@ -434,12 +434,12 @@ class GstLookupService {
 
       if (response.statusCode == 402) {
         errorMsg =
-            'API Credits முடிந்துவிட்டது (HTTP 402: Payment Required / Insufficient credits in gstinapi.in). gstinapi.in கணக்கில் credits சரிபார்க்கவும் அல்லது கீழே உள்ள "Apply Offline" பட்டனைத் தட்டவும்.';
+            'API Credits exhausted (HTTP 402: Payment Required / Insufficient credits in gstinapi.in). Please check credits in your gstinapi.in account or tap "Apply Offline" below.';
       } else if (response.statusCode == 401 || response.statusCode == 403) {
         errorMsg =
-            'API Key செல்லாதது (Invalid Key for $provider). தயவுசெய்து சரியான Key-ஐ உள்ளிடவும்.';
+            'Invalid API Key for $provider. Please enter a valid API key.';
       } else if (response.statusCode == 404) {
-        errorMsg = 'GSTIN பதிவு காணப்படவில்லை';
+        errorMsg = 'GSTIN record not found';
       }
 
       return GstDetails(
@@ -462,7 +462,7 @@ class GstLookupService {
         stateCode: offline.stateCode,
         constitution: offline.constitution,
         isOnlineVerified: false,
-        message: 'இணைப்பு பிழை. ஆஃப்லைன் PAN & State மட்டும் பயன்படுத்தப்பட்டது.',
+        message: 'Connection error. Offline PAN & State applied.',
       );
     }
   }
