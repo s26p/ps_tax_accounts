@@ -414,6 +414,8 @@ class _HomeScreenState extends State<HomeScreen> {
     String paymentMode = 'UPI / GPay';
     bool isSavingPayment = false;
 
+    if (!mounted) return;
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
