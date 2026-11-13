@@ -13,9 +13,9 @@ class InvoiceSettingsScreen extends StatefulWidget {
 
 class _InvoiceSettingsScreenState
     extends State<InvoiceSettingsScreen> {
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color darkBlack = Color(0xFF111111);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color darkBlack = Color(0xFF0F172A);
+  static const Color background = Color(0xFFF8FAFC);
 
   final TextEditingController gstController =
       TextEditingController();
@@ -410,7 +410,7 @@ class _InvoiceSettingsScreenState
                           const SizedBox(height: 10),
 
                           const Text(
-                            'Invoice numbers are generated automatically and deleted numbers are not reused.',
+                            'Default sequence is PSTC-INV-. You can now freely edit, customize, or backdate invoice numbers on the Create Invoice screen.',
                             style: TextStyle(
                               fontSize: 12,
                               color: Colors.grey,

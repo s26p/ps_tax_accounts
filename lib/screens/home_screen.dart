@@ -22,12 +22,13 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
-  // COLORS
+  // MNC CORPORATE LUXURY COLOR PALETTE
   // ============================================================
 
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color darkBlack = Color(0xFF111111);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C); // MNC Corporate Crimson
+  static const Color darkBlack = Color(0xFF0F172A); // Executive Midnight Slate
+  static const Color background = Color(0xFFF8FAFC); // Clean Corporate Canvas
+  static const Color cardBorder = Color(0xFFE2E8F0); // Subtle Slate Stroke
 
   // ============================================================
   // DASHBOARD DATA
@@ -1206,16 +1207,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
+                      letterSpacing: -0.2,
                     ),
                   ),
                   SizedBox(height: 3),
                   Text(
-                    'GST \u2022 TAX \u2022 ACCOUNTS',
+                    'CORPORATE TAX & ADVISORY ERP',
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 10,
                       color: Colors.white70,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
                     ),
                   ),
                 ],
@@ -1347,97 +1349,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
               // ==================================================
-              // WELCOME BANNER
+              // MNC CORPORATE HERO BANNER
               // ==================================================
 
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
+              _buildMncHeroBanner(),
 
-                decoration: BoxDecoration(
-                  color: darkBlack,
-                  borderRadius: BorderRadius.circular(18),
-
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.08),
-                      blurRadius: 12,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
-                ),
-
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.start,
-
-                        children: [
-                          const Text(
-                            'Welcome to',
-                            style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 14,
-                            ),
-                          ),
-
-                          const SizedBox(height: 5),
-
-                          const Text(
-                            'PS Tax Consultancy',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-
-                          const SizedBox(height: 8),
-
-                          Text(
-                            'Manage your customers, invoices and payments easily.',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.78),
-                              fontSize: 13,
-                              height: 1.4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    Container(
-                      width: 58,
-                      height: 58,
-
-                      decoration: BoxDecoration(
-                        color: primaryRed,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-
-                      child: const Icon(
-                        Icons.account_balance_rounded,
-                        color: Colors.white,
-                        size: 30,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
+              const SizedBox(height: 22),
 
               // ==================================================
-              // SECTION TITLE
+              // EXECUTIVE FINANCIAL MATRIX
               // ==================================================
 
               Row(
                 children: [
                   Container(
                     width: 5,
-                    height: 28,
+                    height: 26,
                     decoration: BoxDecoration(
                       color: primaryRed,
                       borderRadius: BorderRadius.circular(4),
@@ -1446,9 +1373,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      'Dashboard',
+                      'Executive Financial Matrix',
                       style: TextStyle(
-                        fontSize: 22,
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.4,
                         color: darkBlack,
@@ -1456,7 +1383,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Refresh dashboard',
+                    tooltip: 'Refresh metrics',
                     onPressed: _loadDashboardData,
                     icon: const Icon(
                       Icons.refresh_rounded,
@@ -1466,44 +1393,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
 
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
 
-              // ==================================================
-              // CUSTOMER + INVOICE CARDS
-              // ==================================================
-
-              Row(
-                children: [
-                  Expanded(
-                    child: _dashboardCard(
-                      title: 'Customers',
-                      value: isDashboardLoading
-                          ? '...'
-                          : customerCount.toString(),
-                      icon: Icons.people_alt_rounded,
-                      onTap: _openCustomerList,
-                    ),
-                  ),
-
-                  const SizedBox(width: 14),
-
-                  Expanded(
-                    child: _dashboardCard(
-                      title: 'Invoices',
-                      value: isDashboardLoading
-                          ? '...'
-                          : invoiceCount.toString(),
-                      icon: Icons.receipt_long_rounded,
-                      onTap: _openInvoiceList,
-                    ),
-                  ),
-                ],
-              ),
+              _buildMncKpiMatrix(),
 
               const SizedBox(height: 14),
 
               // ==================================================
-              // TODAY & MONTH OVERVIEW (PROFESSIONAL METRICS)
+              // TODAY & MONTH OVERVIEW (SALES & COLLECTION PULSE)
               // ==================================================
 
               Container(
@@ -1516,6 +1413,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFF334155)),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.15),
@@ -1591,7 +1489,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text("Today's Sales", style: TextStyle(color: Colors.white70, fontSize: 11)),
+                                const Text("Today's Billed", style: TextStyle(color: Colors.white70, fontSize: 11)),
                                 const SizedBox(height: 4),
                                 Text(
                                   _money(todaySales),
@@ -1661,23 +1559,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              const SizedBox(height: 14),
-
-              // ==================================================
-              // TOTAL BILLING
-              // ==================================================
-
-              _billingCard(),
-
-              const SizedBox(height: 14),
-
-              // ==================================================
-              // PAYMENT SUMMARY
-              // ==================================================
-
-              _paymentSummaryCard(),
-
-              const SizedBox(height: 24),
+              const SizedBox(height: 18),
 
               if (expiringDscCustomers.isNotEmpty) ...[
                 _buildDscAlertBanner(),
@@ -1685,14 +1567,14 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
 
               // ==================================================
-              // QUICK ACTIONS
+              // QUICK OPERATIONS
               // ==================================================
 
               Row(
                 children: [
                   Container(
                     width: 5,
-                    height: 28,
+                    height: 26,
                     decoration: BoxDecoration(
                       color: primaryRed,
                       borderRadius: BorderRadius.circular(4),
@@ -1701,9 +1583,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      'Quick Actions',
+                      'Quick Operations',
                       style: TextStyle(
-                        fontSize: 22,
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.4,
                         color: darkBlack,
@@ -1715,77 +1597,51 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 14),
 
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final isWide = constraints.maxWidth > 650;
-                  if (isWide) {
-                    return Row(
-                      children: [
-                        Expanded(
-                          child: _actionCard(
-                            title: 'Add Customer',
-                            subtitle: 'Create new customer',
-                            icon: Icons.person_add_alt_1_rounded,
-                            onTap: _addCustomer,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: _actionCard(
-                            title: 'Create Invoice',
-                            subtitle: 'Fast billing & invoice',
-                            icon: Icons.add_card_rounded,
-                            onTap: _quickCreateInvoice,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: _actionCard(
-                            title: 'Record Payment',
-                            subtitle: 'Fast cash/UPI entry',
-                            icon: Icons.payments_rounded,
-                            onTap: _openQuickPaymentModal,
-                          ),
-                        ),
-                      ],
-                    );
-                  }
-
-                  return Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _actionCard(
-                              title: 'Add Customer',
-                              subtitle: 'Create new customer',
-                              icon: Icons.person_add_alt_1_rounded,
-                              onTap: _addCustomer,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: _actionCard(
-                              title: 'Create Invoice',
-                              subtitle: 'Fast billing & invoice',
-                              icon: Icons.add_card_rounded,
-                              onTap: _quickCreateInvoice,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _actionCard(
-                        title: 'Record Quick Payment',
-                        subtitle:
-                            'Log client payment, auto-settle invoice & sync',
-                        icon: Icons.payments_rounded,
-                        onTap: _openQuickPaymentModal,
-                      ),
-                    ],
-                  );
-                },
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionCard(
+                      title: 'Add Customer',
+                      subtitle: 'Client setup & GST auto-fetch',
+                      icon: Icons.person_add_alt_1_rounded,
+                      onTap: _addCustomer,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _actionCard(
+                      title: 'Create Invoice',
+                      subtitle: 'Custom numbering & MNC billing',
+                      icon: Icons.receipt_long_rounded,
+                      onTap: _quickCreateInvoice,
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionCard(
+                      title: 'Record Payment',
+                      subtitle: 'Auto-settle pending invoices',
+                      icon: Icons.payments_rounded,
+                      onTap: _openQuickPaymentModal,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _actionCard(
+                      title: 'Tax Reports',
+                      subtitle: 'GSTR-1, billing & ledgers',
+                      icon: Icons.analytics_rounded,
+                      onTap: _openReports,
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 24),
 
               const SizedBox(height: 14),
 
@@ -2038,27 +1894,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 16),
               ],
 
-              const SizedBox(height: 14),
-
               // ==================================================
-              // PAYMENT MANAGEMENT ACTION
-              // ==================================================
-
-              _paymentManagementAction(),
-
-              const SizedBox(height: 14),
-
-              _actionCard(
-                title: 'Reports',
-                subtitle: 'Billing, collection & outstanding',
-                icon: Icons.analytics_rounded,
-                onTap: _openReports,
-              ),
-
-              const SizedBox(height: 28),
-
-              // ==================================================
-              // OUR SERVICES
+              // PRACTICE AREAS & CORPORATE ADVISORY
               // ==================================================
 
               Row(
@@ -2073,10 +1910,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(width: 10),
                   const Text(
-                    'Our Services',
+                    'Practice Areas & Advisory',
                     style: TextStyle(
-                      fontSize: 22,
+                      fontSize: 20,
                       fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
                       color: darkBlack,
                     ),
                   ),
@@ -2249,6 +2087,310 @@ class _HomeScreenState extends State<HomeScreen> {
   ),
 );
 }
+
+  // ============================================================
+  // MNC CORPORATE HERO BANNER
+  // ============================================================
+
+  Widget _buildMncHeroBanner() {
+    final now = DateTime.now();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final dateStr = '${now.day} ${months[now.month - 1]} ${now.year}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF334155)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.18),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: primaryRed.withValues(alpha: 0.25),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: primaryRed.withValues(alpha: 0.4)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.verified_rounded, color: Colors.amber, size: 14),
+                    SizedBox(width: 5),
+                    Text(
+                      'MNC CORPORATE TAX ADVISORY',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  dateStr,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'PS Tax Consultancy',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Integrated Chartered Accounting, GST Filings & Client Accounts ERP',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.8),
+                        fontSize: 12.5,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFFB91C1C), Color(0xFF991B1B)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: primaryRed.withValues(alpha: 0.4),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.account_balance_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // INTEGRATED MNC FINANCIAL KPI MATRIX
+  // ============================================================
+
+  Widget _buildMncKpiMatrix() {
+    final collectionPct = totalBilling > 0
+        ? ((totalPaid / totalBilling) * 100).clamp(0.0, 100.0).toStringAsFixed(0)
+        : '100';
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _mncKpiCard(
+                title: 'Total Revenue',
+                subtitle: 'Gross Invoiced Volume',
+                value: isDashboardLoading ? '...' : _money(totalBilling),
+                badgeText: '$invoiceCount Bills',
+                icon: Icons.account_balance_wallet_rounded,
+                accentColor: primaryRed,
+                onTap: _openInvoiceList,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _mncKpiCard(
+                title: 'Realized Collections',
+                subtitle: 'Settled Payments',
+                value: isDashboardLoading ? '...' : _money(totalPaid),
+                badgeText: '$collectionPct% Realized',
+                icon: Icons.check_circle_rounded,
+                accentColor: const Color(0xFF059669),
+                onTap: _openPaymentManagement,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _mncKpiCard(
+                title: 'Outstanding Dues',
+                subtitle: 'Pending Receivables',
+                value: isDashboardLoading ? '...' : _money(totalOutstanding),
+                badgeText: totalOutstanding > 0 ? 'Settle Dues' : 'Zero Due',
+                icon: Icons.pending_actions_rounded,
+                accentColor: totalOutstanding > 0
+                    ? const Color(0xFFDC2626)
+                    : const Color(0xFF059669),
+                onTap: _openQuickPaymentModal,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _mncKpiCard(
+                title: 'Corporate Portfolio',
+                subtitle: 'Active Client Companies',
+                value: isDashboardLoading ? '...' : '$customerCount Clients',
+                badgeText: 'Directory',
+                icon: Icons.corporate_fare_rounded,
+                accentColor: const Color(0xFF2563EB),
+                onTap: _openCustomerList,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _mncKpiCard({
+    required String title,
+    required String subtitle,
+    required String value,
+    required String badgeText,
+    required IconData icon,
+    required Color accentColor,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: cardBorder),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.035),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: accentColor.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(icon, color: accentColor, size: 20),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: accentColor.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      badgeText,
+                      style: TextStyle(
+                        color: accentColor,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.4,
+                  color: darkBlack,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.grey.shade800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   // ============================================================
   // DASHBOARD CARD
@@ -2619,13 +2761,13 @@ class _HomeScreenState extends State<HomeScreen> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: primaryRed.withValues(alpha: 0.12),
+              color: cardBorder,
             ),
             boxShadow: [
               BoxShadow(
-                color: darkBlack.withValues(alpha: 0.045),
+                color: darkBlack.withValues(alpha: 0.04),
                 blurRadius: 12,
-                offset: const Offset(0, 5),
+                offset: const Offset(0, 4),
               ),
             ],
           ),
@@ -2782,7 +2924,7 @@ class _HomeScreenState extends State<HomeScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(17),
         border: Border.all(
-          color: primaryRed.withValues(alpha: 0.12),
+          color: cardBorder,
         ),
         boxShadow: [
           BoxShadow(

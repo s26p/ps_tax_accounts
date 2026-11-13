@@ -29,9 +29,9 @@ class _CreateInvoiceScreenState
   // COLORS
   // =====================================================
 
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color darkBlack = Color(0xFF111111);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color darkBlack = Color(0xFF0F172A);
+  static const Color background = Color(0xFFF8FAFC);
 
   // =====================================================
   // SERVICE ITEMS
@@ -50,6 +50,9 @@ class _CreateInvoiceScreenState
 
   List<Map<String, String>> availableServices = [];
   final preparedByController = TextEditingController();
+  final TextEditingController invoiceNumberController = TextEditingController();
+  DateTime selectedInvoiceDate = DateTime.now();
+  bool isLoadingNextNumber = false;
 
   double subtotal = 0;
   double cgst = 0;
@@ -102,13 +105,50 @@ class _CreateInvoiceScreenState
 
     if (isEditMode) {
       // EDIT MODE:
-      // Always use GST values saved in this invoice.
+      // Always use GST values and invoice number saved in this invoice.
+      invoiceNumberController.text = existingInvoiceNumber;
+      final rawDate = widget.invoice?['invoice_date']?.toString();
+      if (rawDate != null && rawDate.isNotEmpty) {
+        selectedInvoiceDate = DateTime.tryParse(rawDate) ?? DateTime.now();
+      }
       loadExistingInvoice();
     } else {
       // CREATE MODE:
-      // Add one service item and load Invoice Settings.
+      // Add one service item, load Invoice Settings and pre-fill auto invoice number.
+      _initAutoInvoiceNumber();
       addServiceItem();
       loadDefaultInvoiceSettings();
+    }
+  }
+
+  Future<void> _initAutoInvoiceNumber({bool force = false}) async {
+    if (invoiceNumberController.text.trim().isNotEmpty && !force) return;
+    setState(() => isLoadingNextNumber = true);
+    try {
+      final autoNum = await DatabaseHelper.instance.peekNextInvoiceNumber();
+      if (mounted) {
+        setState(() {
+          invoiceNumberController.text = autoNum;
+          isLoadingNextNumber = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => isLoadingNextNumber = false);
+    }
+  }
+
+  Future<void> _pickInvoiceDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: selectedInvoiceDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      helpText: 'Select Invoice Issue Date',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        selectedInvoiceDate = picked;
+      });
     }
   }
 
@@ -278,6 +318,8 @@ class _CreateInvoiceScreenState
 
   @override
   void dispose() {
+    invoiceNumberController.dispose();
+    preparedByController.dispose();
     for (final item in serviceItems) {
       item['service']?.dispose();
       item['quantity']?.dispose();
@@ -813,35 +855,31 @@ class _CreateInvoiceScreenState
       // INVOICE NUMBER
       // ---------------------------------------------------
 
-      String invoiceNumber;
-
-      if (isEditMode) {
-        // Keep existing invoice number
-        invoiceNumber =
-            existingInvoiceNumber;
+      String invoiceNumber = invoiceNumberController.text.trim();
+      if (invoiceNumber.isEmpty) {
+        invoiceNumber = await DatabaseHelper.instance.getNextInvoiceNumber();
       } else {
-        // Generate new invoice number
-        invoiceNumber =
-            await DatabaseHelper.instance
-                .getNextInvoiceNumber();
+        final isDuplicate = await DatabaseHelper.instance.isInvoiceNumberExists(
+          invoiceNumber,
+          excludeInvoiceId:
+              isEditMode ? (widget.invoice!['id'] as num).toInt() : null,
+        );
+        if (isDuplicate) {
+          showMessage(
+            'Invoice number "$invoiceNumber" already exists! Please use a unique number.',
+            Colors.red,
+          );
+          if (mounted) setState(() => isSaving = false);
+          return;
+        }
+        await DatabaseHelper.instance.syncInvoiceSequence(invoiceNumber);
       }
 
       // ---------------------------------------------------
       // INVOICE DATE
       // ---------------------------------------------------
 
-      String invoiceDate;
-
-      if (isEditMode &&
-          widget.invoice?['invoice_date'] != null) {
-        invoiceDate =
-            widget.invoice!['invoice_date']
-                .toString();
-      } else {
-        invoiceDate =
-            DateTime.now()
-                .toIso8601String();
-      }
+      final invoiceDate = selectedInvoiceDate.toIso8601String();
 
       // ---------------------------------------------------
       // PREPARE DATABASE ITEMS
@@ -1232,6 +1270,171 @@ class _CreateInvoiceScreenState
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  // =====================================================
+  // INVOICE DETAILS CARD (CUSTOMIZABLE INVOICE NUMBER)
+  // =====================================================
+
+  Widget _buildInvoiceDetailsCard() {
+    final dateStr =
+        '${selectedInvoiceDate.day.toString().padLeft(2, '0')}-${selectedInvoiceDate.month.toString().padLeft(2, '0')}-${selectedInvoiceDate.year}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade300),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: primaryRed.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.receipt_long_rounded,
+                    color: primaryRed, size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Invoice Details & Numbering',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: darkBlack,
+                      ),
+                    ),
+                    Text(
+                      'Editable according to requirement / தேவைக்கேற்ப மாற்றலாம்',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // INVOICE NUMBER INPUT
+          TextFormField(
+            controller: invoiceNumberController,
+            decoration: InputDecoration(
+              labelText: 'Invoice Number *',
+              hintText: 'e.g. PSTC-INV-0001, PSTC/26-27/001',
+              prefixIcon: const Icon(Icons.tag_rounded, color: primaryRed),
+              suffixIcon: IconButton(
+                tooltip: 'Reset to Auto Sequential Number',
+                icon: isLoadingNextNumber
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: primaryRed),
+                      )
+                    : const Icon(Icons.sync_rounded, color: primaryRed),
+                onPressed:
+                    isSaving ? null : () => _initAutoInvoiceNumber(force: true),
+              ),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: const Color(0xFFFBFBFB),
+            ),
+            style: const TextStyle(
+                fontWeight: FontWeight.bold, letterSpacing: 0.5),
+          ),
+
+          const SizedBox(height: 12),
+
+          // DATE & PREPARED BY ROW
+          Row(
+            children: [
+              // INVOICE DATE PICKER
+              Expanded(
+                child: InkWell(
+                  onTap: isSaving ? null : _pickInvoiceDate,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 12),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade400),
+                      borderRadius: BorderRadius.circular(12),
+                      color: const Color(0xFFFBFBFB),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.calendar_month_rounded,
+                            color: primaryRed, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Invoice Date',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey,
+                                      fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 2),
+                              Text(dateStr,
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: darkBlack)),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down, color: Colors.grey),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+
+              // PREPARED BY INPUT
+              Expanded(
+                child: TextFormField(
+                  controller: preparedByController,
+                  decoration: InputDecoration(
+                    labelText: 'Prepared by',
+                    prefixIcon: const Icon(Icons.person_pin_rounded, size: 20),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 12),
+                    filled: true,
+                    fillColor: const Color(0xFFFBFBFB),
+                  ),
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -2087,6 +2290,14 @@ class _CreateInvoiceScreenState
                 crossAxisAlignment:
                     CrossAxisAlignment.start,
                 children: [
+                  // =================================================
+                  // INVOICE DETAILS & CUSTOM NUMBERING
+                  // =================================================
+
+                  _buildInvoiceDetailsCard(),
+
+                  const SizedBox(height: 20),
+
                   // =================================================
                   // CUSTOMER
                   // =================================================

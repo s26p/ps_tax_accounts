@@ -2549,6 +2549,107 @@ class DatabaseHelper {
   }
 
   // ============================================================
+  // PEEK NEXT INVOICE NUMBER (NON-INCREMENTING PREVIEW)
+  // ============================================================
+
+  Future<String> peekNextInvoiceNumber() async {
+    final db = await database;
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS invoice_sequence (
+        id INTEGER PRIMARY KEY,
+        next_number INTEGER NOT NULL
+      )
+    ''');
+
+    final sequenceRows = await db.query(
+      'invoice_sequence',
+      where: 'id = 1',
+      limit: 1,
+    );
+
+    int nextNumber = 1;
+    bool repair = sequenceRows.isEmpty;
+
+    if (sequenceRows.isNotEmpty) {
+      final storedValue =
+          (sequenceRows.first['next_number'] as num?)?.toInt() ?? 1;
+      if (storedValue < 1 || storedValue > 999999) {
+        repair = true;
+      } else {
+        nextNumber = storedValue;
+      }
+    }
+
+    if (repair) {
+      final invoices = await db.query('invoices', columns: ['invoice_number']);
+      int highest = 0;
+      for (final row in invoices) {
+        final val = row['invoice_number']?.toString().trim() ?? '';
+        final m =
+            RegExp(r'^PSTC-INV-(\d+)$', caseSensitive: false).firstMatch(val);
+        if (m != null) {
+          final n = int.tryParse(m.group(1) ?? '') ?? 0;
+          if (n >= 1 && n <= 999999 && n > highest) highest = n;
+        }
+      }
+      nextNumber = highest + 1;
+    }
+
+    return 'PSTC-INV-${nextNumber.toString().padLeft(4, '0')}';
+  }
+
+  // ============================================================
+  // CHECK IF INVOICE NUMBER ALREADY EXISTS
+  // ============================================================
+
+  Future<bool> isInvoiceNumberExists(String invoiceNumber,
+      {int? excludeInvoiceId}) async {
+    final db = await database;
+    final clean = invoiceNumber.trim();
+    if (clean.isEmpty) return false;
+
+    final results = await db.query(
+      'invoices',
+      where: excludeInvoiceId != null
+          ? 'LOWER(invoice_number) = LOWER(?) AND id <> ?'
+          : 'LOWER(invoice_number) = LOWER(?)',
+      whereArgs:
+          excludeInvoiceId != null ? [clean, excludeInvoiceId] : [clean],
+      limit: 1,
+    );
+
+    return results.isNotEmpty;
+  }
+
+  // ============================================================
+  // SYNC SEQUENCE WITH CUSTOM INVOICE NUMBER
+  // ============================================================
+
+  Future<void> syncInvoiceSequence(String invoiceNumber) async {
+    final clean = invoiceNumber.trim();
+    final m = RegExp(r'(\d+)$').firstMatch(clean);
+    if (m != null) {
+      final numVal = int.tryParse(m.group(1) ?? '');
+      if (numVal != null && numVal >= 1 && numVal < 999999) {
+        final db = await database;
+        final rows =
+            await db.query('invoice_sequence', where: 'id = 1', limit: 1);
+        if (rows.isEmpty) {
+          await db
+              .insert('invoice_sequence', {'id': 1, 'next_number': numVal + 1});
+        } else {
+          final currentNext =
+              (rows.first['next_number'] as num?)?.toInt() ?? 1;
+          if (numVal >= currentNext) {
+            await db.update('invoice_sequence', {'next_number': numVal + 1},
+                where: 'id = 1');
+          }
+        }
+      }
+    }
+  }
+
+  // ============================================================
   // CREATE DATABASE BACKUP
   // ============================================================
 

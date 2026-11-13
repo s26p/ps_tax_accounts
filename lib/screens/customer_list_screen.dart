@@ -312,7 +312,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE50914),
+                    color: const Color(0xFFB91C1C),
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: Center(
@@ -343,7 +343,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF111111),
+                          color: Color(0xFF0F172A),
                         ),
                       ),
 
@@ -405,7 +405,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
-                                      color: due > 0 ? const Color(0xFFE50914) : Colors.green.shade700,
+                                      color: due > 0 ? const Color(0xFFB91C1C) : Colors.green.shade700,
                                     ),
                                   ),
                                 ),
@@ -562,7 +562,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     label: const Text('Edit'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor:
-                          const Color(0xFF111111),
+                          const Color(0xFF0F172A),
                       side: const BorderSide(
                         color: Colors.black12,
                       ),
@@ -588,7 +588,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     label: const Text('Invoice'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor:
-                          const Color(0xFFE50914),
+                          const Color(0xFFB91C1C),
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius:
@@ -664,7 +664,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 12,
-            color: Color(0xFF111111),
+            color: Color(0xFF0F172A),
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -678,7 +678,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       backgroundColor: const Color(0xFFF6F7F9),
 
       appBar: AppBar(
-        backgroundColor: const Color(0xFF111111),
+        backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
         title: const Text(
@@ -701,7 +701,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       body: isLoading
           ? const Center(
               child: CircularProgressIndicator(
-                color: Color(0xFFE50914),
+                color: Color(0xFFB91C1C),
               ),
             )
           : customers.isEmpty
@@ -716,14 +716,14 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           width: 85,
                           height: 85,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFE50914)
+                            color: const Color(0xFFB91C1C)
                                 .withValues(alpha: 0.10),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
                             Icons.people_outline_rounded,
                             size: 42,
-                            color: Color(0xFFE50914),
+                            color: Color(0xFFB91C1C),
                           ),
                         ),
 
@@ -759,7 +759,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor:
-                                const Color(0xFFE50914),
+                                const Color(0xFFB91C1C),
                             foregroundColor: Colors.white,
                           ),
                         ),
@@ -811,7 +811,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                               ),
                             )
                           : RefreshIndicator(
-                              color: const Color(0xFFE50914),
+                              color: const Color(0xFFB91C1C),
                               onRefresh: loadCustomers,
                               child: ListView.builder(
                                 padding: const EdgeInsets.fromLTRB(
@@ -834,7 +834,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
       floatingActionButton: FloatingActionButton.extended(
         onPressed: addCustomer,
-        backgroundColor: const Color(0xFFE50914),
+        backgroundColor: const Color(0xFFB91C1C),
         foregroundColor: Colors.white,
         icon: const Icon(
           Icons.person_add_alt_1_rounded,

@@ -1054,7 +1054,7 @@ class _InvoiceDetailsScreenState
                     height: 48,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF111111),
+                        foregroundColor: const Color(0xFF0F172A),
                         side: BorderSide(color: Colors.grey.shade400),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),

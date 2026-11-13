@@ -220,7 +220,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             children: [
               Icon(
                 Icons.delete_outline_rounded,
-                color: Color(0xFFE50914),
+                color: Color(0xFFB91C1C),
               ),
               SizedBox(width: 10),
               Text(
@@ -249,7 +249,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE50914),
+                backgroundColor: const Color(0xFFB91C1C),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -352,7 +352,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                   style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF111111),
+                    color: Color(0xFF0F172A),
                   ),
                 ),
 
@@ -431,14 +431,14 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                     ),
                     child: const Icon(
                       Icons.delete_outline_rounded,
-                      color: Color(0xFFE50914),
+                      color: Color(0xFFB91C1C),
                     ),
                   ),
                   title: const Text(
                     'Delete Invoice',
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFFE50914),
+                      color: Color(0xFFB91C1C),
                     ),
                   ),
                   subtitle: const Text(
@@ -486,15 +486,15 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      selectedColor: const Color(0xFFE50914),
+      selectedColor: const Color(0xFFB91C1C),
       backgroundColor: Colors.white,
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : const Color(0xFF111111),
+        color: isSelected ? Colors.white : const Color(0xFF0F172A),
         fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
         fontSize: 12,
       ),
       side: BorderSide(
-        color: isSelected ? const Color(0xFFE50914) : Colors.grey.shade300,
+        color: isSelected ? const Color(0xFFB91C1C) : Colors.grey.shade300,
       ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       onSelected: (val) {
@@ -592,7 +592,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
                         colors: [
-                          Color(0xFFE50914),
+                          Color(0xFFB91C1C),
                           Color(0xFFB00000),
                         ],
                         begin: Alignment.topLeft,
@@ -626,7 +626,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.bold,
-                                  color: Color(0xFF111111),
+                                  color: Color(0xFF0F172A),
                                 ),
                               ),
                             ),
@@ -638,7 +638,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                     ? Colors.green.withValues(alpha: 0.12)
                                     : isPartial
                                         ? Colors.orange.withValues(alpha: 0.12)
-                                        : const Color(0xFFE50914)
+                                        : const Color(0xFFB91C1C)
                                             .withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(6),
                               ),
@@ -653,7 +653,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                       ? Colors.green.shade800
                                       : isPartial
                                           ? Colors.orange.shade900
-                                          : const Color(0xFFE50914),
+                                          : const Color(0xFFB91C1C),
                                   fontWeight: FontWeight.bold,
                                   fontSize: 10,
                                 ),
@@ -680,7 +680,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                   style: const TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF111111),
+                                    color: Color(0xFF0F172A),
                                   ),
                                 ),
                               ),
@@ -761,7 +761,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                   fontWeight:
                                       FontWeight.bold,
                                   color:
-                                      Color(0xFFE50914),
+                                      Color(0xFFB91C1C),
                                 ),
                               ),
                             ],
@@ -855,7 +855,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                         openInvoice(invoice),
                     style: TextButton.styleFrom(
                       foregroundColor:
-                          const Color(0xFFE50914),
+                          const Color(0xFFB91C1C),
                     ),
                     icon: const Icon(
                       Icons.visibility_outlined,
@@ -906,7 +906,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                 Icons.receipt_long_outlined,
                 size: 48,
                 color:
-                    Color(0xFFE50914),
+                    Color(0xFFB91C1C),
               ),
             ),
 
@@ -921,7 +921,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                 fontWeight:
                     FontWeight.bold,
                 color:
-                    Color(0xFF111111),
+                    Color(0xFF0F172A),
               ),
             ),
 
@@ -957,7 +957,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
       // APP BAR
       appBar: AppBar(
         backgroundColor:
-            const Color(0xFF111111),
+            const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
 
@@ -1000,12 +1000,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               child:
                   CircularProgressIndicator(
                 color:
-                    Color(0xFFE50914),
+                    Color(0xFFB91C1C),
               ),
             )
           : RefreshIndicator(
               color:
-                  const Color(0xFFE50914),
+                  const Color(0xFFB91C1C),
               onRefresh: loadInvoices,
               child: CustomScrollView(
                 physics:
@@ -1037,7 +1037,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                               gradient:
                                   const LinearGradient(
                                 colors: [
-                                  Color(0xFF111111),
+                                  Color(0xFF0F172A),
                                   Color(0xFF292929),
                                 ],
                                 begin:
@@ -1059,7 +1059,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                       BoxDecoration(
                                     color:
                                         const Color(
-                                      0xFFE50914,
+                                      0xFFB91C1C,
                                     ),
                                     borderRadius:
                                         BorderRadius
@@ -1201,7 +1201,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                 borderSide:
                                     BorderSide(
                                   color:
-                                      Color(0xFFE50914),
+                                      Color(0xFFB91C1C),
                                   width: 1.5,
                                 ),
                               ),
@@ -1258,7 +1258,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                       FontWeight
                                           .bold,
                                   color:
-                                      Color(0xFF111111),
+                                      Color(0xFF0F172A),
                                 ),
                               ),
                               Text(
@@ -1270,7 +1270,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                       FontWeight
                                           .bold,
                                   color:
-                                      Color(0xFFE50914),
+                                      Color(0xFFB91C1C),
                                 ),
                               ),
                             ],
