@@ -30,20 +30,10 @@ Future<void> main() async {
     debugPrint('Firebase startup warning: $error');
   }
 
-  // Keep the existing daily invoice and payment reminders on mobile devices.
+  // Sync active notification reminder schedules on mobile devices.
   if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
     try {
-      final preferences = await SharedPreferences.getInstance();
-
-      final invoiceEnabled =
-          preferences.getBool('notification_invoice_reminders') ?? true;
-
-      final paymentEnabled =
-          preferences.getBool('notification_payment_reminders') ?? true;
-
-      await NotificationService.instance.scheduleDailyReminders(
-        invoiceEnabled: invoiceEnabled,
-        paymentEnabled: paymentEnabled,
+      await NotificationService.instance.syncAllPreferencesFromStorage(
         requestPermission: false,
       );
     } catch (error) {

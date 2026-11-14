@@ -29,7 +29,6 @@ class _NotificationSettingsScreenState
 
   bool _isLoading = true;
   bool _isTestingNotification = false;
-  bool _isUpdatingReminder = false;
 
   @override
   void initState() {
@@ -76,8 +75,6 @@ class _NotificationSettingsScreenState
     required bool value,
     required void Function(bool) update,
   }) async {
-    if (_isUpdatingReminder) return;
-
     final previousValue = switch (key) {
       'notification_invoice_reminders' => _invoiceReminders,
       'notification_payment_reminders' => _paymentReminders,
@@ -88,50 +85,27 @@ class _NotificationSettingsScreenState
       _ => _vibrationEnabled,
     };
 
-    final isReminder =
-        key == 'notification_invoice_reminders' ||
-        key == 'notification_payment_reminders';
-
-    if (isReminder) {
-      setState(() => _isUpdatingReminder = true);
-    } else {
-      setState(() => update(value));
-    }
+    setState(() => update(value));
 
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(key, value);
 
-      if (isReminder) {
-        if (mounted) {
-          setState(() => update(value));
-        }
+      final success =
+          await NotificationService.instance.syncAllPreferencesFromStorage(
+        requestPermission: value,
+      );
 
-        final success =
-            await NotificationService.instance.scheduleDailyReminders(
-          invoiceEnabled: _invoiceReminders,
-          paymentEnabled: _paymentReminders,
-          hour: _reminderTime.hour,
-          minute: _reminderTime.minute,
+      if (!mounted) return;
+
+      if (!success && value) {
+        _showMessage(
+          'Notification permission not granted. Please allow in device Settings.',
         );
-
-        if (!mounted) return;
-
-        if (!success) {
-          _showMessage(
-            'Notification permission not granted. '
-            'Please allow notifications in device Settings.',
-          );
-        } else if (value) {
-          _showMessage(
-            'Daily ${_reminderTime.format(context)} reminder scheduled.',
-          );
-        } else {
-          _showMessage('Reminder turned OFF.');
-        }
+      } else if (value) {
+        _showMessage('Reminder preference updated and active.');
       } else {
-        if (!mounted) return;
-        _showMessage('Preference saved.');
+        _showMessage('Reminder preference turned OFF.');
       }
     } catch (e) {
       final prefs = await SharedPreferences.getInstance();
@@ -144,10 +118,6 @@ class _NotificationSettingsScreenState
       });
 
       _showMessage('Failed to update settings: $e');
-    } finally {
-      if (mounted && isReminder) {
-        setState(() => _isUpdatingReminder = false);
-      }
     }
   }
 
@@ -178,11 +148,8 @@ class _NotificationSettingsScreenState
       await prefs.setInt('notification_reminder_hour', picked.hour);
       await prefs.setInt('notification_reminder_minute', picked.minute);
 
-      await NotificationService.instance.scheduleDailyReminders(
-        invoiceEnabled: _invoiceReminders,
-        paymentEnabled: _paymentReminders,
-        hour: picked.hour,
-        minute: picked.minute,
+      await NotificationService.instance.syncAllPreferencesFromStorage(
+        requestPermission: true,
       );
 
       if (!mounted) return;
@@ -198,8 +165,10 @@ class _NotificationSettingsScreenState
     setState(() => _isTestingNotification = true);
 
     try {
-      final success =
-          await NotificationService.instance.showTestNotification();
+      final success = await NotificationService.instance.showTestNotification(
+        sound: _soundEnabled,
+        vibration: _vibrationEnabled,
+      );
 
       if (!mounted) return;
 
@@ -294,7 +263,11 @@ class _NotificationSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final anyReminderActive = _invoiceReminders || _paymentReminders;
+    final anyReminderActive = _invoiceReminders ||
+        _paymentReminders ||
+        _overdueReminders ||
+        _gstr1Reminders ||
+        _gstr3bReminders;
 
     return Scaffold(
       backgroundColor: background,
