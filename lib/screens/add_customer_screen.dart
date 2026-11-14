@@ -241,7 +241,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     ),
                     child: const Icon(
                       Icons.key_rounded,
-                      color: Color(0xFFE50914),
+                      color: Color(0xFFB91C1C),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -425,7 +425,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE50914),
+                    backgroundColor: const Color(0xFFB91C1C),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -633,7 +633,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: const BorderSide(
-              color: Color(0xFFE50914),
+              color: Color(0xFFB91C1C),
               width: 1.5,
             ),
           ),
@@ -671,7 +671,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             children: [
               Icon(
                 isOnline ? Icons.verified_rounded : Icons.info_outline_rounded,
-                color: isOnline ? Colors.green.shade600 : const Color(0xFFE50914),
+                color: isOnline ? Colors.green.shade600 : const Color(0xFFB91C1C),
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -683,7 +683,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
-                    color: isOnline ? Colors.green.shade800 : const Color(0xFF111111),
+                    color: isOnline ? Colors.green.shade800 : const Color(0xFF0F172A),
                   ),
                 ),
               ),
@@ -749,7 +749,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     height: 38,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE50914),
+                        backgroundColor: const Color(0xFFB91C1C),
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
@@ -784,7 +784,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     height: 38,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF111111),
+                        foregroundColor: const Color(0xFF0F172A),
                         side: BorderSide(color: Colors.grey.shade400),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
@@ -833,14 +833,14 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     final editMode = widget.isEditMode;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F7F9),
+      backgroundColor: const Color(0xFFF8FAFC),
 
       // ======================================================
       // APP BAR
       // ======================================================
 
       appBar: AppBar(
-        backgroundColor: const Color(0xFF111111),
+        backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
         title: Text(
@@ -879,7 +879,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [
-                    Color(0xFF111111),
+                    Color(0xFF0F172A),
                     Color(0xFF292929),
                   ],
                   begin: Alignment.topLeft,
@@ -896,7 +896,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     height: 52,
                     decoration: BoxDecoration(
                       color:
-                          const Color(0xFFE50914),
+                          const Color(0xFFB91C1C),
                       borderRadius:
                           BorderRadius.circular(15),
                     ),
@@ -964,12 +964,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFE50914).withValues(alpha: 0.1),
+                          color: const Color(0xFFB91C1C).withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: const Icon(
                           Icons.flash_on_rounded,
-                          color: Color(0xFFE50914),
+                          color: Color(0xFFB91C1C),
                           size: 18,
                         ),
                       ),
@@ -980,7 +980,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
-                            color: Color(0xFF111111),
+                            color: Color(0xFF0F172A),
                           ),
                         ),
                       ),
@@ -1011,7 +1011,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       child: gstinController.text.trim().length >= 15
                           ? TextButton.icon(
                               style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFFE50914),
+                                foregroundColor: const Color(0xFFB91C1C),
                                 padding: const EdgeInsets.symmetric(horizontal: 10),
                               ),
                               onPressed: _isFetchingGst ? null : _fetchGstDetails,
@@ -1021,7 +1021,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                                       height: 14,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        color: Color(0xFFE50914),
+                                        color: Color(0xFFB91C1C),
                                       ),
                                     )
                                   : const Icon(Icons.search_rounded, size: 18),
@@ -1053,7 +1053,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
-                color: Color(0xFF111111),
+                color: Color(0xFF0F172A),
               ),
             ),
 
@@ -1104,7 +1104,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               child: ListTile(
                 leading: const Icon(
                   Icons.verified_user_outlined,
-                  color: Color(0xFFE50914),
+                  color: Color(0xFFB91C1C),
                 ),
                 title: Text(
                   _dscExpiryDate != null
@@ -1113,7 +1113,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   style: TextStyle(
                     fontSize: 14,
                     color: _dscExpiryDate != null
-                        ? const Color(0xFF111111)
+                        ? const Color(0xFF0F172A)
                         : Colors.grey.shade600,
                     fontWeight: _dscExpiryDate != null
                         ? FontWeight.w600
@@ -1160,7 +1160,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     isSaving ? null : saveCustomer,
                 style: ElevatedButton.styleFrom(
                   backgroundColor:
-                      const Color(0xFFE50914),
+                      const Color(0xFFB91C1C),
                   foregroundColor:
                       Colors.white,
                   disabledBackgroundColor:

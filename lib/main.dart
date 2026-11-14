@@ -79,14 +79,14 @@ class PSTaxAccountsApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFE50914),
-          primary: const Color(0xFFE50914),
+          seedColor: const Color(0xFFB91C1C),
+          primary: const Color(0xFFB91C1C),
           surface: Colors.white,
           brightness: Brightness.light,
         ),
-        scaffoldBackgroundColor: const Color(0xFFF6F7F9),
+        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF111111),
+          backgroundColor: Color(0xFF0F172A),
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: false,
@@ -101,12 +101,14 @@ class PSTaxAccountsApp extends StatelessWidget {
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: Colors.grey.shade200),
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
           ),
           color: Colors.white,
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFB91C1C),
+            foregroundColor: Colors.white,
             elevation: 0,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
@@ -120,15 +122,15 @@ class PSTaxAccountsApp extends StatelessWidget {
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: Colors.grey.shade300),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: Colors.grey.shade200),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFE50914), width: 1.5),
+            borderSide: const BorderSide(color: Color(0xFFB91C1C), width: 1.5),
           ),
         ),
       ),
@@ -138,10 +140,10 @@ class PSTaxAccountsApp extends StatelessWidget {
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Scaffold(
-                    backgroundColor: Color(0xFFF6F7F9),
+                    backgroundColor: Color(0xFFF8FAFC),
                     body: Center(
                       child: CircularProgressIndicator(
-                        color: Color(0xFFE50914),
+                        color: Color(0xFFB91C1C),
                       ),
                     ),
                   );
@@ -159,10 +161,10 @@ class PSTaxAccountsApp extends StatelessWidget {
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Scaffold(
-                    backgroundColor: Color(0xFFF6F7F9),
+                    backgroundColor: Color(0xFFF8FAFC),
                     body: Center(
                       child: CircularProgressIndicator(
-                        color: Color(0xFFE50914),
+                        color: Color(0xFFB91C1C),
                       ),
                     ),
                   );
@@ -170,7 +172,7 @@ class PSTaxAccountsApp extends StatelessWidget {
 
                 if (snapshot.hasError) {
                   return Scaffold(
-                    backgroundColor: const Color(0xFFF6F7F9),
+                    backgroundColor: const Color(0xFFF8FAFC),
                     body: Center(
                       child: Padding(
                         padding: const EdgeInsets.all(28.0),
@@ -181,13 +183,13 @@ class PSTaxAccountsApp extends StatelessWidget {
                               width: 80,
                               height: 80,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFE50914).withValues(alpha: 0.1),
+                                color: const Color(0xFFB91C1C).withValues(alpha: 0.1),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
                                 Icons.cloud_off_rounded,
                                 size: 40,
-                                color: Color(0xFFE50914),
+                                color: Color(0xFFB91C1C),
                               ),
                             ),
                             const SizedBox(height: 20),
@@ -196,7 +198,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF111111),
+                                color: Color(0xFF0F172A),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -222,7 +224,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                                 icon: const Icon(Icons.storage_rounded),
                                 label: const Text('CONTINUE OFFLINE'),
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF111111),
+                                  backgroundColor: const Color(0xFF0F172A),
                                   foregroundColor: Colors.white,
                                   padding: const EdgeInsets.symmetric(vertical: 14),
                                 ),

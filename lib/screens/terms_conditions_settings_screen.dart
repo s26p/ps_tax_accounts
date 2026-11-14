@@ -116,9 +116,9 @@ class _TermsConditionsSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
-    const primaryRed = Color(0xFFE50914);
-    const darkBlack = Color(0xFF111111);
-    const background = Color(0xFFF6F7F9);
+    const primaryRed = Color(0xFFB91C1C);
+    const darkBlack = Color(0xFF0F172A);
+    const background = Color(0xFFF8FAFC);
 
     return Scaffold(
       backgroundColor: background,

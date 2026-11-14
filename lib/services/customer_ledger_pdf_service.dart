@@ -9,9 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/financial_year.dart';
 
 class CustomerLedgerPdfService {
-  static const PdfColor _brandRed = PdfColor.fromInt(0xFFE50914);
-  static const PdfColor _darkBlack = PdfColor.fromInt(0xFF111111);
-  static const PdfColor _lightGrey = PdfColor.fromInt(0xFFF6F7F9);
+  static const PdfColor _brandRed = PdfColor.fromInt(0xFFB91C1C);
+  static const PdfColor _darkBlack = PdfColor.fromInt(0xFF0F172A);
+  static const PdfColor _lightGrey = PdfColor.fromInt(0xFFF8FAFC);
   static const PdfColor _textDark = PdfColor.fromInt(0xFF222222);
   static const PdfColor _textMuted = PdfColor.fromInt(0xFF666666);
   static const PdfColor _borderGrey = PdfColor.fromInt(0xFFE0E0E0);

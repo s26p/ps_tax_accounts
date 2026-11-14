@@ -254,12 +254,12 @@ class PaymentReminderService {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFE50914).withValues(alpha: 0.1),
+                            color: const Color(0xFFB91C1C).withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(
                             Icons.notifications_active_rounded,
-                            color: Color(0xFFE50914),
+                            color: Color(0xFFB91C1C),
                             size: 22,
                           ),
                         ),
@@ -272,7 +272,7 @@ class PaymentReminderService {
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF111111),
+                                color: Color(0xFF0F172A),
                               ),
                             ),
                             Text(
@@ -300,7 +300,7 @@ class PaymentReminderService {
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF6F7F9),
+                    color: const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Colors.grey.shade300),
                   ),
@@ -319,7 +319,7 @@ class PaymentReminderService {
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFFE50914),
+                              color: Color(0xFFB91C1C),
                             ),
                           ),
                         ],

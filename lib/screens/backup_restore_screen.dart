@@ -17,8 +17,8 @@ class BackupRestoreScreen extends StatefulWidget {
 }
 
 class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color background = Color(0xFFF8FAFC);
 
   static const String backupFormat = 'PS_TAX_CONSULTANCY_BACKUP';
   static const int backupVersion = 1;
@@ -359,7 +359,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF111111),
+        foregroundColor: const Color(0xFF0F172A),
       ),
       body: Stack(
         children: [
@@ -370,7 +370,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
-                    colors: [Color(0xFFE50914), Color(0xFFB00000)],
+                    colors: [Color(0xFFB91C1C), Color(0xFFB00000)],
                   ),
                   borderRadius: BorderRadius.circular(22),
                 ),

@@ -206,8 +206,8 @@ class _CustomerDetailsScreenState
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
-                            side: const BorderSide(color: Color(0xFFE50914)),
-                            foregroundColor: const Color(0xFFE50914),
+                            side: const BorderSide(color: Color(0xFFB91C1C)),
+                            foregroundColor: const Color(0xFFB91C1C),
                           ),
                           icon: const Icon(Icons.picture_as_pdf_rounded),
                           label: const Text('Preview / Print'),
@@ -352,7 +352,7 @@ class _CustomerDetailsScreenState
         return Colors.orange;
 
       case 'Pending':
-        return const Color(0xFFE50914);
+        return const Color(0xFFB91C1C);
 
       default:
         return Colors.grey;
@@ -384,7 +384,7 @@ class _CustomerDetailsScreenState
           '${dscDate.day.toString().padLeft(2, '0')}-${dscDate.month.toString().padLeft(2, '0')}-${dscDate.year}';
 
       if (dscDay.isBefore(today)) {
-        badgeColor = const Color(0xFFE50914);
+        badgeColor = const Color(0xFFB91C1C);
         statusText = 'Expired on $formatted';
         statusIcon = Icons.error_outline_rounded;
       } else if (diff <= 30) {
@@ -494,7 +494,7 @@ class _CustomerDetailsScreenState
             ),
             child: Icon(
               icon,
-              color: const Color(0xFFE50914),
+              color: const Color(0xFFB91C1C),
               size: 20,
             ),
           ),
@@ -521,7 +521,7 @@ class _CustomerDetailsScreenState
                     fontSize: 14,
                     fontWeight:
                         FontWeight.w600,
-                    color: Color(0xFF111111),
+                    color: Color(0xFF0F172A),
                   ),
                 ),
               ],
@@ -592,7 +592,7 @@ class _CustomerDetailsScreenState
                 fontSize: 14,
                 fontWeight:
                     FontWeight.bold,
-                color: Color(0xFF111111),
+                color: Color(0xFF0F172A),
               ),
             ),
           ],
@@ -625,8 +625,8 @@ class _CustomerDetailsScreenState
           ),
           decoration: BoxDecoration(
             color: primary
-                ? const Color(0xFFE50914)
-                : const Color(0xFFF6F7F9),
+                ? const Color(0xFFB91C1C)
+                : const Color(0xFFF8FAFC),
             borderRadius:
                 BorderRadius.circular(15),
             border: primary
@@ -651,8 +651,8 @@ class _CustomerDetailsScreenState
                 child: Icon(
                   icon,
                   color: primary
-                      ? const Color(0xFFE50914)
-                      : const Color(0xFFE50914),
+                      ? const Color(0xFFB91C1C)
+                      : const Color(0xFFB91C1C),
                   size: 21,
                 ),
               ),
@@ -674,7 +674,7 @@ class _CustomerDetailsScreenState
                         color: primary
                             ? Colors.white
                             : const Color(
-                                0xFF111111,
+                                0xFF0F172A,
                               ),
                       ),
                     ),
@@ -756,7 +756,7 @@ class _CustomerDetailsScreenState
 
     return Scaffold(
       backgroundColor:
-          const Color(0xFFF6F7F9),
+          const Color(0xFFF8FAFC),
 
       // ========================================================
       // APP BAR
@@ -764,7 +764,7 @@ class _CustomerDetailsScreenState
 
       appBar: AppBar(
         backgroundColor:
-            const Color(0xFF111111),
+            const Color(0xFF0F172A),
         foregroundColor:
             Colors.white,
         elevation: 0,
@@ -816,7 +816,7 @@ class _CustomerDetailsScreenState
 
       body: RefreshIndicator(
         color:
-            const Color(0xFFE50914),
+            const Color(0xFFB91C1C),
         onRefresh:
             loadPaymentSummary,
 
@@ -851,7 +851,7 @@ class _CustomerDetailsScreenState
                   gradient:
                       const LinearGradient(
                     colors: [
-                      Color(0xFF111111),
+                      Color(0xFF0F172A),
                       Color(0xFF292929),
                     ],
                     begin:
@@ -873,7 +873,7 @@ class _CustomerDetailsScreenState
                         gradient:
                             const LinearGradient(
                           colors: [
-                            Color(0xFFE50914),
+                            Color(0xFFB91C1C),
                             Color(0xFFB00000),
                           ],
                           begin:
@@ -956,7 +956,7 @@ class _CustomerDetailsScreenState
                   fontWeight:
                       FontWeight.bold,
                   color:
-                      Color(0xFF111111),
+                      Color(0xFF0F172A),
                 ),
               ),
 
@@ -1039,7 +1039,7 @@ class _CustomerDetailsScreenState
                   fontWeight:
                       FontWeight.bold,
                   color:
-                      Color(0xFF111111),
+                      Color(0xFF0F172A),
                 ),
               ),
 
@@ -1053,7 +1053,7 @@ class _CustomerDetailsScreenState
                     child:
                         CircularProgressIndicator(
                       color:
-                          Color(0xFFE50914),
+                          Color(0xFFB91C1C),
                     ),
                   ),
                 )
@@ -1073,7 +1073,7 @@ class _CustomerDetailsScreenState
                       ),
                       iconColor:
                           const Color(
-                        0xFFE50914,
+                        0xFFB91C1C,
                       ),
                     ),
 
@@ -1251,7 +1251,7 @@ class _CustomerDetailsScreenState
                           child: const Icon(
                             Icons.payments_outlined,
                             color:
-                                Color(0xFFE50914),
+                                Color(0xFFB91C1C),
                           ),
                         ),
 
@@ -1377,7 +1377,7 @@ class _CustomerDetailsScreenState
                       decoration:
                           BoxDecoration(
                         color:
-                            const Color(0xFFF6F7F9),
+                            const Color(0xFFF8FAFC),
                         borderRadius:
                             BorderRadius.circular(
                           12,

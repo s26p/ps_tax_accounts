@@ -16,7 +16,7 @@ import '../utils/financial_year.dart';
 const Color _primaryRed = Color(0xFFB91C1C);
 const Color _darkBlack = Color(0xFF0F172A);
 const Color _background = Color(0xFFF8FAFC);
-const PdfColor _pdfRed = PdfColor(0.898, 0.035, 0.078);
+const PdfColor _pdfRed = PdfColor.fromInt(0xFFB91C1C);
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});

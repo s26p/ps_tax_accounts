@@ -25,9 +25,9 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color darkBlack = Color(0xFF111111);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color darkBlack = Color(0xFF0F172A);
+  static const Color background = Color(0xFFF8FAFC);
 
   String businessName = 'PS Tax Consultancy';
   String ownerName = '';
@@ -268,7 +268,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFFE50914), Color(0xFFB00000)],
+          colors: [Color(0xFFB91C1C), Color(0xFFB00000)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),

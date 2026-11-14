@@ -18,9 +18,9 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color darkBlack = Color(0xFF111111);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color darkBlack = Color(0xFF0F172A);
+  static const Color background = Color(0xFFF8FAFC);
 
   final TextEditingController emailController =
       TextEditingController();

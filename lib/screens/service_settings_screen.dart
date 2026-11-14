@@ -76,9 +76,9 @@ class ServiceSettingsScreen extends StatefulWidget {
 }
 
 class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
-  static const Color primaryRed = Color(0xFFE50914);
-  static const Color darkBlack = Color(0xFF111111);
-  static const Color background = Color(0xFFF6F7F9);
+  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color darkBlack = Color(0xFF0F172A);
+  static const Color background = Color(0xFFF8FAFC);
 
   List<ConsultancyService> services = [];
   bool isLoading = true;

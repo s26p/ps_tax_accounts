@@ -212,7 +212,7 @@ class _PaymentHistoryScreenState
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor:
-                    const Color(0xFFE50914),
+                    const Color(0xFFB91C1C),
                 foregroundColor: Colors.white,
               ),
               child: const Text(
@@ -259,11 +259,11 @@ class _PaymentHistoryScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor:
-          const Color(0xFFF6F7F9),
+          const Color(0xFFF8FAFC),
 
       appBar: AppBar(
         backgroundColor:
-            const Color(0xFF111111),
+            const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
 
@@ -325,7 +325,7 @@ class _PaymentHistoryScreenState
                       const Icon(
                         Icons.history,
                         size: 21,
-                        color: Color(0xFF111111),
+                        color: Color(0xFF0F172A),
                       ),
                       const SizedBox(width: 8),
                       const Expanded(
@@ -379,7 +379,7 @@ class _PaymentHistoryScreenState
               height: 54,
               decoration: BoxDecoration(
                 color:
-                    const Color(0xFFE50914),
+                    const Color(0xFFB91C1C),
                 borderRadius:
                     BorderRadius.circular(14),
               ),
@@ -521,7 +521,7 @@ class _PaymentHistoryScreenState
           const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color:
-            const Color(0xFFF6F7F9),
+            const Color(0xFFF8FAFC),
         borderRadius:
             BorderRadius.circular(12),
       ),
@@ -721,7 +721,7 @@ class _PaymentHistoryScreenState
                     const EdgeInsets.all(11),
                 decoration: BoxDecoration(
                   color:
-                      const Color(0xFFF6F7F9),
+                      const Color(0xFFF8FAFC),
                   borderRadius:
                       BorderRadius.circular(10),
                 ),

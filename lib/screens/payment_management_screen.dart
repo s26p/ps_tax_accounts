@@ -138,14 +138,14 @@ class _PaymentManagementScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F7F9),
+      backgroundColor: const Color(0xFFF8FAFC),
 
       // ========================================================
       // APP BAR
       // ========================================================
 
       appBar: AppBar(
-        backgroundColor: const Color(0xFF111111),
+        backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
 
@@ -185,7 +185,7 @@ class _PaymentManagementScreenState
       body: isLoading
           ? const Center(
               child: CircularProgressIndicator(
-                color: Color(0xFFE50914),
+                color: Color(0xFFB91C1C),
               ),
             )
           : customers.isEmpty
@@ -305,7 +305,7 @@ class _PaymentManagementScreenState
                       height: 48,
 
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE50914)
+                        color: const Color(0xFFB91C1C)
                             .withValues(alpha: 0.10),
 
                         shape: BoxShape.circle,
@@ -313,7 +313,7 @@ class _PaymentManagementScreenState
 
                       child: const Icon(
                         Icons.person,
-                        color: Color(0xFFE50914),
+                        color: Color(0xFFB91C1C),
                       ),
                     ),
 
@@ -335,7 +335,7 @@ class _PaymentManagementScreenState
                               fontWeight:
                                   FontWeight.bold,
                               color:
-                                  Color(0xFF111111),
+                                  Color(0xFF0F172A),
                             ),
                           ),
 
@@ -485,10 +485,10 @@ class _PaymentManagementScreenState
                     style:
                         OutlinedButton.styleFrom(
                       foregroundColor:
-                          const Color(0xFFE50914),
+                          const Color(0xFFB91C1C),
 
                       side: const BorderSide(
-                        color: Color(0xFFE50914),
+                        color: Color(0xFFB91C1C),
                       ),
 
                       shape:
@@ -520,7 +520,7 @@ class _PaymentManagementScreenState
       padding: const EdgeInsets.all(10),
 
       decoration: BoxDecoration(
-        color: const Color(0xFFF6F7F9),
+        color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(10),
       ),
 
@@ -532,7 +532,7 @@ class _PaymentManagementScreenState
           Icon(
             icon,
             size: 18,
-            color: const Color(0xFF111111),
+            color: const Color(0xFF0F172A),
           ),
 
           const SizedBox(height: 6),
@@ -702,7 +702,7 @@ class _PaymentManagementScreenState
                     style:
                         ElevatedButton.styleFrom(
                       backgroundColor:
-                          const Color(0xFFE50914),
+                          const Color(0xFFB91C1C),
 
                       foregroundColor:
                           Colors.white,

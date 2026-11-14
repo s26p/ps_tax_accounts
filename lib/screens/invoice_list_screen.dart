@@ -952,7 +952,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor:
-          const Color(0xFFF6F7F9),
+          const Color(0xFFF8FAFC),
 
       // APP BAR
       appBar: AppBar(

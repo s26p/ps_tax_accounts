@@ -179,7 +179,7 @@ class _AppLockGateState extends State<AppLockGate>
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F7F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -191,13 +191,13 @@ class _AppLockGateState extends State<AppLockGate>
                   width: 100,
                   height: 100,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE50914).withValues(alpha: 0.10),
+                    color: const Color(0xFFB91C1C).withValues(alpha: 0.10),
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
                     Icons.lock_rounded,
                     size: 52,
-                    color: Color(0xFFE50914),
+                    color: Color(0xFFB91C1C),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -207,7 +207,7 @@ class _AppLockGateState extends State<AppLockGate>
                   style: TextStyle(
                     fontSize: 23,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF111111),
+                    color: Color(0xFF0F172A),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -222,7 +222,7 @@ class _AppLockGateState extends State<AppLockGate>
                 if (_isChecking || _isAuthenticating) ...[
                   const SizedBox(height: 24),
                   const CircularProgressIndicator(
-                    color: Color(0xFFE50914),
+                    color: Color(0xFFB91C1C),
                   ),
                 ],
                 if (_errorMessage != null) ...[
@@ -231,7 +231,7 @@ class _AppLockGateState extends State<AppLockGate>
                     _errorMessage!,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      color: Color(0xFFE50914),
+                      color: Color(0xFFB91C1C),
                       fontSize: 13,
                     ),
                   ),
@@ -247,7 +247,7 @@ class _AppLockGateState extends State<AppLockGate>
                     icon: const Icon(Icons.fingerprint),
                     label: const Text('UNLOCK APP'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFE50914),
+                      backgroundColor: const Color(0xFFB91C1C),
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
@@ -273,7 +273,7 @@ class _AppLockGateState extends State<AppLockGate>
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
                     style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF111111),
+                      foregroundColor: const Color(0xFF0F172A),
                     ),
                   ),
                 ],
