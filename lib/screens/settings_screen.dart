@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -203,16 +203,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed != true) return;
 
     try {
-      // Firebase à®•à®£à®•à¯à®•à®¿à®²à®¿à®°à¯à®¨à¯à®¤à¯ Sign out.
+      // Sign out from Firebase account
       await FirebaseAuth.instance.signOut();
 
-      // à®‰à®³à¯à®³à¯‚à®°à¯ Login à®¨à®¿à®²à¯ˆà®¯à¯ˆà®ªà¯ à®ªà¯à®¤à¯à®ªà¯à®ªà®¿à®•à¯à®•à®µà¯à®®à¯.
+      // Update local login state
       final preferences = await SharedPreferences.getInstance();
       await preferences.setBool('is_logged_in', false);
 
       if (!mounted) return;
 
-      // à®ªà®´à¯ˆà®¯ à®¤à®¿à®°à¯ˆà®•à®³à¯ˆ à®¨à¯€à®•à¯à®•à®¿ Login à®¤à®¿à®°à¯ˆà®•à¯à®•à¯à®šà¯ à®šà¯†à®²à¯à®²à®µà¯à®®à¯.
+      // Navigate to Login screen and clear stack
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -224,7 +224,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Logout à®šà¯†à®¯à¯à®¯ à®®à¯à®Ÿà®¿à®¯à®µà®¿à®²à¯à®²à¯ˆ: $error',
+            'Failed to logout: $error',
           ),
           backgroundColor: primaryRed,
         ),

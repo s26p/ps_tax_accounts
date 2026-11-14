@@ -1326,7 +1326,7 @@ class _CreateInvoiceScreenState
                       ),
                     ),
                     Text(
-                      'Editable according to requirement / தேவைக்கேற்ப மாற்றலாம்',
+                      'Editable according to your requirements',
                       style: TextStyle(fontSize: 11, color: Colors.grey),
                     ),
                   ],
