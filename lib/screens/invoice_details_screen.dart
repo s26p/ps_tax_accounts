@@ -295,15 +295,27 @@ class _InvoiceDetailsScreenState
   // =====================================================
 
   Future<Uint8List> createPdf() async {
-  if (customer == null) {
-    throw Exception('Customer details not found.');
-  }
+    final inv = _updatedInvoice ?? widget.invoice;
+    Map<String, dynamic> cust = customer ?? {};
+    if (cust.isEmpty) {
+      cust = {
+        'id': inv['customer_id'],
+        'name': inv['customer_name'] ?? inv['name'] ?? '',
+        'business_name':
+            inv['business_name'] ?? inv['customer_business_name'] ?? '',
+        'mobile': inv['customer_mobile'] ?? inv['mobile'] ?? '',
+        'email': inv['customer_email'] ?? inv['email'] ?? '',
+        'address': inv['customer_address'] ?? inv['address'] ?? '',
+        'gstin': inv['gstin'] ?? inv['customer_gstin'] ?? '',
+        'pan': inv['pan'] ?? inv['customer_pan'] ?? '',
+      };
+    }
 
-  return await InvoicePdfService.createPdf(
-    _updatedInvoice ?? widget.invoice,
-    customer!,
-  );
-}
+    return await InvoicePdfService.createPdf(
+      inv,
+      cust,
+    );
+  }
 
   // =====================================================
   // GENERATE PDF
@@ -319,8 +331,22 @@ class _InvoiceDetailsScreenState
     try {
       final pdf = await createPdf();
 
+      final inv = _updatedInvoice ?? widget.invoice;
+      final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString();
+      final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
+      final custName = (customer?['business_name'] ??
+              customer?['name'] ??
+              inv['customer_name'] ??
+              inv['business_name'] ??
+              'Client')
+          .toString()
+          .trim()
+          .replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ');
+      final pdfDocumentName = 'Invoice_${cleanInvNo}_$custName';
+
       await Printing.layoutPdf(
         onLayout: (format) async => pdf,
+        name: pdfDocumentName,
       );
     } catch (e) {
       if (!mounted) return;
@@ -355,24 +381,37 @@ class _InvoiceDetailsScreenState
     try {
       final pdf = await createPdf();
 
-      final invNo = widget.invoice['invoice_number'] ?? 'invoice';
-      final total = widget.invoice['total']?.toString() ?? '0';
-      final clientName = customer?['name'] ?? 'Sir/Madam';
+      final inv = _updatedInvoice ?? widget.invoice;
+      final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString();
+      final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
+      final custName = (customer?['business_name'] ??
+              customer?['name'] ??
+              inv['customer_name'] ??
+              inv['business_name'] ??
+              'Client')
+          .toString()
+          .trim()
+          .replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ');
+      final total = inv['total']?.toString() ?? '0';
+      final clientContact =
+          customer?['name'] ?? inv['customer_name'] ?? 'Sir/Madam';
 
       final shareText =
-          'Dear $clientName,\n\nPlease find attached Invoice #$invNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
+          'Dear $clientContact,\n\nPlease find attached Invoice #$rawInvNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
+
+      final fileName = 'Invoice_${cleanInvNo}_$custName.pdf';
 
       final xFile = XFile.fromData(
         pdf,
         mimeType: 'application/pdf',
-        name: '$invNo.pdf',
+        name: fileName,
       );
 
       await SharePlus.instance.share(
         ShareParams(
           files: [xFile],
           text: shareText,
-          subject: 'Invoice #$invNo from PS Tax Consultancy',
+          subject: 'Invoice #$rawInvNo from PS Tax Consultancy',
         ),
       );
     } catch (e) {

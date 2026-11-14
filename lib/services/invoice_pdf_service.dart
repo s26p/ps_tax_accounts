@@ -29,7 +29,6 @@ class InvoicePdfService {
     Map<String, dynamic> invoice,
     Map<String, dynamic> customer,
   ) async {
-    final pdf = pw.Document();
     final preferences = await SharedPreferences.getInstance();
 
     // ----------------------------------------------------------
@@ -363,8 +362,23 @@ class InvoicePdfService {
         preferences.getStringList('invoice_terms_conditions') ?? <String>[];
 
     // ----------------------------------------------------------
-    // BUILD MULTIPAGE A4 DOCUMENT
+    // BUILD MULTIPAGE A4 DOCUMENT WITH PROPER METADATA
     // ----------------------------------------------------------
+    final cleanInvoiceNo =
+        invoiceNumber.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
+    final cleanCustomerName =
+        customerName.replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ').trim();
+    final documentTitle =
+        'Invoice $cleanInvoiceNo - $cleanCustomerName';
+
+    final pdf = pw.Document(
+      title: documentTitle,
+      author: businessName,
+      creator: 'PS Tax Consultancy',
+      subject: 'Tax Invoice $invoiceNumber for $customerName',
+      keywords: 'Tax Invoice, GST, $cleanInvoiceNo, $cleanCustomerName',
+    );
+
     pdf.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
@@ -401,38 +415,42 @@ class InvoicePdfService {
           );
         },
 
-        // FOOTER
+        // FOOTER (PAGE NUMBER CENTERED)
         footer: (context) {
           if (!showFooter) return pw.SizedBox(height: 1);
           return pw.Container(
             padding: const pw.EdgeInsets.only(top: 6),
-            child: pw.Row(
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(
+                top: pw.BorderSide(color: lightGrey, width: 0.5),
+              ),
+            ),
+            child: pw.Column(
+              mainAxisSize: pw.MainAxisSize.min,
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
               children: [
-                pw.Expanded(
-                  flex: 1,
-                  child: pw.SizedBox(),
-                ),
-                pw.Expanded(
-                  flex: 4,
-                  child: pw.Text(
-                    customFooter,
-                    textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(
-                      font: regularFont,
-                      fontSize: 6.0,
-                      color: grey,
+                if (customFooter.isNotEmpty) ...[
+                  pw.Center(
+                    child: pw.Text(
+                      customFooter,
+                      textAlign: pw.TextAlign.center,
+                      style: pw.TextStyle(
+                        font: regularFont,
+                        fontSize: 6.0,
+                        color: grey,
+                      ),
                     ),
                   ),
-                ),
-                pw.Expanded(
-                  flex: 1,
+                  pw.SizedBox(height: 2),
+                ],
+                pw.Center(
                   child: pw.Text(
                     'Page ${context.pageNumber} of ${context.pagesCount}',
-                    textAlign: pw.TextAlign.right,
+                    textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(
                       font: boldFont,
-                      fontSize: 6.0,
-                      color: grey,
+                      fontSize: 6.5,
+                      color: darkGrey,
                     ),
                   ),
                 ),
