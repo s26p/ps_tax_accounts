@@ -64,14 +64,21 @@ class InvoicePdfService {
     }
 
     // ----------------------------------------------------------
-    // FONTS
+    // FONTS (WITH SAFE FALLBACK)
     // ----------------------------------------------------------
-    final regularFontData =
-        await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-    final boldFontData =
-        await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-    final regularFont = pw.Font.ttf(regularFontData);
-    final boldFont = pw.Font.ttf(boldFontData);
+    pw.Font regularFont;
+    pw.Font boldFont;
+    try {
+      final regularFontData =
+          await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
+      final boldFontData =
+          await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
+      regularFont = pw.Font.ttf(regularFontData);
+      boldFont = pw.Font.ttf(boldFontData);
+    } catch (_) {
+      regularFont = pw.Font.helvetica();
+      boldFont = pw.Font.helveticaBold();
+    }
 
     // ----------------------------------------------------------
     // REAL BUSINESS PROFILE (ORIGINAL STORED DATA)
@@ -369,7 +376,7 @@ class InvoicePdfService {
     final cleanCustomerName =
         customerName.replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ').trim();
     final documentTitle =
-        'Invoice $cleanInvoiceNo - $cleanCustomerName';
+        'PS_TAX_CONSULTANCY - INVOICE NO: $cleanInvoiceNo';
 
     final pdf = pw.Document(
       title: documentTitle,

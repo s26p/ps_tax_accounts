@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -33,7 +35,32 @@ class _InvoiceDetailsScreenState
   @override
   void initState() {
     super.initState();
+    _initCustomerFromInvoice();
     loadCustomer();
+  }
+
+  void _initCustomerFromInvoice() {
+    final inv = widget.invoice;
+    final name = (inv['person_name'] ?? inv['name'] ?? inv['customer_name'] ?? '').toString().trim();
+    final bName = (inv['business_name'] ?? inv['customer_business_name'] ?? '').toString().trim();
+    final mobile = (inv['customer_mobile'] ?? inv['mobile'] ?? '').toString().trim();
+    final email = (inv['customer_email'] ?? inv['email'] ?? '').toString().trim();
+    final address = (inv['customer_address'] ?? inv['address'] ?? '').toString().trim();
+    final gstin = (inv['customer_gstin'] ?? inv['gstin'] ?? '').toString().trim();
+    final pan = (inv['customer_pan'] ?? inv['pan'] ?? '').toString().trim();
+
+    if (name.isNotEmpty || bName.isNotEmpty || mobile.isNotEmpty || gstin.isNotEmpty) {
+      customer = {
+        'id': inv['customer_id'],
+        'name': name.isNotEmpty ? name : (bName.isNotEmpty ? bName : 'Customer'),
+        'business_name': bName,
+        'mobile': mobile,
+        'email': email,
+        'address': address,
+        'gstin': gstin,
+        'pan': pan,
+      };
+    }
   }
 
   // =====================================================
@@ -251,27 +278,46 @@ class _InvoiceDetailsScreenState
             ) ??
             0;
 
-    if (customerId == 0) {
-      if (!mounted) return;
+    if (customerId > 0) {
+      try {
+        final data =
+            await DatabaseHelper.instance.getCustomerById(customerId);
+        if (data != null && mounted) {
+          setState(() {
+            customer = data;
+            isLoadingCustomer = false;
+          });
+          return;
+        }
+      } catch (e) {
+        debugPrint('Error loading customer by id: $e');
+      }
+    }
 
+    if (customer == null) {
+      _initCustomerFromInvoice();
+    }
+
+    if (mounted) {
       setState(() {
         isLoadingCustomer = false;
       });
-
-      return;
     }
+  }
 
-    final data =
-        await DatabaseHelper.instance.getCustomerById(
-      customerId,
-    );
-
-    if (!mounted) return;
-
-    setState(() {
-      customer = data;
-      isLoadingCustomer = false;
-    });
+  String _getCustomerField(String key, List<String> fallbackKeys) {
+    if (customer != null && customer![key] != null) {
+      final val = customer![key].toString().trim();
+      if (val.isNotEmpty && val != '-') return val;
+    }
+    final inv = _updatedInvoice ?? widget.invoice;
+    for (final k in fallbackKeys) {
+      if (inv[k] != null) {
+        final val = inv[k].toString().trim();
+        if (val.isNotEmpty && val != '-') return val;
+      }
+    }
+    return '-';
   }
 
   // =====================================================
@@ -296,18 +342,28 @@ class _InvoiceDetailsScreenState
 
   Future<Uint8List> createPdf() async {
     final inv = _updatedInvoice ?? widget.invoice;
-    Map<String, dynamic> cust = customer ?? {};
-    if (cust.isEmpty) {
+    Map<String, dynamic> cust =
+        customer != null ? Map<String, dynamic>.from(customer!) : {};
+    if (cust.isEmpty ||
+        ((cust['name'] == null || cust['name'].toString().trim().isEmpty) &&
+            (cust['business_name'] == null ||
+                cust['business_name'].toString().trim().isEmpty))) {
       cust = {
         'id': inv['customer_id'],
-        'name': inv['customer_name'] ?? inv['name'] ?? '',
-        'business_name':
-            inv['business_name'] ?? inv['customer_business_name'] ?? '',
-        'mobile': inv['customer_mobile'] ?? inv['mobile'] ?? '',
-        'email': inv['customer_email'] ?? inv['email'] ?? '',
-        'address': inv['customer_address'] ?? inv['address'] ?? '',
-        'gstin': inv['gstin'] ?? inv['customer_gstin'] ?? '',
-        'pan': inv['pan'] ?? inv['customer_pan'] ?? '',
+        'name': _getCustomerField(
+            'name', ['person_name', 'customer_name', 'name']),
+        'business_name': _getCustomerField(
+            'business_name', ['business_name', 'customer_business_name']),
+        'mobile': _getCustomerField(
+            'mobile', ['customer_mobile', 'mobile']),
+        'email': _getCustomerField(
+            'email', ['customer_email', 'email']),
+        'address': _getCustomerField(
+            'address', ['customer_address', 'address']),
+        'gstin': _getCustomerField(
+            'gstin', ['customer_gstin', 'gstin']),
+        'pan': _getCustomerField(
+            'pan', ['customer_pan', 'pan']),
       };
     }
 
@@ -332,17 +388,10 @@ class _InvoiceDetailsScreenState
       final pdf = await createPdf();
 
       final inv = _updatedInvoice ?? widget.invoice;
-      final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString();
+      final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString().trim();
       final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
-      final custName = (customer?['business_name'] ??
-              customer?['name'] ??
-              inv['customer_name'] ??
-              inv['business_name'] ??
-              'Client')
-          .toString()
-          .trim()
-          .replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ');
-      final pdfDocumentName = 'Invoice_${cleanInvNo}_$custName';
+      final cleanInv = cleanInvNo.isNotEmpty ? cleanInvNo : '0001';
+      final pdfDocumentName = 'PS_TAX_CONSULTANCY - INVOICE NO - $cleanInv';
 
       await Printing.layoutPdf(
         onLayout: (format) async => pdf,
@@ -356,6 +405,7 @@ class _InvoiceDetailsScreenState
           content: Text(
             'Failed to generate PDF: $e',
           ),
+          backgroundColor: Colors.red,
         ),
       );
     } finally {
@@ -382,27 +432,29 @@ class _InvoiceDetailsScreenState
       final pdf = await createPdf();
 
       final inv = _updatedInvoice ?? widget.invoice;
-      final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString();
+      final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString().trim();
       final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
-      final custName = (customer?['business_name'] ??
-              customer?['name'] ??
-              inv['customer_name'] ??
-              inv['business_name'] ??
-              'Client')
-          .toString()
-          .trim()
-          .replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ');
+      final cleanInv = cleanInvNo.isNotEmpty ? cleanInvNo : '0001';
       final total = inv['total']?.toString() ?? '0';
-      final clientContact =
-          customer?['name'] ?? inv['customer_name'] ?? 'Sir/Madam';
+      final clientContact = _getCustomerField(
+          'name', ['person_name', 'customer_name', 'name']);
+      final resolvedContact =
+          clientContact != '-' ? clientContact : 'Sir/Madam';
 
       final shareText =
-          'Dear $clientContact,\n\nPlease find attached Invoice #$rawInvNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
+          'Dear $resolvedContact,\n\nPlease find attached Invoice #$rawInvNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
 
-      final fileName = 'Invoice_${cleanInvNo}_$custName.pdf';
+      // Target file name requested by user: PS_TAX_CONSULTANCY - INVOICE NO: ****
+      // Colons are reserved in file systems across Android and Windows, so '-' is used in the filename.
+      final fileName = 'PS_TAX_CONSULTANCY - INVOICE NO - $cleanInv.pdf';
 
-      final xFile = XFile.fromData(
-        pdf,
+      // Write physical file to temporary directory so Android and WhatsApp preserve the exact filename!
+      final tempDir = await getTemporaryDirectory();
+      final file = File('${tempDir.path}/$fileName');
+      await file.writeAsBytes(pdf, flush: true);
+
+      final xFile = XFile(
+        file.path,
         mimeType: 'application/pdf',
         name: fileName,
       );
@@ -411,7 +463,7 @@ class _InvoiceDetailsScreenState
         ShareParams(
           files: [xFile],
           text: shareText,
-          subject: 'Invoice #$rawInvNo from PS Tax Consultancy',
+          subject: 'PS_TAX_CONSULTANCY - INVOICE NO: $rawInvNo',
         ),
       );
     } catch (e) {
@@ -422,6 +474,7 @@ class _InvoiceDetailsScreenState
           content: Text(
             'Failed to share PDF: $e',
           ),
+          backgroundColor: Colors.red,
         ),
       );
     } finally {
@@ -702,37 +755,60 @@ class _InvoiceDetailsScreenState
 
                           detailRow(
                             'Name',
-                            '${customer?['name'] ?? '-'}',
+                            _getCustomerField('name', [
+                              'person_name',
+                              'customer_name',
+                              'name',
+                            ]),
                           ),
 
                           detailRow(
                             'Business',
-                            '${customer?['business_name'] ?? '-'}',
+                            _getCustomerField('business_name', [
+                              'business_name',
+                              'customer_business_name',
+                            ]),
                           ),
 
                           detailRow(
                             'Mobile',
-                            '${customer?['mobile'] ?? '-'}',
+                            _getCustomerField('mobile', [
+                              'customer_mobile',
+                              'mobile',
+                              'phone',
+                            ]),
                           ),
 
                           detailRow(
                             'Email',
-                            '${customer?['email'] ?? '-'}',
+                            _getCustomerField('email', [
+                              'customer_email',
+                              'email',
+                            ]),
                           ),
 
                           detailRow(
                             'Address',
-                            '${customer?['address'] ?? '-'}',
+                            _getCustomerField('address', [
+                              'customer_address',
+                              'address',
+                            ]),
                           ),
 
                           detailRow(
                             'GSTIN',
-                            '${customer?['gstin'] ?? '-'}',
+                            _getCustomerField('gstin', [
+                              'customer_gstin',
+                              'gstin',
+                            ]),
                           ),
 
                           detailRow(
                             'PAN',
-                            '${customer?['pan'] ?? '-'}',
+                            _getCustomerField('pan', [
+                              'customer_pan',
+                              'pan',
+                            ]),
                           ),
                         ],
                       ),

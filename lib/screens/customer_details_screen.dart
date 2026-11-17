@@ -213,14 +213,24 @@ class _CustomerDetailsScreenState
                           label: const Text('Preview / Print'),
                           onPressed: () async {
                             Navigator.pop(ctx);
-                            final ledgerData = await DatabaseHelper.instance
-                                .getCustomerLedgerData(customerId);
-                            if (!mounted) return;
-                            await CustomerLedgerPdfService.previewLedger(
-                              context,
-                              ledgerData: ledgerData,
-                              fyFilter: selectedFy,
-                            );
+                            try {
+                              final ledgerData = await DatabaseHelper.instance
+                                  .getCustomerLedgerData(customerId);
+                              if (!mounted) return;
+                              await CustomerLedgerPdfService.previewLedger(
+                                context,
+                                ledgerData: ledgerData,
+                                fyFilter: selectedFy,
+                              );
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Failed to generate PDF statement: $e'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                            }
                           },
                         ),
                       ),
@@ -236,12 +246,22 @@ class _CustomerDetailsScreenState
                           label: const Text('Share PDF'),
                           onPressed: () async {
                             Navigator.pop(ctx);
-                            final ledgerData = await DatabaseHelper.instance
-                                .getCustomerLedgerData(customerId);
-                            await CustomerLedgerPdfService.shareLedgerPdf(
-                              ledgerData: ledgerData,
-                              fyFilter: selectedFy,
-                            );
+                            try {
+                              final ledgerData = await DatabaseHelper.instance
+                                  .getCustomerLedgerData(customerId);
+                              await CustomerLedgerPdfService.shareLedgerPdf(
+                                ledgerData: ledgerData,
+                                fyFilter: selectedFy,
+                              );
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Failed to share PDF statement: $e'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                            }
                           },
                         ),
                       ),
@@ -470,27 +490,30 @@ class _CustomerDetailsScreenState
   Widget infoRow(
     IconData icon,
     String title,
-    String value,
-  ) {
-    if (value.trim().isEmpty) {
+    String value, {
+    bool hideIfEmpty = false,
+  }) {
+    final clean = value.trim();
+    if (clean.isEmpty && hideIfEmpty) {
       return const SizedBox.shrink();
     }
+
+    final hasValue = clean.isNotEmpty;
+    final displayValue = hasValue ? clean : 'Not provided';
 
     return Padding(
       padding: const EdgeInsets.only(
         bottom: 14,
       ),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: 38,
             height: 38,
             decoration: BoxDecoration(
               color: const Color(0xFFFFEBEE),
-              borderRadius:
-                  BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(11),
             ),
             child: Icon(
               icon,
@@ -501,27 +524,26 @@ class _CustomerDetailsScreenState
           const SizedBox(width: 12),
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
                   style: TextStyle(
                     fontSize: 11,
-                    color:
-                        Colors.grey.shade600,
-                    fontWeight:
-                        FontWeight.w500,
+                    color: Colors.grey.shade600,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  value,
-                  style: const TextStyle(
+                  displayValue,
+                  style: TextStyle(
                     fontSize: 14,
-                    fontWeight:
-                        FontWeight.w600,
-                    color: Color(0xFF0F172A),
+                    fontWeight: hasValue ? FontWeight.w600 : FontWeight.normal,
+                    fontStyle: hasValue ? FontStyle.normal : FontStyle.italic,
+                    color: hasValue
+                        ? const Color(0xFF0F172A)
+                        : Colors.grey.shade500,
                   ),
                 ),
               ],
@@ -707,42 +729,49 @@ class _CustomerDetailsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final name =
-        (_customerData['name'] ??
-                _customerData['customer_name'] ??
-                '')
-            .toString()
-            .trim();
+    final name = (_customerData['name'] ??
+            _customerData['customer_name'] ??
+            _customerData['person_name'] ??
+            '')
+        .toString()
+        .trim();
 
-    final business =
-        (_customerData['business_name'] ?? '')
-            .toString()
-            .trim();
+    final business = (_customerData['business_name'] ??
+            _customerData['customer_business_name'] ??
+            '')
+        .toString()
+        .trim();
 
-    final mobile =
-        (_customerData['mobile'] ?? '')
-            .toString()
-            .trim();
+    final mobile = (_customerData['mobile'] ??
+            _customerData['customer_mobile'] ??
+            _customerData['phone'] ??
+            '')
+        .toString()
+        .trim();
 
-    final email =
-        (_customerData['email'] ?? '')
-            .toString()
-            .trim();
+    final email = (_customerData['email'] ??
+            _customerData['customer_email'] ??
+            '')
+        .toString()
+        .trim();
 
-    final address =
-        (_customerData['address'] ?? '')
-            .toString()
-            .trim();
+    final address = (_customerData['address'] ??
+            _customerData['customer_address'] ??
+            '')
+        .toString()
+        .trim();
 
-    final gstin =
-        (_customerData['gstin'] ?? '')
-            .toString()
-            .trim();
+    final gstin = (_customerData['gstin'] ??
+            _customerData['customer_gstin'] ??
+            '')
+        .toString()
+        .trim();
 
-    final pan =
-        (_customerData['pan'] ?? '')
-            .toString()
-            .trim();
+    final pan = (_customerData['pan'] ??
+            _customerData['customer_pan'] ??
+            '')
+        .toString()
+        .trim();
 
     final displayName =
         name.isEmpty
@@ -1001,6 +1030,7 @@ class _CustomerDetailsScreenState
                       Icons.email_outlined,
                       'Email',
                       email,
+                      hideIfEmpty: true,
                     ),
 
                     infoRow(
@@ -1019,6 +1049,7 @@ class _CustomerDetailsScreenState
                       Icons.badge_outlined,
                       'PAN',
                       pan,
+                      hideIfEmpty: true,
                     ),
 
                     _buildDscExpiryTile(),

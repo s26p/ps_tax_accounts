@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -30,6 +31,18 @@ class CustomerLedgerPdfService {
     required Map<String, dynamic> ledgerData,
     String? fyFilter,
   }) async {
+    pw.Font regularFont;
+    pw.Font boldFont;
+    try {
+      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
+      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
+      regularFont = pw.Font.ttf(regData);
+      boldFont = pw.Font.ttf(boldData);
+    } catch (_) {
+      regularFont = pw.Font.helvetica();
+      boldFont = pw.Font.helveticaBold();
+    }
+
     final pdf = pw.Document();
     final prefs = await SharedPreferences.getInstance();
 
@@ -112,6 +125,7 @@ class CustomerLedgerPdfService {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
+        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
         build: (pw.Context context) {
           return [
             // ----------------------------------------------------
