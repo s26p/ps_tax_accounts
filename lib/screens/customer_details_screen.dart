@@ -833,7 +833,7 @@ class _CustomerDetailsScreenState
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: _customerInvoices.length,
-              separatorBuilder: (_, __) => const Divider(height: 14),
+              separatorBuilder: (context, index) => const Divider(height: 14),
               itemBuilder: (ctx, i) {
                 final inv = _customerInvoices[i];
                 final invNo = inv['invoice_number']?.toString() ?? '-';

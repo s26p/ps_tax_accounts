@@ -676,34 +676,32 @@ class DatabaseHelper {
           localCustomerId = (existingByName.first['id'] as num).toInt();
         }
       }
-      if (localCustomerId == null) {
-        localCustomerId = await db.insert('customers', {
-          'sync_id': customerSyncId.isNotEmpty
-              ? customerSyncId
-              : 'cust_${DateTime.now().millisecondsSinceEpoch}',
-          'name': custName.isNotEmpty ? custName : 'Customer',
-          'mobile': custMobile,
-          'business_name': remote['business_name']?.toString() ?? '',
-          'email': remote['customer_email']?.toString() ??
-              remote['email']?.toString() ??
-              '',
-          'address': remote['customer_address']?.toString() ??
-              remote['address']?.toString() ??
-              '',
-          'gstin': remote['customer_gstin']?.toString() ??
-              remote['gstin']?.toString() ??
-              '',
-          'pan': remote['customer_pan']?.toString() ??
-              remote['pan']?.toString() ??
-              '',
-          'version': 1,
-          'sync_status': 'synced',
-          'created_at': remote['created_at']?.toString() ??
-              DateTime.now().toIso8601String(),
-          'updated_at': remote['updated_at']?.toString() ??
-              DateTime.now().toIso8601String(),
-        });
-      }
+      localCustomerId ??= await db.insert('customers', {
+        'sync_id': customerSyncId.isNotEmpty
+            ? customerSyncId
+            : 'cust_${DateTime.now().millisecondsSinceEpoch}',
+        'name': custName.isNotEmpty ? custName : 'Customer',
+        'mobile': custMobile,
+        'business_name': remote['business_name']?.toString() ?? '',
+        'email': remote['customer_email']?.toString() ??
+            remote['email']?.toString() ??
+            '',
+        'address': remote['customer_address']?.toString() ??
+            remote['address']?.toString() ??
+            '',
+        'gstin': remote['customer_gstin']?.toString() ??
+            remote['gstin']?.toString() ??
+            '',
+        'pan': remote['customer_pan']?.toString() ??
+            remote['pan']?.toString() ??
+            '',
+        'version': 1,
+        'sync_status': 'synced',
+        'created_at': remote['created_at']?.toString() ??
+            DateTime.now().toIso8601String(),
+        'updated_at': remote['updated_at']?.toString() ??
+            DateTime.now().toIso8601String(),
+      });
     }
 
     final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;

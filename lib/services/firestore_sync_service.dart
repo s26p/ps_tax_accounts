@@ -35,18 +35,32 @@ class FirestoreSyncService {
   bool _isSyncing = false;
   bool _isInitialized = false;
 
+  bool get isInitialized => _isInitialized;
+
   /// Starts real-time cloud sync listeners and executes initial pull & push.
   Future<void> initialize() async {
+    if (_isInitialized) {
+      unawaited(syncAll());
+      return;
+    }
+    _isInitialized = true;
+
     try {
       // Setup real-time listeners for live multi-user syncing
       _setupRealtimeListeners();
-      _isInitialized = true;
 
       // Perform initial push & pull in background
       unawaited(syncAll());
     } catch (e) {
       debugPrint('FirestoreSyncService initialize error: $e');
     }
+  }
+
+  void cancelListeners() {
+    _customerSubscription?.cancel();
+    _invoiceSubscription?.cancel();
+    _paymentSubscription?.cancel();
+    _isInitialized = false;
   }
 
   void _setupRealtimeListeners() {

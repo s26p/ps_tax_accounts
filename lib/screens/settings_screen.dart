@@ -16,6 +16,7 @@ import 'pdf_invoice_design_settings_screen.dart';
 import 'security_settings_screen.dart';
 import 'service_settings_screen.dart';
 import 'terms_conditions_settings_screen.dart';
+import '../services/firestore_sync_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -203,6 +204,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed != true) return;
 
     try {
+      try {
+        FirestoreSyncService.instance.cancelListeners();
+      } catch (_) {}
+
       // Sign out from Firebase account
       await FirebaseAuth.instance.signOut();
 
