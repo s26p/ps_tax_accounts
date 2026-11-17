@@ -445,7 +445,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _templates.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                separatorBuilder: (context, index) => const SizedBox(width: 8),
                 itemBuilder: (ctx, i) {
                   final t = _templates[i];
                   final isSelected = t.occasion == _selectedOccasion;
@@ -540,7 +540,8 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<Map<String, dynamic>?>(
-                    value: _selectedCustomer,
+                    key: ValueKey(_selectedCustomer?['id'] ?? 'none'),
+                    initialValue: _selectedCustomer,
                     decoration: InputDecoration(
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
