@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../widgets/app_lock_gate.dart';
 import 'home_screen.dart';
+import '../services/firestore_sync_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -113,6 +114,19 @@ class _LoginScreenState extends State<LoginScreen> {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('is_logged_in', true);
         await prefs.setString('logged_in_email', email);
+        await prefs.setBool('is_offline_mode', false);
+        try {
+          FirestoreSyncService.instance.initialize();
+        } catch (_) {}
+        if (!mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const AppLockGate(
+              child: HomeScreen(),
+            ),
+          ),
+        );
       }
     } on FirebaseAuthException catch (error) {
       debugPrint('[LOGIN] FirebaseAuthException code: ${error.code}');

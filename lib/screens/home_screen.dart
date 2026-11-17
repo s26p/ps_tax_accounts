@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../database/database_helper.dart';
 import 'customer_list_screen.dart';
@@ -59,6 +60,11 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadDashboardData();
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSyncReceived);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (FirebaseAuth.instance.currentUser != null) {
+        FirestoreSyncService.instance.syncAll();
+      }
+    });
   }
 
   void _onRemoteSyncReceived() {

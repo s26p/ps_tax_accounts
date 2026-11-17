@@ -319,13 +319,21 @@ class DatabaseHelper {
         rows = await db.rawQuery(
           '''
           SELECT i.invoice_number, i.invoice_date,
+                 i.customer_id,
                  c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 c.email AS customer_email,
+                 c.address AS customer_address,
+                 c.gstin AS customer_gstin,
+                 c.pan AS customer_pan,
                  i.service, i.quantity, i.rate, i.gst_percent, i.gst_type,
                  i.subtotal, i.cgst, i.sgst, i.igst, i.gst_amount, i.total,
                  i.payment_status, i.paid_amount, i.payment_date, i.payment_mode,
                  i.prepared_by, i.created_at, i.updated_at, i.version
           FROM invoices i
-          INNER JOIN customers c ON c.id = i.customer_id
+          LEFT JOIN customers c ON c.id = i.customer_id
           WHERE i.id = ? AND i.sync_id = ?
           LIMIT 1
           ''',
@@ -359,7 +367,7 @@ class DatabaseHelper {
                  p.amount, p.payment_date, p.payment_mode, p.notes,
                  p.created_at, p.updated_at, p.version
           FROM payments p
-          INNER JOIN customers c ON c.id = p.customer_id
+          LEFT JOIN customers c ON c.id = p.customer_id
           LEFT JOIN invoices i ON i.id = p.invoice_id
           WHERE p.id = ? AND p.sync_id = ?
           LIMIT 1
@@ -383,6 +391,51 @@ class DatabaseHelper {
     }
     payload['data'] = dataMap;
     return payload;
+  }
+
+  /// Ensures all local records across customers, invoices, and payments are
+  /// assigned a valid sync_id and enqueued into sync_queue so they are pushed to Firestore.
+  Future<int> queueAllLocalRecordsForSync() async {
+    final db = await database;
+    int queued = 0;
+    const tables = ['customers', 'invoices', 'payments'];
+
+    for (final table in tables) {
+      try {
+        await db.execute('''
+          UPDATE $table
+          SET sync_id = COALESCE(NULLIF(sync_id, ''), lower(hex(randomblob(16)))),
+              created_at = COALESCE(created_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+              updated_at = COALESCE(updated_at, created_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+              sync_status = 'pending',
+              version = CASE WHEN version IS NULL OR version < 1 THEN 1 ELSE version END
+          WHERE sync_id IS NULL OR sync_id = '' OR sync_status <> 'synced';
+        ''');
+
+        // Reset previous failed attempts in sync_queue so retry works
+        await db.execute('''
+          UPDATE sync_queue
+          SET attempts = 0, last_error = NULL
+          WHERE entity_type = '$table';
+        ''');
+
+        final inserted = await db.rawInsert('''
+          INSERT OR IGNORE INTO sync_queue (
+            entity_type, local_id, sync_id, operation,
+            record_version, created_at, attempts
+          )
+          SELECT '$table', id, sync_id,
+                 CASE WHEN deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,
+                 version,
+                 COALESCE(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                 0
+          FROM $table
+          WHERE sync_id IS NOT NULL AND sync_id <> '';
+        ''');
+        queued += inserted;
+      } catch (_) {}
+    }
+    return queued;
   }
 
   // Return a bounded, oldest-first batch for the CloudSyncService.
@@ -595,7 +648,62 @@ class DatabaseHelper {
     }
 
     if (localCustomerId == null) {
-      return;
+      final custName = remote['customer_name']?.toString() ??
+          remote['name']?.toString() ??
+          '';
+      final custMobile = remote['customer_mobile']?.toString() ??
+          remote['mobile']?.toString() ??
+          '';
+      if (custMobile.isNotEmpty) {
+        final existingByMobile = await db.query(
+          'customers',
+          where: 'mobile = ?',
+          whereArgs: [custMobile],
+          limit: 1,
+        );
+        if (existingByMobile.isNotEmpty) {
+          localCustomerId = (existingByMobile.first['id'] as num).toInt();
+        }
+      }
+      if (localCustomerId == null && custName.isNotEmpty) {
+        final existingByName = await db.query(
+          'customers',
+          where: 'name = ?',
+          whereArgs: [custName],
+          limit: 1,
+        );
+        if (existingByName.isNotEmpty) {
+          localCustomerId = (existingByName.first['id'] as num).toInt();
+        }
+      }
+      if (localCustomerId == null) {
+        localCustomerId = await db.insert('customers', {
+          'sync_id': customerSyncId.isNotEmpty
+              ? customerSyncId
+              : 'cust_${DateTime.now().millisecondsSinceEpoch}',
+          'name': custName.isNotEmpty ? custName : 'Customer',
+          'mobile': custMobile,
+          'business_name': remote['business_name']?.toString() ?? '',
+          'email': remote['customer_email']?.toString() ??
+              remote['email']?.toString() ??
+              '',
+          'address': remote['customer_address']?.toString() ??
+              remote['address']?.toString() ??
+              '',
+          'gstin': remote['customer_gstin']?.toString() ??
+              remote['gstin']?.toString() ??
+              '',
+          'pan': remote['customer_pan']?.toString() ??
+              remote['pan']?.toString() ??
+              '',
+          'version': 1,
+          'sync_status': 'synced',
+          'created_at': remote['created_at']?.toString() ??
+              DateTime.now().toIso8601String(),
+          'updated_at': remote['updated_at']?.toString() ??
+              DateTime.now().toIso8601String(),
+        });
+      }
     }
 
     final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;
@@ -714,12 +822,42 @@ class DatabaseHelper {
     if (customerSyncId.isNotEmpty) {
       localCustomerId = await getCustomerIdBySyncId(customerSyncId);
     }
-    if (localCustomerId == null) return;
 
     int? localInvoiceId;
     final invoiceSyncId = remote['invoice_sync_id']?.toString();
     if (invoiceSyncId != null && invoiceSyncId.isNotEmpty) {
       localInvoiceId = await getInvoiceIdBySyncId(invoiceSyncId);
+    }
+
+    if (localCustomerId == null && localInvoiceId != null) {
+      final inv = await db.query(
+        'invoices',
+        columns: ['customer_id'],
+        where: 'id = ?',
+        whereArgs: [localInvoiceId],
+        limit: 1,
+      );
+      if (inv.isNotEmpty) {
+        localCustomerId = (inv.first['customer_id'] as num?)?.toInt();
+      }
+    }
+
+    if (localCustomerId == null) {
+      final anyCust = await db.query('customers', columns: ['id'], limit: 1);
+      if (anyCust.isNotEmpty) {
+        localCustomerId = (anyCust.first['id'] as num).toInt();
+      } else {
+        localCustomerId = await db.insert('customers', {
+          'sync_id': customerSyncId.isNotEmpty
+              ? customerSyncId
+              : 'cust_${DateTime.now().millisecondsSinceEpoch}',
+          'name': 'Customer',
+          'version': 1,
+          'sync_status': 'synced',
+          'created_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        });
+      }
     }
 
     final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;

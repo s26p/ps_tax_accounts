@@ -37,12 +37,10 @@ class FirestoreSyncService {
 
   /// Starts real-time cloud sync listeners and executes initial pull & push.
   Future<void> initialize() async {
-    if (_isInitialized) return;
-    _isInitialized = true;
-
     try {
       // Setup real-time listeners for live multi-user syncing
       _setupRealtimeListeners();
+      _isInitialized = true;
 
       // Perform initial push & pull in background
       unawaited(syncAll());
@@ -151,7 +149,7 @@ class FirestoreSyncService {
   }
 
   /// Complete 2-way sync: push pending local changes, then pull remote changes.
-  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 15)}) async {
+  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 45)}) async {
     if (_isSyncing) return;
     _isSyncing = true;
     stateNotifier.value = SyncState.syncing;
@@ -175,13 +173,14 @@ class FirestoreSyncService {
   }
 
   Future<void> _runSyncCycle() async {
+    await _database.queueAllLocalRecordsForSync();
     await syncPendingQueue();
     await pullFromCloud();
   }
 
   /// Push all local pending changes from sync_queue to Firestore.
   Future<int> syncPendingQueue({
-    int batchLimit = 100,
+    int batchLimit = 300,
     Duration itemTimeout = const Duration(seconds: 5),
   }) async {
     final queue = await _database.getPendingSyncQueue(limit: batchLimit);
@@ -270,7 +269,7 @@ class FirestoreSyncService {
   }
 
   /// Pull all documents from Firestore collections into local SQLite with safe per-collection timeouts.
-  Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 6)}) async {
+  Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 15)}) async {
     // 1. Pull Customers
     try {
       final custSnapshot = await _firestore
