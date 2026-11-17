@@ -5,6 +5,7 @@ import '../services/payment_reminder_service.dart';
 import 'add_customer_screen.dart';
 import 'create_invoice_screen.dart';
 import 'customer_details_screen.dart';
+import 'greeting_studio_screen.dart';
 import '../services/firestore_sync_service.dart';
 
 class CustomerListScreen extends StatefulWidget {
@@ -449,9 +450,32 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                       createInvoice(customer);
                     } else if (value == 'reminder') {
                       _sendCustomerReminder(customer);
+                    } else if (value == 'greeting') {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => GreetingStudioScreen(
+                            initialCustomer: customer,
+                          ),
+                        ),
+                      );
                     }
                   },
                   itemBuilder: (context) => const [
+                    PopupMenuItem<String>(
+                      value: 'greeting',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.celebration_rounded,
+                            size: 20,
+                            color: Colors.purple,
+                          ),
+                          SizedBox(width: 10),
+                          Text('Send Greeting (வாழ்த்து)'),
+                        ],
+                      ),
+                    ),
                     PopupMenuItem<String>(
                       value: 'reminder',
                       child: Row(

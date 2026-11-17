@@ -1565,6 +1565,15 @@ class DatabaseHelper {
           }
         }
       },
+      onOpen: (db) async {
+        try {
+          final custCols = await db.rawQuery('PRAGMA table_info(customers)');
+          final custColNames = custCols.map((c) => c['name']?.toString() ?? '').toSet();
+          if (!custColNames.contains('dob')) {
+            await db.execute('ALTER TABLE customers ADD COLUMN dob TEXT');
+          }
+        } catch (_) {}
+      },
     );
   }
 
@@ -1599,6 +1608,67 @@ class DatabaseHelper {
     }
 
     return result.first;
+  }
+
+  /// Returns customers whose birthday (MM-DD) is today
+  Future<List<Map<String, dynamic>>> getTodayBirthdays() async {
+    final db = await database;
+    final now = DateTime.now();
+    final monthStr = now.month.toString().padLeft(2, '0');
+    final dayStr = now.day.toString().padLeft(2, '0');
+    final pattern = '%-$monthStr-$dayStr%';
+    try {
+      return await db.query(
+        'customers',
+        where: "dob IS NOT NULL AND dob != '' AND (dob LIKE ? OR dob LIKE ?)",
+        whereArgs: [pattern, '$monthStr-$dayStr%'],
+        orderBy: 'name ASC',
+      );
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Returns customers who have birthdays in the next [days] days
+  Future<List<Map<String, dynamic>>> getUpcomingBirthdays({int days = 7}) async {
+    final db = await database;
+    try {
+      final all = await db.query(
+        'customers',
+        where: "dob IS NOT NULL AND dob != ''",
+      );
+      final now = DateTime.now();
+      final todayDate = DateTime(now.year, now.month, now.day);
+      final List<Map<String, dynamic>> upcoming = [];
+
+      for (final cust in all) {
+        final dobStr = cust['dob']?.toString();
+        if (dobStr == null || dobStr.isEmpty) continue;
+        final parts = dobStr.split('-');
+        if (parts.length >= 3) {
+          final m = int.tryParse(parts[1]);
+          final d = int.tryParse(parts[2].substring(0, 2));
+          if (m != null && d != null) {
+            DateTime birthdayThisYear = DateTime(now.year, m, d);
+            if (birthdayThisYear.isBefore(todayDate)) {
+              birthdayThisYear = DateTime(now.year + 1, m, d);
+            }
+            final diff = birthdayThisYear.difference(todayDate).inDays;
+            if (diff >= 0 && diff <= days) {
+              final map = Map<String, dynamic>.from(cust);
+              map['days_until_birthday'] = diff;
+              upcoming.add(map);
+            }
+          }
+        }
+      }
+      upcoming.sort((a, b) =>
+          ((a['days_until_birthday'] as num?) ?? 0)
+              .compareTo((b['days_until_birthday'] as num?) ?? 0));
+      return upcoming;
+    } catch (_) {
+      return [];
+    }
   }
 
   Future<int> updateCustomer(

@@ -37,6 +37,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   final gstinController = TextEditingController();
   final panController = TextEditingController();
   DateTime? _dscExpiryDate;
+  DateTime? _dobDate;
 
   bool isSaving = false;
   bool _isFetchingGst = false;
@@ -79,6 +80,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       final dscStr = customer['dsc_expiry_date']?.toString();
       if (dscStr != null && dscStr.isNotEmpty) {
         _dscExpiryDate = DateTime.tryParse(dscStr);
+      }
+
+      final dobStr = customer['dob']?.toString();
+      if (dobStr != null && dobStr.isNotEmpty) {
+        _dobDate = DateTime.tryParse(dobStr);
       }
     }
 
@@ -503,6 +509,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       'pan': panController.text.trim().toUpperCase(),
       'dsc_expiry_date':
           _dscExpiryDate?.toIso8601String().split('T').first,
+      'dob':
+          _dobDate?.toIso8601String().split('T').first,
     };
 
     try {
@@ -1141,6 +1149,69 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   if (!mounted) return;
                   if (picked != null) {
                     setState(() => _dscExpiryDate = picked);
+                  }
+                },
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // DATE OF BIRTH / BIRTHDAY TRACKER
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: ListTile(
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Colors.pink.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.cake_rounded,
+                    color: Colors.pink.shade700,
+                    size: 22,
+                  ),
+                ),
+                title: Text(
+                  _dobDate != null
+                      ? 'Birthday: ${_dobDate!.day.toString().padLeft(2, '0')}-${_dobDate!.month.toString().padLeft(2, '0')}-${_dobDate!.year}'
+                      : 'Date of Birth / பிறந்த தேதி (Optional)',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: _dobDate != null
+                        ? const Color(0xFF0F172A)
+                        : Colors.grey.shade600,
+                    fontWeight: _dobDate != null
+                        ? FontWeight.w600
+                        : FontWeight.normal,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Used for greeting cards and birthday wishes',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                trailing: _dobDate != null
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 20),
+                        onPressed: () => setState(() => _dobDate = null),
+                      )
+                    : const Icon(Icons.calendar_month, color: Colors.grey),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _dobDate ?? DateTime(1990, 1, 1),
+                    firstDate: DateTime(1940),
+                    lastDate: DateTime.now(),
+                    helpText: 'Select Date of Birth (பிறந்த தேதி)',
+                  );
+                  if (!mounted) return;
+                  if (picked != null) {
+                    setState(() => _dobDate = picked);
                   }
                 },
               ),

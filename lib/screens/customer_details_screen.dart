@@ -9,6 +9,7 @@ import 'add_payment_screen.dart';
 import 'payment_history_screen.dart';
 import 'invoice_details_screen.dart';
 import 'create_invoice_screen.dart';
+import 'greeting_studio_screen.dart';
 
 class CustomerDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -1583,6 +1584,25 @@ class _CustomerDetailsScreenState
                           'Formal client statement, print or share on WhatsApp',
                       onTap:
                           _openLedgerOptions,
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.celebration_rounded,
+                      title: 'Festival & Birthday Greetings',
+                      subtitle: 'Personalized greeting card with logo for WhatsApp',
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => GreetingStudioScreen(
+                              initialCustomer: _customerData,
+                            ),
+                          ),
+                        );
+                      },
                       primary: false,
                     ),
 

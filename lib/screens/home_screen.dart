@@ -11,6 +11,7 @@ import 'reports_screen.dart';
 import 'create_invoice_screen.dart';
 import 'invoice_details_screen.dart';
 import 'customer_details_screen.dart';
+import 'greeting_studio_screen.dart';
 import '../services/firestore_sync_service.dart';
 import '../utils/financial_year.dart';
 
@@ -47,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
   double todayCollected = 0.0;
   List<Map<String, dynamic>> recentInvoices = [];
   List<Map<String, dynamic>> expiringDscCustomers = [];
+  List<Map<String, dynamic>> _todayBirthdays = [];
   String selectedFy = FinancialYear.allTime;
 
   bool isDashboardLoading = true;
@@ -124,6 +126,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final rInvoices = await database.getRecentInvoices(limit: 5);
       final expiring =
           await database.getExpiringDscCustomers(daysThreshold: 30);
+      final birthdays = await database.getTodayBirthdays();
 
       if (!mounted) return;
 
@@ -138,6 +141,7 @@ class _HomeScreenState extends State<HomeScreen> {
         todayCollected = tColl;
         recentInvoices = rInvoices;
         expiringDscCustomers = expiring;
+        _todayBirthdays = birthdays;
         isDashboardLoading = false;
       });
     } catch (e) {
@@ -1354,6 +1358,8 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+              _buildBirthdayNotificationBanner(),
+
               // ==================================================
               // MNC CORPORATE HERO BANNER
               // ==================================================
@@ -1642,6 +1648,35 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'GSTR-1, billing & ledgers',
                       icon: Icons.analytics_rounded,
                       onTap: _openReports,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionCard(
+                      title: 'Greetings & Wishes',
+                      subtitle: 'Birthday, Diwali, Pongal cards',
+                      icon: Icons.celebration_rounded,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const GreetingStudioScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _actionCard(
+                      title: 'Office Settings',
+                      subtitle: 'Backup, cloud sync & security',
+                      icon: Icons.settings_rounded,
+                      onTap: _openSettings,
                     ),
                   ),
                 ],
@@ -2545,6 +2580,102 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBirthdayNotificationBanner() {
+    if (_todayBirthdays.isEmpty) return const SizedBox.shrink();
+
+    final count = _todayBirthdays.length;
+    final first = _todayBirthdays.first;
+    final firstName = first['name']?.toString() ?? 'Client';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1E1B4B), Color(0xFF4338CA)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF4338CA).withValues(alpha: 0.35),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        border: Border.all(color: const Color(0xFFFDE047).withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Center(
+              child: Text('🎂', style: TextStyle(fontSize: 22)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  count == 1
+                      ? 'Today is $firstName\'s Birthday!'
+                      : '$count Clients Have Birthdays Today!',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Send festival & birthday greeting card',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFFDE047),
+              foregroundColor: const Color(0xFF1E1B4B),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              elevation: 0,
+            ),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => GreetingStudioScreen(
+                    initialCustomer: first,
+                    initialOccasion: GreetingOccasion.birthday,
+                  ),
+                ),
+              );
+            },
+            child: const Text(
+              'Wish Now',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
             ),
           ),
         ],
