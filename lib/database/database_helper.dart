@@ -1782,10 +1782,15 @@ class DatabaseHelper {
              c.name as person_name,
              c.business_name,
              c.mobile as customer_mobile,
+             c.mobile as mobile,
              c.email as customer_email,
+             c.email as email,
              c.gstin as customer_gstin,
+             c.gstin as gstin,
              c.pan as customer_pan,
-             c.address as customer_address
+             c.pan as pan,
+             c.address as customer_address,
+             c.address as address
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id
       ORDER BY i.id DESC
@@ -1803,10 +1808,15 @@ class DatabaseHelper {
              c.name as person_name,
              c.business_name,
              c.mobile as customer_mobile,
+             c.mobile as mobile,
              c.email as customer_email,
+             c.email as email,
              c.gstin as customer_gstin,
+             c.gstin as gstin,
              c.pan as customer_pan,
-             c.address as customer_address
+             c.pan as pan,
+             c.address as customer_address,
+             c.address as address
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id
       WHERE i.id = ?

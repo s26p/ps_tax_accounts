@@ -7,6 +7,8 @@ import '../services/payment_reminder_service.dart';
 import '../utils/financial_year.dart';
 import 'add_payment_screen.dart';
 import 'payment_history_screen.dart';
+import 'invoice_details_screen.dart';
+import 'create_invoice_screen.dart';
 
 class CustomerDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -29,6 +31,7 @@ class _CustomerDetailsScreenState
   double totalInvoiced = 0.0;
   double totalPaid = 0.0;
   double outstanding = 0.0;
+  List<Map<String, dynamic>> _customerInvoices = [];
 
   @override
   void initState() {
@@ -43,11 +46,18 @@ class _CustomerDetailsScreenState
 
   Future<void> loadPaymentSummary() async {
     try {
-      final customerId =
-          int.tryParse(
-                _customerData['id'].toString(),
-              ) ??
-              0;
+      int customerId = int.tryParse(
+            '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+          ) ??
+          0;
+
+      if (customerId <= 0 && _customerData['sync_id'] != null) {
+        final resolvedId = await DatabaseHelper.instance
+            .getCustomerIdBySyncId(_customerData['sync_id'].toString());
+        if (resolvedId != null) {
+          customerId = resolvedId;
+        }
+      }
 
       if (customerId > 0) {
         final fresh =
@@ -57,27 +67,19 @@ class _CustomerDetailsScreenState
         }
 
         totalInvoiced =
-            await DatabaseHelper.instance
-                .getCustomerTotalInvoiced(
-          customerId,
-        );
-
+            await DatabaseHelper.instance.getCustomerTotalInvoiced(customerId);
         totalPaid =
-            await DatabaseHelper.instance
-                .getCustomerTotalPaid(
-          customerId,
-        );
-
+            await DatabaseHelper.instance.getCustomerTotalPaid(customerId);
         outstanding =
-            await DatabaseHelper.instance
-                .getCustomerOutstanding(
-          customerId,
-        );
+            await DatabaseHelper.instance.getCustomerOutstanding(customerId);
+        _customerInvoices =
+            await DatabaseHelper.instance.getCustomerInvoices(customerId);
       }
     } catch (_) {
       totalInvoiced = 0.0;
       totalPaid = 0.0;
       outstanding = 0.0;
+      _customerInvoices = [];
     }
 
     if (!mounted) return;
@@ -724,6 +726,214 @@ class _CustomerDetailsScreenState
   }
 
   // ============================================================
+  // INVOICES SECTION WIDGET
+  // ============================================================
+
+  Widget _buildInvoicesSection() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFEBEE),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: const Icon(
+                      Icons.receipt_long_rounded,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Invoices (${_customerInvoices.length})',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'Billing history for this client',
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFB91C1C),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  elevation: 0,
+                ),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('New', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CreateInvoiceScreen(
+                        customer: _customerData,
+                      ),
+                    ),
+                  ).then((_) => loadPaymentSummary());
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (_customerInvoices.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                children: [
+                  Icon(Icons.receipt_outlined, size: 36, color: Colors.grey.shade400),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'No invoices created yet',
+                    style: TextStyle(fontWeight: FontWeight.w600, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Tap "+ New" above to generate a tax invoice.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _customerInvoices.length,
+              separatorBuilder: (_, __) => const Divider(height: 14),
+              itemBuilder: (ctx, i) {
+                final inv = _customerInvoices[i];
+                final invNo = inv['invoice_number']?.toString() ?? '-';
+                final dateStr = (inv['invoice_date']?.toString() ?? '').split('T').first;
+                final service = inv['service']?.toString() ?? 'Service';
+                final totalVal = (inv['total'] as num?)?.toDouble() ?? 0.0;
+                final status = (inv['payment_status']?.toString() ?? 'PENDING').toUpperCase();
+
+                Color badgeColor = Colors.red;
+                if (status == 'PAID') {
+                  badgeColor = Colors.green;
+                } else if (status == 'PARTIAL') {
+                  badgeColor = Colors.orange.shade800;
+                }
+
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    final fullInv = Map<String, dynamic>.from(inv);
+                    fullInv['customer_name'] = _customerData['name'] ?? _customerData['customer_name'];
+                    fullInv['person_name'] = _customerData['name'] ?? _customerData['customer_name'];
+                    fullInv['business_name'] = _customerData['business_name'];
+                    fullInv['customer_mobile'] = _customerData['mobile'];
+                    fullInv['customer_email'] = _customerData['email'];
+                    fullInv['customer_address'] = _customerData['address'];
+                    fullInv['customer_gstin'] = _customerData['gstin'];
+                    fullInv['customer_pan'] = _customerData['pan'];
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => InvoiceDetailsScreen(invoice: fullInv),
+                      ),
+                    ).then((_) => loadPaymentSummary());
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    invNo,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: badgeColor.withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      status,
+                                      style: TextStyle(
+                                        color: badgeColor,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '$dateStr • $service',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          money(totalVal),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Colors.grey),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
   // BUILD
   // ============================================================
 
@@ -1234,6 +1444,14 @@ class _CustomerDetailsScreenState
                   ),
                 ),
               ],
+
+              const SizedBox(height: 22),
+
+              // ==================================================
+              // INVOICES SECTION
+              // ==================================================
+
+              _buildInvoicesSection(),
 
               const SizedBox(height: 22),
 

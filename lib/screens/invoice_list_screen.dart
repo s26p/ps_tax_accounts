@@ -175,13 +175,28 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
         builder: (context) => CreateInvoiceScreen(
           customer: {
             'id': invoice['customer_id'],
-            'name': invoice['customer_name'] ?? '',
-            'business_name': invoice['business_name'] ?? '',
-            'mobile': invoice['mobile'] ?? '',
-            'email': invoice['email'] ?? '',
-            'address': invoice['address'] ?? '',
-            'gstin': invoice['gstin'] ?? '',
-            'pan': invoice['pan'] ?? '',
+            'name': invoice['person_name'] ??
+                invoice['customer_name'] ??
+                invoice['name'] ??
+                '',
+            'business_name': invoice['business_name'] ??
+                invoice['customer_business_name'] ??
+                '',
+            'mobile': invoice['customer_mobile'] ??
+                invoice['mobile'] ??
+                '',
+            'email': invoice['customer_email'] ??
+                invoice['email'] ??
+                '',
+            'address': invoice['customer_address'] ??
+                invoice['address'] ??
+                '',
+            'gstin': invoice['customer_gstin'] ??
+                invoice['gstin'] ??
+                '',
+            'pan': invoice['customer_pan'] ??
+                invoice['pan'] ??
+                '',
           },
           invoice: invoice,
         ),

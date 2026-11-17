@@ -1,10 +1,13 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/financial_year.dart';
@@ -713,13 +716,33 @@ class CustomerLedgerPdfService {
     );
 
     final customer = ledgerData['customer'] as Map<String, dynamic>? ?? {};
-    final name = (customer['name'] ?? 'Customer').toString().replaceAll(' ', '_');
-    final filename = 'Statement_${name}_${fyFilter ?? "AllTime"}.pdf';
+    final rawName = (customer['name'] ?? customer['business_name'] ?? 'Customer')
+        .toString()
+        .trim()
+        .replaceAll(RegExp(r'[^\w\s\-]'), '')
+        .replaceAll(' ', '_');
+    final cleanFy = (fyFilter ?? 'AllTime').replaceAll(' ', '_').replaceAll('/', '-');
+    final filename = 'PS_TAX_CONSULTANCY - Statement - ${rawName}_$cleanFy.pdf';
 
-    await Printing.sharePdf(
-      bytes: bytes,
-      filename: filename,
-    );
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final file = File('${tempDir.path}/$filename');
+      await file.writeAsBytes(bytes, flush: true);
+
+      await SharePlus.instance.share(
+        ShareParams(
+          subject: 'Account Statement - PS Tax Consultancy',
+          text: 'Account Statement for ${(customer['name'] ?? 'Customer')}\nPS Tax Consultancy',
+          files: [XFile(file.path, name: filename, mimeType: 'application/pdf')],
+          fileNameOverrides: [filename],
+        ),
+      );
+    } catch (_) {
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: filename,
+      );
+    }
   }
 }
 

@@ -10,6 +10,8 @@ import '../database/database_helper.dart';
 import '../services/invoice_pdf_service.dart';
 import '../services/payment_reminder_service.dart';
 import 'bank_details_screen.dart';
+import 'create_invoice_screen.dart';
+import 'customer_details_screen.dart';
 
 class InvoiceDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> invoice;
@@ -617,6 +619,46 @@ class _InvoiceDetailsScreenState
         ),
         actions: [
           IconButton(
+            tooltip: 'Edit Invoice',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () async {
+              final currentInv = _updatedInvoice ?? widget.invoice;
+              final custPayload = customer ?? <String, dynamic>{
+                'id': currentInv['customer_id'],
+                'name': _getCustomerField('name', ['person_name', 'customer_name', 'name']),
+                'business_name': _getCustomerField('business_name', ['business_name', 'customer_business_name']),
+                'mobile': _getCustomerField('mobile', ['customer_mobile', 'mobile']),
+                'email': _getCustomerField('email', ['customer_email', 'email']),
+                'address': _getCustomerField('address', ['customer_address', 'address']),
+                'gstin': _getCustomerField('gstin', ['customer_gstin', 'gstin']),
+                'pan': _getCustomerField('pan', ['customer_pan', 'pan']),
+              };
+
+              final updated = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => CreateInvoiceScreen(
+                    customer: custPayload,
+                    invoice: currentInv,
+                  ),
+                ),
+              );
+
+              if (updated == true && mounted) {
+                final invId = int.tryParse('${currentInv['id'] ?? ''}');
+                if (invId != null) {
+                  final fresh = await DatabaseHelper.instance.getInvoiceById(invId);
+                  if (fresh != null && mounted) {
+                    setState(() {
+                      _updatedInvoice = fresh;
+                    });
+                    await loadCustomer();
+                  }
+                }
+              }
+            },
+          ),
+          IconButton(
             tooltip: 'Send Payment Reminder',
             icon: const Icon(Icons.notifications_active_outlined),
             onPressed: () {
@@ -809,6 +851,37 @@ class _InvoiceDetailsScreenState
                               'customer_pan',
                               'pan',
                             ]),
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFFB91C1C),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              ),
+                              icon: const Icon(Icons.person_search_rounded, size: 16),
+                              label: const Text('View Customer Profile', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              onPressed: () {
+                                final currentInv = _updatedInvoice ?? widget.invoice;
+                                final custPayload = customer ?? <String, dynamic>{
+                                  'id': currentInv['customer_id'],
+                                  'name': _getCustomerField('name', ['person_name', 'customer_name', 'name']),
+                                  'business_name': _getCustomerField('business_name', ['business_name', 'customer_business_name']),
+                                  'mobile': _getCustomerField('mobile', ['customer_mobile', 'mobile']),
+                                  'email': _getCustomerField('email', ['customer_email', 'email']),
+                                  'address': _getCustomerField('address', ['customer_address', 'address']),
+                                  'gstin': _getCustomerField('gstin', ['customer_gstin', 'gstin']),
+                                  'pan': _getCustomerField('pan', ['customer_pan', 'pan']),
+                                };
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => CustomerDetailsScreen(customer: custPayload),
+                                  ),
+                                ).then((_) => loadCustomer());
+                              },
+                            ),
                           ),
                         ],
                       ),

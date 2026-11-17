@@ -986,8 +986,10 @@ class _CreateInvoiceScreenState
         'invoice_date':
             invoiceDate,
 
-        'customer_id':
-            widget.customer['id'],
+        'customer_id': int.tryParse(widget.customer['id']?.toString() ??
+                widget.customer['customer_id']?.toString() ??
+                '') ??
+            0,
 
         // Backward compatibility
         'service':

@@ -402,7 +402,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ShareParams(
             text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
             subject: 'GSTR-1 Outward Supplies - PS Tax Consultancy',
-            files: [XFile(file.path)],
+            files: [XFile(file.path, name: fileName, mimeType: 'text/csv')],
+            fileNameOverrides: [fileName],
           ),
         );
       } else {
@@ -847,8 +848,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
               'Report: $_selectedReport\n'
               'Period: $_pdfPeriod',
           files: [
-            XFile(file.path, mimeType: 'application/pdf'),
+            XFile(file.path, name: fileName, mimeType: 'application/pdf'),
           ],
+          fileNameOverrides: [fileName],
         ),
       );
     } catch (e) {
