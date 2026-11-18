@@ -1657,8 +1657,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Expanded(
                     child: _actionCard(
-                      title: 'Greetings & Wishes',
-                      subtitle: 'Birthday, Diwali, Pongal cards',
+                      title: '365-Day Festival Post',
+                      subtitle: 'Daily special days & greetings',
                       icon: Icons.celebration_rounded,
                       onTap: () {
                         Navigator.push(
