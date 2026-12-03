@@ -183,24 +183,30 @@ class _AppLockGateState extends State<AppLockGate>
       backgroundColor: const Color(0xFFF8FAFC),
       body: SafeArea(
         child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 100,
-                  height: 100,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFB91C1C).withValues(alpha: 0.10),
-                    shape: BoxShape.circle,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 100,
+                    height: 100,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFFCBD5E1),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.lock_rounded,
+                      size: 52,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.lock_rounded,
-                    size: 52,
-                    color: Color(0xFFB91C1C),
-                  ),
-                ),
                 const SizedBox(height: 24),
                 const Text(
                   'PS Tax Consultancy',
@@ -223,7 +229,7 @@ class _AppLockGateState extends State<AppLockGate>
                 if (_isChecking || _isAuthenticating) ...[
                   const SizedBox(height: 24),
                   const CircularProgressIndicator(
-                    color: Color(0xFFB91C1C),
+                    color: Color(0xFF0F172A),
                   ),
                 ],
                 if (_errorMessage != null) ...[
@@ -232,7 +238,8 @@ class _AppLockGateState extends State<AppLockGate>
                     _errorMessage!,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      color: Color(0xFFB91C1C),
+                      color: Color(0xFF334155),
+                      fontWeight: FontWeight.w600,
                       fontSize: 13,
                     ),
                   ),
@@ -248,7 +255,7 @@ class _AppLockGateState extends State<AppLockGate>
                     icon: const Icon(Icons.fingerprint),
                     label: const Text('UNLOCK APP'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFB91C1C),
+                      backgroundColor: const Color(0xFF0F172A),
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
@@ -300,6 +307,7 @@ class _AppLockGateState extends State<AppLockGate>
                   ),
                 ),
               ],
+            ),
             ),
           ),
         ),

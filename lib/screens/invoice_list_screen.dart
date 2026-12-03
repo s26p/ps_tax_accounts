@@ -235,7 +235,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             children: [
               Icon(
                 Icons.delete_outline_rounded,
-                color: Color(0xFFB91C1C),
+                color: Color(0xFF0F172A),
               ),
               SizedBox(width: 10),
               Text(
@@ -264,7 +264,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFB91C1C),
+                backgroundColor: const Color(0xFF0F172A),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -445,19 +445,19 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFEBEE),
+                      color: const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
                       Icons.delete_outline_rounded,
-                      color: Color(0xFFB91C1C),
+                      color: Color(0xFF0F172A),
                     ),
                   ),
                   title: const Text(
                     'Delete Invoice',
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFFB91C1C),
+                      color: Color(0xFF0F172A),
                     ),
                   ),
                   subtitle: const Text(
@@ -900,7 +900,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               height: 90,
               decoration: BoxDecoration(
                 color:
-                    const Color(0xFFFFEBEE),
+                    const Color(0xFFF1F5F9),
                 borderRadius:
                     BorderRadius.circular(28),
               ),
@@ -908,7 +908,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                 Icons.receipt_long_outlined,
                 size: 48,
                 color:
-                    Color(0xFFB91C1C),
+                    Color(0xFF0F172A),
               ),
             ),
 

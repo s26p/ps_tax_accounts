@@ -242,12 +242,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: Colors.red.shade50,
+                      color: const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Icon(
                       Icons.key_rounded,
-                      color: Color(0xFFB91C1C),
+                      color: Color(0xFF0F172A),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -423,7 +423,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                         content: Text(
                           '✅ PAN (${details.pan}) & State (${details.state}) auto-filled',
                         ),
-                        backgroundColor: Colors.teal.shade700,
+                        backgroundColor: const Color(0xFF0F172A),
                       ),
                     );
                   },
@@ -431,7 +431,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFB91C1C),
+                    backgroundColor: const Color(0xFF0F172A),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -770,7 +770,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     height: 38,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFB91C1C),
+                        backgroundColor: const Color(0xFF0F172A),
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),

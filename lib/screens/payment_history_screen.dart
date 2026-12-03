@@ -212,7 +212,7 @@ class _PaymentHistoryScreenState
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor:
-                    const Color(0xFFB91C1C),
+                    const Color(0xFF0F172A),
                 foregroundColor: Colors.white,
               ),
               child: const Text(
@@ -379,7 +379,7 @@ class _PaymentHistoryScreenState
               height: 54,
               decoration: BoxDecoration(
                 color:
-                    const Color(0xFFB91C1C),
+                    const Color(0xFF0F172A),
                 borderRadius:
                     BorderRadius.circular(14),
               ),

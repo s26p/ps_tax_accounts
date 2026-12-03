@@ -1728,7 +1728,7 @@ class _CreateInvoiceScreenState
                   icon: const Icon(
                     Icons
                         .delete_outline_rounded,
-                    color: Color(0xFFDC2626),
+                    color: Color(0xFF334155),
                     size: 20,
                   ),
                   tooltip: 'Remove Item',

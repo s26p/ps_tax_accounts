@@ -872,28 +872,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.business_rounded,
-                    iconColor: const Color(0xFF2563EB), // Enterprise Blue
+                    iconColor: const Color(0xFF0F172A),
                     title: 'Business Profile & Tax Registration',
                     subtitle: 'Legal entity name, GSTIN, PAN, and office address',
                     onTap: _openBusinessProfile,
                   ),
                   _corporateTile(
                     icon: Icons.account_balance_rounded,
-                    iconColor: const Color(0xFF059669), // Emerald
+                    iconColor: const Color(0xFF1E293B),
                     title: 'Bank Accounts & Settlement Details',
                     subtitle: 'IFSC, account numbers, and customer payout QR codes',
                     onTap: _openBankDetails,
                   ),
                   _corporateTile(
                     icon: Icons.receipt_long_rounded,
-                    iconColor: const Color(0xFF7C3AED), // Purple
+                    iconColor: const Color(0xFF334155),
                     title: 'Service Catalogue & Tariff Pricing',
                     subtitle: 'Consultancy fees, GST filing packages, and custom tariffs',
                     onTap: _openServices,
                   ),
                   _corporateTile(
                     icon: Icons.payments_rounded,
-                    iconColor: const Color(0xFFD97706), // Amber
+                    iconColor: const Color(0xFF475569),
                     title: 'Payment Modes & Collection Rules',
                     subtitle: 'UPI, bank transfer, cash settlement, and receipt defaults',
                     onTap: _openPaymentSettings,
@@ -910,7 +910,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.confirmation_number_outlined,
-                    iconColor: const Color(0xFF0284C7), // Sky Blue
+                    iconColor: const Color(0xFF1E293B),
                     title: 'Invoice Numbering & Defaults',
                     subtitle: 'Custom prefix (PSTAX/24-25/001), terms, and auto-increment',
                     onTap: _openInvoiceSettings,
@@ -941,28 +941,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.cloud_sync_rounded,
-                    iconColor: const Color(0xFF06B6D4), // Cyan
+                    iconColor: const Color(0xFF0F172A),
                     title: 'Real-Time Cloud Synchronization',
                     subtitle: 'Firestore live link, offline queues, and instant sync',
                     onTap: _openCloudSyncSettings,
                   ),
                   _corporateTile(
                     icon: Icons.lock_outline_rounded,
-                    iconColor: const Color(0xFFE11D48), // Rose
+                    iconColor: const Color(0xFF1E293B),
                     title: 'Security & Biometric Access Control',
                     subtitle: 'Passcode protection, biometric login, and security policies',
                     onTap: _openSecuritySettings,
                   ),
                   _corporateTile(
                     icon: Icons.cloud_download_outlined,
-                    iconColor: const Color(0xFF0D9488), // Teal
+                    iconColor: const Color(0xFF334155),
                     title: 'Backup, Snapshot & Migration',
                     subtitle: 'Full encrypted SQLite backup and instant restore',
                     onTap: _openBackupRestore,
                   ),
                   _corporateTile(
                     icon: Icons.manage_accounts_rounded,
-                    iconColor: const Color(0xFF6366F1), // Indigo
+                    iconColor: const Color(0xFF475569),
                     title: 'User Account Credentials',
                     subtitle: 'Manage administrative login, username, and password',
                     onTap: _openAccountSettings,
@@ -979,7 +979,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.notifications_active_outlined,
-                    iconColor: const Color(0xFFEA580C), // Orange
+                    iconColor: const Color(0xFF1E293B),
                     title: 'Compliance Notifications & Alerts',
                     subtitle: 'GST filing reminders, DSC renewals, and client wishes',
                     onTap: () {
@@ -1000,7 +1000,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _corporateTile(
                     icon: Icons.info_outline_rounded,
-                    iconColor: const Color(0xFF0284C7),
+                    iconColor: const Color(0xFF334155),
                     title: 'About PS Tax Enterprise Platform',
                     subtitle: 'System version 1.0.0, architecture, and developer support',
                     onTap: _showAbout,

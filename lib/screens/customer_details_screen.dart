@@ -210,8 +210,8 @@ class _CustomerDetailsScreenState
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
-                            side: const BorderSide(color: Color(0xFFB91C1C)),
-                            foregroundColor: const Color(0xFFB91C1C),
+                            side: const BorderSide(color: Color(0xFF0F172A)),
+                            foregroundColor: const Color(0xFF0F172A),
                           ),
                           icon: const Icon(Icons.picture_as_pdf_rounded),
                           label: const Text('Preview / Print'),
@@ -370,13 +370,13 @@ class _CustomerDetailsScreenState
   Color get statusColor {
     switch (paymentStatus) {
       case 'Paid':
-        return Colors.green;
+        return const Color(0xFF334155);
 
       case 'Partial':
-        return Colors.orange;
+        return const Color(0xFF475569);
 
       case 'Pending':
-        return const Color(0xFFB91C1C);
+        return const Color(0xFF0F172A);
 
       default:
         return Colors.grey;
@@ -408,15 +408,15 @@ class _CustomerDetailsScreenState
           '${dscDate.day.toString().padLeft(2, '0')}-${dscDate.month.toString().padLeft(2, '0')}-${dscDate.year}';
 
       if (dscDay.isBefore(today)) {
-        badgeColor = const Color(0xFFB91C1C);
+        badgeColor = const Color(0xFF0F172A);
         statusText = 'Expired on $formatted';
         statusIcon = Icons.error_outline_rounded;
       } else if (diff <= 30) {
-        badgeColor = Colors.orange.shade800;
+        badgeColor = const Color(0xFF334155);
         statusText = 'Expiring in $diff days ($formatted)';
         statusIcon = Icons.warning_amber_rounded;
       } else {
-        badgeColor = Colors.green.shade700;
+        badgeColor = const Color(0xFF475569);
         statusText = 'Valid until $formatted';
         statusIcon = Icons.check_circle_outline_rounded;
       }
@@ -517,12 +517,12 @@ class _CustomerDetailsScreenState
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: const Color(0xFFFFEBEE),
+              color: const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(11),
             ),
             child: Icon(
               icon,
-              color: const Color(0xFFB91C1C),
+              color: const Color(0xFF0F172A),
               size: 20,
             ),
           ),
@@ -656,7 +656,7 @@ class _CustomerDetailsScreenState
           ),
           decoration: BoxDecoration(
             color: primary
-                ? const Color(0xFFB91C1C)
+                ? const Color(0xFF0F172A)
                 : const Color(0xFFF8FAFC),
             borderRadius:
                 BorderRadius.circular(15),
@@ -675,15 +675,13 @@ class _CustomerDetailsScreenState
                 decoration: BoxDecoration(
                   color: primary
                       ? Colors.white
-                      : const Color(0xFFFFEBEE),
+                      : const Color(0xFFF1F5F9),
                   borderRadius:
                       BorderRadius.circular(12),
                 ),
                 child: Icon(
                   icon,
-                  color: primary
-                      ? const Color(0xFFB91C1C)
-                      : const Color(0xFFB91C1C),
+                  color: const Color(0xFF0F172A),
                   size: 21,
                 ),
               ),
@@ -757,12 +755,12 @@ class _CustomerDetailsScreenState
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFEBEE),
+                      color: const Color(0xFFF1F5F9),
                       borderRadius: BorderRadius.circular(13),
                     ),
                     child: const Icon(
                       Icons.receipt_long_rounded,
-                      color: Color(0xFFB91C1C),
+                      color: Color(0xFF0F172A),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -787,7 +785,7 @@ class _CustomerDetailsScreenState
               ),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFB91C1C),
+                  backgroundColor: const Color(0xFF0F172A),
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   shape: RoundedRectangleBorder(
@@ -1062,7 +1060,7 @@ class _CustomerDetailsScreenState
 
       body: RefreshIndicator(
         color:
-            const Color(0xFFB91C1C),
+            const Color(0xFF0F172A),
         onRefresh:
             loadPaymentSummary,
 
@@ -1119,8 +1117,8 @@ class _CustomerDetailsScreenState
                         gradient:
                             const LinearGradient(
                           colors: [
-                            Color(0xFFB91C1C),
-                            Color(0xFFB00000),
+                            Color(0xFF1E293B),
+                            Color(0xFF334155),
                           ],
                           begin:
                               Alignment.topLeft,
@@ -1283,7 +1281,7 @@ class _CustomerDetailsScreenState
                       trailing: email.trim().isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.mail_rounded,
-                                  color: Color(0xFF2563EB), size: 20),
+                                  color: Color(0xFF0F172A), size: 20),
                               tooltip: 'Send Email',
                               constraints: const BoxConstraints(),
                               padding: const EdgeInsets.all(6),
@@ -1348,7 +1346,7 @@ class _CustomerDetailsScreenState
                     child:
                         CircularProgressIndicator(
                       color:
-                          Color(0xFFB91C1C),
+                          Color(0xFF0F172A),
                     ),
                   ),
                 )
@@ -1364,11 +1362,11 @@ class _CustomerDetailsScreenState
                           money(totalInvoiced),
                       iconBackground:
                           const Color(
-                        0xFFFFEBEE,
+                        0xFFF1F5F9,
                       ),
                       iconColor:
                           const Color(
-                        0xFFB91C1C,
+                        0xFF0F172A,
                       ),
                     ),
 
@@ -1383,10 +1381,10 @@ class _CustomerDetailsScreenState
                           money(totalPaid),
                       iconBackground:
                           const Color(
-                        0xFFE8F5E9,
+                        0xFFF1F5F9,
                       ),
                       iconColor:
-                          Colors.green,
+                          const Color(0xFF334155),
                     ),
                   ],
                 ),
@@ -1544,7 +1542,7 @@ class _CustomerDetailsScreenState
                               BoxDecoration(
                             color:
                                 const Color(
-                              0xFFFFEBEE,
+                              0xFFF1F5F9,
                             ),
                             borderRadius:
                                 BorderRadius.circular(
@@ -1554,7 +1552,7 @@ class _CustomerDetailsScreenState
                           child: const Icon(
                             Icons.payments_outlined,
                             color:
-                                Color(0xFFB91C1C),
+                                Color(0xFF0F172A),
                           ),
                         ),
 

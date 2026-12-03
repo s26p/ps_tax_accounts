@@ -16,7 +16,7 @@ import '../utils/financial_year.dart';
 const Color _primaryRed = Color(0xFF0F172A);
 const Color _darkBlack = Color(0xFF0F172A);
 const Color _background = Color(0xFFF8FAFC);
-const PdfColor _pdfRed = PdfColor.fromInt(0xFFB91C1C);
+const PdfColor _pdfRed = PdfColor.fromInt(0xFF0F172A);
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -1619,7 +1619,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           title: 'Collected',
                           amount: _totalCollected,
                           icon: Icons.check_circle_rounded,
-                          accentColor: const Color(0xFF059669),
+                          accentColor: const Color(0xFF1E293B),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -1628,7 +1628,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           title: 'Outstanding',
                           amount: _totalOutstanding,
                           icon: Icons.pending_actions_rounded,
-                          accentColor: const Color(0xFFDC2626),
+                          accentColor: const Color(0xFF475569),
                         ),
                       ),
                     ],

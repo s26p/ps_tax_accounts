@@ -285,7 +285,7 @@ class MncButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.icon,
-    this.backgroundColor = const Color(0xFFB91C1C),
+    this.backgroundColor = const Color(0xFF0F172A),
     this.textColor = Colors.white,
     this.isLoading = false,
     this.height = 48.0,

@@ -68,14 +68,19 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Android APK
-        run: flutter build apk --release
+      - name: Build Android APKs (Universal + Split ABI)
+        run: |
+          flutter build apk --release
+          flutter build apk --release --split-per-abi
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PS_Tax_Consultancy_Android_APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
           retention-days: 30
 
   publish-release:
@@ -104,5 +109,7 @@ jobs:
           files: |
             PS_Tax_Consultancy_Windows_Release.zip
             app-release.apk
+            app-arm64-v8a-release.apk
+            app-armeabi-v7a-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

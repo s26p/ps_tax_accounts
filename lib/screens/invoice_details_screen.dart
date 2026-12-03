@@ -110,7 +110,7 @@ class _InvoiceDetailsScreenState
                         const Row(
                           children: [
                             Icon(Icons.payments_rounded,
-                                color: Color(0xFF16A34A)),
+                                color: Color(0xFF0F172A)),
                             SizedBox(width: 8),
                             Text(
                               'Record Payment',
@@ -153,8 +153,8 @@ class _InvoiceDetailsScreenState
                         ActionChip(
                           label: Text(
                               'Full Due (₹${pendingDue.toStringAsFixed(0)})'),
-                          backgroundColor: Colors.green.shade50,
-                          side: BorderSide(color: Colors.green.shade200),
+                          backgroundColor: const Color(0xFFF1F5F9),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
                           onPressed: () => setModalState(() =>
                               amountController.text =
                                   pendingDue.toStringAsFixed(2)),
@@ -178,7 +178,7 @@ class _InvoiceDetailsScreenState
                         return ChoiceChip(
                           label: Text(mode),
                           selected: isSel,
-                          selectedColor: const Color(0xFF16A34A),
+                          selectedColor: const Color(0xFF0F172A),
                           labelStyle: TextStyle(
                             color: isSel ? Colors.white : Colors.black87,
                             fontWeight: FontWeight.bold,
@@ -207,7 +207,7 @@ class _InvoiceDetailsScreenState
                       height: 50,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF16A34A),
+                          backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12)),
@@ -859,7 +859,7 @@ class _InvoiceDetailsScreenState
                             alignment: Alignment.centerRight,
                             child: TextButton.icon(
                               style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFFB91C1C),
+                                foregroundColor: const Color(0xFF0F172A),
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               ),
                               icon: const Icon(Icons.person_search_rounded, size: 16),

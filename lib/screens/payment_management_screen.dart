@@ -219,7 +219,7 @@ class _PaymentManagementScreenState
       body: isLoading
           ? const Center(
               child: CircularProgressIndicator(
-                color: Color(0xFFB91C1C),
+                color: Color(0xFF0F172A),
               ),
             )
           : customers.isEmpty
@@ -589,7 +589,7 @@ class _PaymentManagementScreenState
                         title: 'Invoiced',
                         amount: totalInvoiced,
                         icon: Icons.receipt_long,
-                        accentColor: const Color(0xFF2563EB),
+                        accentColor: const Color(0xFF0F172A),
                       ),
                     ),
 
@@ -600,7 +600,7 @@ class _PaymentManagementScreenState
                         title: 'Paid',
                         amount: totalPaid,
                         icon: Icons.check_circle,
-                        accentColor: const Color(0xFF059669),
+                        accentColor: const Color(0xFF334155),
                       ),
                     ),
 
@@ -612,8 +612,8 @@ class _PaymentManagementScreenState
                         amount: outstanding,
                         icon: Icons.pending,
                         accentColor: outstanding > 0
-                            ? const Color(0xFFDC2626)
-                            : const Color(0xFF059669),
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFF475569),
                       ),
                     ),
                   ],

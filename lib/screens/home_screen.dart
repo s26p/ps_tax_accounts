@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../database/database_helper.dart';
@@ -518,20 +519,18 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: due > 0
-                              ? const Color(0xFFFECDD3)
-                              : const Color(0xFFA7F3D0),
+                          color: const Color(0xFFCBD5E1),
                         ),
                       ),
                       child: Row(
                         children: [
                           Icon(
                             due > 0
-                                ? Icons.warning_amber_rounded
+                                ? Icons.pending_actions_rounded
                                 : Icons.verified_rounded,
                             color: due > 0
-                                ? const Color(0xFFDC2626)
-                                : const Color(0xFF059669),
+                                ? const Color(0xFF0F172A)
+                                : const Color(0xFF475569),
                             size: 24,
                           ),
                           const SizedBox(width: 10),
@@ -541,12 +540,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               children: [
                                 Text(
                                   due > 0 ? 'Pending Receivables' : 'Fully Reconciled',
-                                  style: TextStyle(
+                                  style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: due > 0
-                                        ? const Color(0xFF991B1B)
-                                        : const Color(0xFF166534),
+                                    color: Color(0xFF475569),
                                     letterSpacing: 0.5,
                                   ),
                                 ),
@@ -559,8 +556,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     fontSize: 14,
                                     fontWeight: FontWeight.bold,
                                     color: due > 0
-                                        ? const Color(0xFFDC2626)
-                                        : const Color(0xFF059669),
+                                        ? const Color(0xFF0F172A)
+                                        : const Color(0xFF334155),
                                   ),
                                 ),
                               ],
@@ -570,8 +567,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: due > 0
-                                  ? const Color(0xFFDC2626).withValues(alpha: 0.12)
-                                  : const Color(0xFF059669).withValues(alpha: 0.12),
+                                  ? const Color(0xFF0F172A)
+                                  : const Color(0xFFE2E8F0),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -580,8 +577,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
                                 color: due > 0
-                                    ? const Color(0xFFDC2626)
-                                    : const Color(0xFF059669),
+                                    ? Colors.white
+                                    : const Color(0xFF334155),
                               ),
                             ),
                           ),
@@ -862,10 +859,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           ActionChip(
                             label: Text(
                                 'Full Due (₹${due.toStringAsFixed(0)})'),
-                            backgroundColor: const Color(0xFFFEF2F2),
-                            side: const BorderSide(color: Color(0xFFFECDD3)),
+                            backgroundColor: const Color(0xFF0F172A),
+                            side: const BorderSide(color: Color(0xFF0F172A)),
                             labelStyle: const TextStyle(
-                              color: Color(0xFFDC2626),
+                              color: Colors.white,
                               fontWeight: FontWeight.bold,
                               fontSize: 11,
                             ),
@@ -1387,7 +1384,29 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final bool hasAlerts = totalOutstanding > 0 ||
+        expiringDscCustomers.isNotEmpty ||
+        _todayBirthdays.isNotEmpty;
+
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true):
+            _quickCreateInvoice,
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true):
+            _openQuickPaymentModal,
+        const SingleActivator(LogicalKeyboardKey.keyL, control: true):
+            _openCustomerList,
+        const SingleActivator(LogicalKeyboardKey.keyI, control: true):
+            _openInvoiceList,
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true):
+            _loadDashboardData,
+        const SingleActivator(LogicalKeyboardKey.f5): _loadDashboardData,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true):
+            _openSettings,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
       backgroundColor: background,
 
       // ========================================================
@@ -1411,7 +1430,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: const Color(0xFF1E293B),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: const Color(0xFFF59E0B).withValues(alpha: 0.65),
+                  color: const Color(0xFF475569),
                   width: 1.2,
                 ),
                 boxShadow: [
@@ -1431,7 +1450,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   errorBuilder: (context, error, stackTrace) {
                     return const Icon(
                       Icons.business,
-                      color: Color(0xFFF59E0B),
+                      color: Colors.white,
                       size: 26,
                     );
                   },
@@ -1492,7 +1511,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     height: 20,
                     child: CircularProgressIndicator(
                       strokeWidth: 2.2,
-                      color: Colors.greenAccent,
+                      color: Colors.white,
                     ),
                   ),
                 );
@@ -1512,7 +1531,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           content: Text(
                             'Working with offline storage. Will sync when online.',
                           ),
-                          backgroundColor: Colors.orange,
+                          backgroundColor: Color(0xFF334155),
                           duration: Duration(seconds: 2),
                         ),
                       );
@@ -1522,7 +1541,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           content: Text(
                             'Online Sync Complete: Cloud is up to date!',
                           ),
-                          backgroundColor: Colors.green,
+                          backgroundColor: Color(0xFF0F172A),
                           duration: Duration(seconds: 2),
                         ),
                       );
@@ -1534,29 +1553,39 @@ class _HomeScreenState extends State<HomeScreen> {
                       ? Icons.cloud_off_rounded
                       : Icons.cloud_done_rounded,
                   color: syncState == SyncState.error
-                      ? Colors.orangeAccent
-                      : Colors.greenAccent,
+                      ? const Color(0xFF94A3B8)
+                      : Colors.white,
                   size: 24,
                 ),
               );
             },
           ),
 
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'No new notifications',
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Compliance & Receivables Alerts',
+                onPressed: _showComplianceAlertsSheet,
+                icon: const Icon(
+                  Icons.notifications_none_rounded,
+                  size: 27,
+                ),
+              ),
+              if (hasAlerts)
+                Positioned(
+                  right: 10,
+                  top: 14,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
-              );
-            },
-            icon: const Icon(
-              Icons.notifications_none_rounded,
-              size: 27,
-            ),
+            ],
           ),
 
           IconButton(
@@ -1576,13 +1605,15 @@ class _HomeScreenState extends State<HomeScreen> {
       // BODY
       // ========================================================
 
-      body: RefreshIndicator(
-        onRefresh: _loadDashboardData,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1100),
-            child: SingleChildScrollView(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final dashboardBody = RefreshIndicator(
+            onRefresh: _loadDashboardData,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1100),
+                child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(
                 16,
@@ -1676,7 +1707,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.insights_rounded, color: Colors.amber, size: 20),
+                            Icon(Icons.insights_rounded, color: Color(0xFFE2E8F0), size: 20),
                             SizedBox(width: 8),
                             Text(
                               'Sales & Collection Pulse',
@@ -1704,7 +1735,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 const Icon(Icons.date_range_rounded,
-                                    size: 13, color: Colors.cyanAccent),
+                                    size: 13, color: Color(0xFFE2E8F0)),
                                 const SizedBox(width: 5),
                                 Text(
                                   selectedFy,
@@ -1766,7 +1797,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 Text(
                                   _money(thisMonthSales),
                                   style: const TextStyle(
-                                    color: Colors.cyanAccent,
+                                    color: Color(0xFFE2E8F0),
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),
@@ -1791,7 +1822,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 Text(
                                   _money(todayCollected),
                                   style: const TextStyle(
-                                    color: Colors.greenAccent,
+                                    color: Colors.white,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),
@@ -2034,20 +2065,18 @@ class _HomeScreenState extends State<HomeScreen> {
                                 height: 42,
                                 decoration: BoxDecoration(
                                   color: isPaid
-                                      ? Colors.green.withValues(alpha: 0.12)
+                                      ? const Color(0xFFE2E8F0)
                                       : isPartial
-                                          ? Colors.orange
-                                              .withValues(alpha: 0.12)
-                                          : primaryRed
-                                              .withValues(alpha: 0.12),
+                                          ? const Color(0xFFF1F5F9)
+                                          : const Color(0xFF0F172A).withValues(alpha: 0.10),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(
                                   Icons.receipt_rounded,
                                   color: isPaid
-                                      ? Colors.green
+                                      ? const Color(0xFF334155)
                                       : isPartial
-                                          ? Colors.orange
+                                          ? const Color(0xFF475569)
                                           : primaryRed,
                                   size: 22,
                                 ),
@@ -2302,7 +2331,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: const Color(0xFF1E293B),
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                          color: const Color(0xFFF59E0B).withValues(alpha: 0.65),
+                          color: const Color(0xFF475569),
                           width: 1.5,
                         ),
                         boxShadow: [
@@ -2323,7 +2352,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               (context, error, stackTrace) {
                             return const Icon(
                               Icons.business,
-                              color: Color(0xFFF59E0B),
+                              color: Colors.white,
                               size: 38,
                             );
                           },
@@ -2389,9 +2418,347 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     ),
+  );
+          if (constraints.maxWidth >= 900) {
+            return Row(
+              children: [
+                _buildDesktopSidebar(),
+                Expanded(child: dashboardBody),
+              ],
+            );
+          }
+          return dashboardBody;
+        },
+      ),
+    ),
   ),
 );
 }
+
+  Widget _buildDesktopSidebar() {
+    Widget navTile({
+      required IconData icon,
+      required String label,
+      String? shortcut,
+      bool isActive = false,
+      required VoidCallback onTap,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        child: Material(
+          color: isActive
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: isActive ? Colors.white : const Color(0xFF94A3B8),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                        color: isActive ? Colors.white : const Color(0xFFCBD5E1),
+                      ),
+                    ),
+                  ),
+                  if (shortcut != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.14),
+                        ),
+                      ),
+                      child: Text(
+                        shortcut,
+                        style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: 238,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+        border: Border(
+          right: BorderSide(color: Color(0xFF334155)),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 18, 16, 10),
+            child: Text(
+              'WORKSPACE NAVIGATION',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.0,
+                color: Color(0xFF94A3B8),
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              children: [
+                navTile(
+                  icon: Icons.dashboard_rounded,
+                  label: 'Executive Dashboard',
+                  isActive: true,
+                  onTap: _loadDashboardData,
+                ),
+                navTile(
+                  icon: Icons.add_chart_rounded,
+                  label: 'Create Invoice',
+                  shortcut: 'Ctrl+N',
+                  onTap: _quickCreateInvoice,
+                ),
+                navTile(
+                  icon: Icons.payments_rounded,
+                  label: 'Record Payment',
+                  shortcut: 'Ctrl+P',
+                  onTap: _openQuickPaymentModal,
+                ),
+                navTile(
+                  icon: Icons.receipt_long_rounded,
+                  label: 'All Invoices',
+                  shortcut: 'Ctrl+I',
+                  onTap: _openInvoiceList,
+                ),
+                navTile(
+                  icon: Icons.groups_rounded,
+                  label: 'Clients Directory',
+                  shortcut: 'Ctrl+L',
+                  onTap: _openCustomerList,
+                ),
+                navTile(
+                  icon: Icons.person_add_alt_1_rounded,
+                  label: 'Add Client',
+                  onTap: _addCustomer,
+                ),
+                navTile(
+                  icon: Icons.account_balance_wallet_rounded,
+                  label: 'Payment Ledger',
+                  onTap: _openPaymentManagement,
+                ),
+                navTile(
+                  icon: Icons.bar_chart_rounded,
+                  label: 'Tax Reports',
+                  onTap: _openReports,
+                ),
+                navTile(
+                  icon: Icons.auto_awesome_rounded,
+                  label: 'Greetings Studio',
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FestivalsScreen(initialDate: DateTime.now()),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFF334155)),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              children: [
+                navTile(
+                  icon: Icons.refresh_rounded,
+                  label: 'Refresh Metrics',
+                  shortcut: 'F5',
+                  onTap: _loadDashboardData,
+                ),
+                navTile(
+                  icon: Icons.settings_rounded,
+                  label: 'Enterprise Settings',
+                  shortcut: 'Ctrl+,',
+                  onTap: _openSettings,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showComplianceAlertsSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.notifications_active_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Executive Alerts & Compliance',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          Text(
+                            'Live receivables, DSC renewals & client wishes',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  leading: const Icon(Icons.account_balance_wallet_outlined,
+                      color: Color(0xFF0F172A)),
+                  title: Text(
+                    totalOutstanding > 0
+                        ? 'Pending Receivables: ${_money(totalOutstanding)}'
+                        : 'All Invoices Settled',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: Text(
+                    totalOutstanding > 0
+                        ? 'Tap to review overdue client balances'
+                        : 'Zero outstanding receivables in selected period',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _openPaymentManagement();
+                  },
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  leading: const Icon(Icons.verified_user_outlined,
+                      color: Color(0xFF0F172A)),
+                  title: Text(
+                    expiringDscCustomers.isNotEmpty
+                        ? '${expiringDscCustomers.length} Client DSC Expiring Soon'
+                        : 'DSC Certificates Healthy',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'Tap to inspect client DSC records',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _openCustomerList();
+                  },
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  leading: const Icon(Icons.celebration_outlined,
+                      color: Color(0xFF0F172A)),
+                  title: Text(
+                    _todayBirthdays.isNotEmpty
+                        ? '${_todayBirthdays.length} Client Birthday(s) Today'
+                        : 'Daily Greetings Studio',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  ),
+                  subtitle: const Text(
+                    'Send branded executive wishes & festival posters',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FestivalsScreen(initialDate: DateTime.now()),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   // ============================================================
   // MNC CORPORATE HERO BANNER
