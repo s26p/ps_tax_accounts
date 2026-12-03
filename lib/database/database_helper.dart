@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -13,6 +13,16 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
 
   static Database? _database;
+  static int _placeholderSeq = 0;
+
+  @visibleForTesting
+  static String? testDatabaseDirectory;
+
+  @visibleForTesting
+  static Future<void> resetForTesting() async {
+    await _database?.close();
+    _database = null;
+  }
 
   DatabaseHelper._internal();
 
@@ -184,17 +194,18 @@ class DatabaseHelper {
 
         // Existing app UPDATE statements are automatically tracked. Sync
         // acknowledgements change sync_status, so they do not re-enqueue.
+        await txn.execute('DROP TRIGGER IF EXISTS trg_${table}_sync_after_update');
         await txn.execute('''
           CREATE TRIGGER IF NOT EXISTS trg_${table}_sync_after_update
           AFTER UPDATE ON $table
-          WHEN NEW.sync_status = OLD.sync_status
+          WHEN NEW.sync_status IS OLD.sync_status
            AND NEW.updated_at IS OLD.updated_at
-           AND NEW.version = OLD.version
+           AND NEW.version IS OLD.version
           BEGIN
             UPDATE $table
             SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
                 sync_status = 'pending',
-                version = OLD.version + 1
+                version = COALESCE(OLD.version, 0) + 1
             WHERE id = NEW.id;
 
             INSERT OR REPLACE INTO sync_queue (
@@ -573,7 +584,19 @@ class DatabaseHelper {
 
     final deletedAt = remote['deleted_at']?.toString();
     if (deletedAt != null && deletedAt.isNotEmpty) {
-      await db.delete('customers', where: 'sync_id = ?', whereArgs: [syncId]);
+      final existingCust = await db.query(
+        'customers',
+        columns: ['id'],
+        where: 'sync_id = ?',
+        whereArgs: [syncId],
+        limit: 1,
+      );
+      if (existingCust.isNotEmpty) {
+        final custId = (existingCust.first['id'] as num).toInt();
+        await db.transaction((txn) async {
+          await _deleteCustomerCascade(txn, custId);
+        });
+      }
       return;
     }
 
@@ -639,12 +662,9 @@ class DatabaseHelper {
       );
       if (existingInv.isNotEmpty) {
         final invId = (existingInv.first['id'] as num).toInt();
-        await db.delete(
-          'invoice_items',
-          where: 'invoice_id = ?',
-          whereArgs: [invId],
-        );
-        await db.delete('invoices', where: 'id = ?', whereArgs: [invId]);
+        await db.transaction((txn) async {
+          await _deleteInvoiceCascade(txn, invId);
+        });
       }
       return;
     }
@@ -687,7 +707,7 @@ class DatabaseHelper {
       localCustomerId ??= await db.insert('customers', {
         'sync_id': customerSyncId.isNotEmpty
             ? customerSyncId
-            : 'cust_${DateTime.now().millisecondsSinceEpoch}',
+            : 'cust_${DateTime.now().microsecondsSinceEpoch}_${++_placeholderSeq}',
         'name': custName.isNotEmpty ? custName : 'Customer',
         'mobile': custMobile,
         'business_name': remote['business_name']?.toString() ?? '',
@@ -819,7 +839,26 @@ class DatabaseHelper {
 
     final deletedAt = remote['deleted_at']?.toString();
     if (deletedAt != null && deletedAt.isNotEmpty) {
-      await db.delete('payments', where: 'sync_id = ?', whereArgs: [syncId]);
+      await db.transaction((txn) async {
+        final existingPay = await txn.query(
+          'payments',
+          columns: ['invoice_id'],
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final linkedInvoiceId = existingPay.isNotEmpty
+            ? (existingPay.first['invoice_id'] as num?)?.toInt()
+            : null;
+        await txn.delete('payments', where: 'sync_id = ?', whereArgs: [syncId]);
+        if (linkedInvoiceId != null && linkedInvoiceId > 0) {
+          await _recalculateInvoiceFromPayments(
+            txn,
+            linkedInvoiceId,
+            enqueueSync: false,
+          );
+        }
+      });
       return;
     }
 
@@ -848,23 +887,19 @@ class DatabaseHelper {
       }
     }
 
-    if (localCustomerId == null) {
-      final anyCust = await db.query('customers', columns: ['id'], limit: 1);
-      if (anyCust.isNotEmpty) {
-        localCustomerId = (anyCust.first['id'] as num).toInt();
-      } else {
-        localCustomerId = await db.insert('customers', {
-          'sync_id': customerSyncId.isNotEmpty
-              ? customerSyncId
-              : 'cust_${DateTime.now().millisecondsSinceEpoch}',
-          'name': 'Customer',
-          'version': 1,
-          'sync_status': 'synced',
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
-        });
-      }
-    }
+    localCustomerId ??= await db.insert('customers', {
+      'sync_id': customerSyncId.isNotEmpty
+          ? customerSyncId
+          : 'cust_${DateTime.now().microsecondsSinceEpoch}_${++_placeholderSeq}',
+      'name': remote['customer_name']?.toString().isNotEmpty == true
+          ? remote['customer_name'].toString()
+          : 'Customer',
+      'mobile': remote['customer_mobile']?.toString() ?? '',
+      'version': 1,
+      'sync_status': 'synced',
+      'created_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toIso8601String(),
+    });
 
     final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;
 
@@ -1204,6 +1239,13 @@ class DatabaseHelper {
   // ============================================================
 
   Future<String> _resolveDatabaseDirectory() async {
+    if (testDatabaseDirectory != null) {
+      final testDir = Directory(testDatabaseDirectory!);
+      if (!await testDir.exists()) {
+        await testDir.create(recursive: true);
+      }
+      return testDir.path;
+    }
     if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
       try {
         final supportDir = await getApplicationSupportDirectory();
@@ -1718,46 +1760,119 @@ class DatabaseHelper {
     );
   }
 
+  Future<int> _deleteCustomerCascade(DatabaseExecutor db, int customerId) async {
+    await db.delete(
+      'payments',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    final invoices = await db.query(
+      'invoices',
+      columns: ['id'],
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    for (final invoice in invoices) {
+      final invoiceId = (invoice['id'] as num?)?.toInt() ??
+          int.tryParse(invoice['id']?.toString() ?? '') ??
+          0;
+
+      await db.delete(
+        'invoice_items',
+        where: 'invoice_id = ?',
+        whereArgs: [invoiceId],
+      );
+    }
+
+    await db.delete(
+      'invoices',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    return await db.delete(
+      'customers',
+      where: 'id = ?',
+      whereArgs: [customerId],
+    );
+  }
+
+  Future<int> _deleteInvoiceCascade(DatabaseExecutor db, int invoiceId) async {
+    await db.delete(
+      'payments',
+      where: 'invoice_id = ?',
+      whereArgs: [invoiceId],
+    );
+
+    await db.delete(
+      'invoice_items',
+      where: 'invoice_id = ?',
+      whereArgs: [invoiceId],
+    );
+
+    return await db.delete(
+      'invoices',
+      where: 'id = ?',
+      whereArgs: [invoiceId],
+    );
+  }
+
+  Future<void> _recalculateInvoiceFromPayments(
+    DatabaseExecutor db,
+    int invoiceId, {
+    double? invoiceTotalOverride,
+    bool enqueueSync = true,
+  }) async {
+    double? invoiceTotal = invoiceTotalOverride;
+    if (invoiceTotal == null) {
+      final invList = await db.query(
+        'invoices',
+        columns: ['total'],
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+        limit: 1,
+      );
+      if (invList.isEmpty) return;
+      invoiceTotal = (invList.first['total'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    final payResult = await db.rawQuery(
+      'SELECT COALESCE(SUM(amount), 0.0) as total_paid FROM payments WHERE invoice_id = ?',
+      [invoiceId],
+    );
+    final actualPaid =
+        (payResult.first['total_paid'] as num?)?.toDouble() ?? 0.0;
+    String newStatus = 'PENDING';
+    if (actualPaid >= invoiceTotal - 0.001 && invoiceTotal > 0) {
+      newStatus = 'PAID';
+    } else if (actualPaid > 0) {
+      newStatus = 'PARTIAL';
+    }
+
+    final updateData = <String, dynamic>{
+      'paid_amount': actualPaid > invoiceTotal ? invoiceTotal : actualPaid,
+      'payment_status': newStatus,
+    };
+    if (!enqueueSync) {
+      updateData['sync_status'] = 'synced';
+      updateData['updated_at'] = DateTime.now().toIso8601String();
+    }
+
+    await db.update(
+      'invoices',
+      updateData,
+      where: 'id = ?',
+      whereArgs: [invoiceId],
+    );
+  }
+
   Future<int> deleteCustomer(int customerId) async {
     final db = await database;
 
     return await db.transaction<int>((txn) async {
-      await txn.delete(
-        'payments',
-        where: 'customer_id = ?',
-        whereArgs: [customerId],
-      );
-
-      final invoices = await txn.query(
-        'invoices',
-        columns: ['id'],
-        where: 'customer_id = ?',
-        whereArgs: [customerId],
-      );
-
-      for (final invoice in invoices) {
-        final invoiceId = (invoice['id'] as num?)?.toInt() ??
-            int.tryParse(invoice['id']?.toString() ?? '') ??
-            0;
-
-        await txn.delete(
-          'invoice_items',
-          where: 'invoice_id = ?',
-          whereArgs: [invoiceId],
-        );
-      }
-
-      await txn.delete(
-        'invoices',
-        where: 'customer_id = ?',
-        whereArgs: [customerId],
-      );
-
-      return await txn.delete(
-        'customers',
-        where: 'id = ?',
-        whereArgs: [customerId],
-      );
+      return await _deleteCustomerCascade(txn, customerId);
     });
   }
 
@@ -2065,29 +2180,11 @@ class DatabaseHelper {
         );
       }
 
-      final payResult = await txn.rawQuery(
-        'SELECT COALESCE(SUM(amount), 0.0) as total_paid FROM payments WHERE invoice_id = ?',
-        [invoiceId],
-      );
-      final actualPaid =
-          (payResult.first['total_paid'] as num?)?.toDouble() ?? 0.0;
       final invoiceTotal = (invoice['total'] as num?)?.toDouble() ?? 0.0;
-      String newStatus = 'PENDING';
-      if (actualPaid >= invoiceTotal - 0.001 && invoiceTotal > 0) {
-        newStatus = 'PAID';
-      } else if (actualPaid > 0) {
-        newStatus = 'PARTIAL';
-      }
-      await txn.update(
-        'invoices',
-        {
-          'paid_amount': actualPaid > invoiceTotal ? invoiceTotal : actualPaid,
-          'payment_status': newStatus,
-          'sync_status': 'pending',
-          'updated_at': DateTime.now().toIso8601String(),
-        },
-        where: 'id = ?',
-        whereArgs: [invoiceId],
+      await _recalculateInvoiceFromPayments(
+        txn,
+        invoiceId,
+        invoiceTotalOverride: invoiceTotal,
       );
 
       return invoiceId;
@@ -2102,23 +2199,7 @@ class DatabaseHelper {
     final db = await database;
 
     return await db.transaction<int>((txn) async {
-      await txn.delete(
-        'payments',
-        where: 'invoice_id = ?',
-        whereArgs: [invoiceId],
-      );
-
-      await txn.delete(
-        'invoice_items',
-        where: 'invoice_id = ?',
-        whereArgs: [invoiceId],
-      );
-
-      return await txn.delete(
-        'invoices',
-        where: 'id = ?',
-        whereArgs: [invoiceId],
-      );
+      return await _deleteInvoiceCascade(txn, invoiceId);
     });
   }
 
@@ -2210,7 +2291,7 @@ class DatabaseHelper {
     final now = DateTime.now();
     final todayStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
     final result = await db.rawQuery(
-      "SELECT SUM(total) as total FROM invoices WHERE invoice_date LIKE ? OR created_at LIKE ?",
+      "SELECT SUM(total) as total FROM invoices WHERE invoice_date LIKE ? OR ((invoice_date IS NULL OR TRIM(invoice_date) = '') AND created_at LIKE ?)",
       ['$todayStr%', '$todayStr%'],
     );
     if (result.isEmpty || result.first['total'] == null) return 0.0;
@@ -2222,7 +2303,7 @@ class DatabaseHelper {
     final now = DateTime.now();
     final monthStr = "${now.year}-${now.month.toString().padLeft(2, '0')}";
     final result = await db.rawQuery(
-      "SELECT SUM(total) as total FROM invoices WHERE invoice_date LIKE ? OR created_at LIKE ?",
+      "SELECT SUM(total) as total FROM invoices WHERE invoice_date LIKE ? OR ((invoice_date IS NULL OR TRIM(invoice_date) = '') AND created_at LIKE ?)",
       ['$monthStr%', '$monthStr%'],
     );
     if (result.isEmpty || result.first['total'] == null) return 0.0;
@@ -2234,7 +2315,7 @@ class DatabaseHelper {
     final now = DateTime.now();
     final todayStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
     final result = await db.rawQuery(
-      "SELECT SUM(amount) as total FROM payments WHERE payment_date LIKE ? OR created_at LIKE ?",
+      "SELECT SUM(amount) as total FROM payments WHERE payment_date LIKE ? OR ((payment_date IS NULL OR TRIM(payment_date) = '') AND created_at LIKE ?)",
       ['$todayStr%', '$todayStr%'],
     );
     if (result.isEmpty || result.first['total'] == null) return 0.0;
@@ -2488,7 +2569,7 @@ class DatabaseHelper {
     final db = await database;
     final invRows = await db.query(
       'invoices',
-      columns: ['invoice_date', 'total'],
+      columns: ['invoice_date', 'total', 'paid_amount', 'payment_status'],
     );
     final payRows = await db.query(
       'payments',
@@ -2496,9 +2577,17 @@ class DatabaseHelper {
     );
 
     double billing = 0.0;
+    double outstanding = 0.0;
     for (final row in invRows) {
       if (FinancialYear.matches(row['invoice_date'], fyLabel)) {
-        billing += (row['total'] as num?)?.toDouble() ?? 0.0;
+        final total = (row['total'] as num?)?.toDouble() ?? 0.0;
+        final paidAmt = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
+        final status = row['payment_status']?.toString().toUpperCase() ?? '';
+        billing += total;
+        if (status != 'PAID') {
+          final due = total - paidAmt;
+          if (due > 0) outstanding += due;
+        }
       }
     }
 
@@ -2509,7 +2598,6 @@ class DatabaseHelper {
       }
     }
 
-    final outstanding = (billing - paid) < 0 ? 0.0 : (billing - paid);
     return {
       'billing': billing,
       'paid': paid,
@@ -2539,7 +2627,6 @@ class DatabaseHelper {
 
       final payment = payments.first;
       final invoiceId = (payment['invoice_id'] as num?)?.toInt();
-      final nowIso = DateTime.now().toIso8601String();
 
       // 2. Delete the payment
       final count = await txn.delete(
@@ -2550,39 +2637,7 @@ class DatabaseHelper {
 
       // 3. If this payment was allocated to an invoice, recalculate invoice paid_amount & status
       if (invoiceId != null && invoiceId > 0) {
-        final invList = await txn.query(
-          'invoices',
-          where: 'id = ?',
-          whereArgs: [invoiceId],
-          limit: 1,
-        );
-
-        if (invList.isNotEmpty) {
-          final inv = invList.first;
-          final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
-
-          final remPaidRes = await txn.rawQuery(
-            'SELECT SUM(amount) as paid FROM payments WHERE invoice_id = ?',
-            [invoiceId],
-          );
-
-          final newPaid = (remPaidRes.first['paid'] as num?)?.toDouble() ?? 0.0;
-          final newStatus = (newPaid >= total - 0.009 && total > 0)
-              ? 'PAID'
-              : (newPaid > 0 ? 'PARTIAL' : 'PENDING');
-
-          await txn.update(
-            'invoices',
-            {
-              'paid_amount': newPaid,
-              'payment_status': newStatus,
-              'sync_status': 'pending',
-              'updated_at': nowIso,
-            },
-            where: 'id = ?',
-            whereArgs: [invoiceId],
-          );
-        }
+        await _recalculateInvoiceFromPayments(txn, invoiceId);
       }
 
       return count;
@@ -2631,8 +2686,6 @@ class DatabaseHelper {
               'payment_status': status,
               'payment_date': dateStr,
               'payment_mode': paymentMode,
-              'sync_status': 'pending',
-              'updated_at': nowIso,
             },
             where: 'id = ?',
             whereArgs: [specificInvoiceId],
@@ -2681,8 +2734,6 @@ class DatabaseHelper {
               'payment_status': 'PAID',
               'payment_date': dateStr,
               'payment_mode': paymentMode,
-              'sync_status': 'pending',
-              'updated_at': nowIso,
             },
             where: 'id = ?',
             whereArgs: [invId],
@@ -2697,8 +2748,6 @@ class DatabaseHelper {
               'payment_status': 'PARTIAL',
               'payment_date': dateStr,
               'payment_mode': paymentMode,
-              'sync_status': 'pending',
-              'updated_at': nowIso,
             },
             where: 'id = ?',
             whereArgs: [invId],
@@ -2770,8 +2819,6 @@ class DatabaseHelper {
           'payment_status': status,
           'payment_date': dateStr,
           'payment_mode': paymentMode,
-          'sync_status': 'pending',
-          'updated_at': nowIso,
         },
         where: 'id = ?',
         whereArgs: [invoiceId],
@@ -3198,18 +3245,16 @@ class DatabaseHelper {
       _database = null;
     }
 
-    if (!await currentFile.exists()) {
-      await stagedFile.delete();
-      throw Exception('Current database file not found.');
-    }
-
+    final hasCurrent = await currentFile.exists();
     final timestamp = DateTime.now()
         .toIso8601String()
         .replaceAll(':', '-')
         .replaceAll('.', '-');
 
     final safetyFile = File('$dbPath.pre_restore_$timestamp');
-    await currentFile.copy(safetyFile.path);
+    if (hasCurrent) {
+      await currentFile.copy(safetyFile.path);
+    }
 
     final walFile = File('$dbPath-wal');
     final shmFile = File('$dbPath-shm');
@@ -3218,7 +3263,9 @@ class DatabaseHelper {
       if (await walFile.exists()) await walFile.delete();
       if (await shmFile.exists()) await shmFile.delete();
 
-      await currentFile.delete();
+      if (hasCurrent) {
+        await currentFile.delete();
+      }
       await stagedFile.rename(dbPath);
 
       _database = null;

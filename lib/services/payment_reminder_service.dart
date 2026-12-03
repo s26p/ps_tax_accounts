@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -124,20 +126,27 @@ class PaymentReminderService {
     final formattedPhone = formatPhoneForWhatsApp(rawPhone);
     final encodedText = Uri.encodeComponent(message);
 
-    // Try direct WhatsApp scheme first on mobile, then web link
+    final bool tryNativeScheme =
+        !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+    // Try direct WhatsApp app scheme on mobile, and web link directly on desktop
     final List<Uri> urisToTry = [];
 
     if (formattedPhone.isNotEmpty) {
-      urisToTry.add(
-        Uri.parse('whatsapp://send?phone=$formattedPhone&text=$encodedText'),
-      );
+      if (tryNativeScheme) {
+        urisToTry.add(
+          Uri.parse('whatsapp://send?phone=$formattedPhone&text=$encodedText'),
+        );
+      }
       urisToTry.add(
         Uri.parse('https://wa.me/$formattedPhone?text=$encodedText'),
       );
     } else {
-      urisToTry.add(
-        Uri.parse('whatsapp://send?text=$encodedText'),
-      );
+      if (tryNativeScheme) {
+        urisToTry.add(
+          Uri.parse('whatsapp://send?text=$encodedText'),
+        );
+      }
       urisToTry.add(
         Uri.parse('https://api.whatsapp.com/send?text=$encodedText'),
       );

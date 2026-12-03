@@ -692,7 +692,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             children: [
               Icon(
                 isOnline ? Icons.verified_rounded : Icons.info_outline_rounded,
-                color: isOnline ? Colors.green.shade600 : const Color(0xFFB91C1C),
+                color: isOnline ? const Color(0xFF0F172A) : const Color(0xFF334155),
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -701,10 +701,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   isOnline
                       ? 'GST Verified (${d.status.isNotEmpty ? d.status : "ACTIVE"})'
                       : 'GST Detected (${d.state})',
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
-                    color: isOnline ? Colors.green.shade800 : const Color(0xFF0F172A),
+                    color: Color(0xFF0F172A),
                   ),
                 ),
               ),

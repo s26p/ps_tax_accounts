@@ -420,7 +420,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('GSTR-1 CSV saved successfully: $fileName'),
-              backgroundColor: Colors.green,
+              backgroundColor: _primaryRed,
             ),
           );
         }
@@ -797,7 +797,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('PDF save completed.'),
-            backgroundColor: Colors.green,
+            backgroundColor: _primaryRed,
           ),
         );
       }

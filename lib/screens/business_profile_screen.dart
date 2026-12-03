@@ -230,7 +230,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
           children: [
             Icon(
               isError ? Icons.error_outline_rounded : Icons.check_circle_rounded,
-              color: isError ? Colors.red.shade300 : const Color(0xFF10B981),
+              color: isError ? Colors.white70 : Colors.white,
               size: 20,
             ),
             const SizedBox(width: 10),
