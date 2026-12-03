@@ -6,6 +6,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     name: Build Windows Laptop Release (.exe)
@@ -74,3 +77,32 @@ jobs:
           name: PS_Tax_Consultancy_Android_APK
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+  publish-release:
+    name: Publish Public GitHub Release
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PS_Tax_Consultancy_Windows_Release
+
+      - name: Download Android Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PS_Tax_Consultancy_Android_APK
+
+      - name: Publish Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-latest
+          name: PS Tax Consultancy Latest Release
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
+          files: |
+            PS_Tax_Consultancy_Windows_Release.zip
+            app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
