@@ -23,7 +23,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
   bool _isLoading = true;
   bool _isSaving = false;
 
-  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
   static const Color background = Color(0xFFF8FAFC);
 
@@ -262,9 +262,9 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       _branchController.clear();
       _upiController.clear();
 
+      if (!mounted) return;
       setState(() {});
 
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Bank details cleared.')),
       );
@@ -373,21 +373,31 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
                         Container(
                           padding: const EdgeInsets.all(18),
                           decoration: BoxDecoration(
-                            color: darkBlack,
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
                             borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: const Color(0xFF334155)),
                           ),
-                          child: const Row(
+                          child: Row(
                             children: [
-                              CircleAvatar(
-                                radius: 26,
-                                backgroundColor: primaryRed,
-                                child: Icon(
+                              Container(
+                                width: 50,
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                ),
+                                child: const Icon(
                                   Icons.account_balance,
                                   color: Colors.white,
-                                  size: 26,
+                                  size: 25,
                                 ),
                               ),
-                              SizedBox(width: 14),
+                              const SizedBox(width: 14),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -516,16 +526,15 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
                                         vertical: 3,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: Colors.green.shade50,
+                                        color: const Color(0xFF0F172A),
                                         borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: Colors.green.shade200),
                                       ),
                                       child: const Text(
                                         'QR Code Active',
                                         style: TextStyle(
                                           fontSize: 10,
                                           fontWeight: FontWeight.bold,
-                                          color: Colors.green,
+                                          color: Colors.white,
                                         ),
                                       ),
                                     ),

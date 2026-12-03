@@ -525,7 +525,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
         final customerId = originalId is int
             ? originalId
-            : int.parse(originalId.toString());
+            : (int.tryParse(originalId?.toString() ?? '') ?? 0);
 
         await db.updateCustomer(
           customerId,
@@ -606,7 +606,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     ValueChanged<String>? onChanged,
   }) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 15),
+      padding: const EdgeInsets.only(bottom: 16),
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
@@ -615,34 +615,47 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             ? TextCapitalization.characters
             : TextCapitalization.none,
         onChanged: onChanged,
+        style: const TextStyle(
+          fontSize: 14.5,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF0F172A),
+        ),
         decoration: InputDecoration(
           labelText: label,
+          labelStyle: const TextStyle(
+            fontSize: 13,
+            color: Color(0xFF64748B),
+            fontWeight: FontWeight.w500,
+          ),
           helperText: helperText,
+          helperStyle: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
           prefixIcon: Icon(
             icon,
-            color: Colors.red.shade700,
+            color: const Color(0xFF475569),
+            size: 20,
           ),
           suffix: suffix,
           suffixIcon: suffixIcon,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: const Color(0xFFF8FAFC),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide(
-              color: Colors.grey.shade300,
+            borderSide: const BorderSide(
+              color: Color(0xFFE2E8F0),
             ),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide(
-              color: Colors.grey.shade300,
+            borderSide: const BorderSide(
+              color: Color(0xFFE2E8F0),
             ),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: const BorderSide(
-              color: Color(0xFFB91C1C),
-              width: 1.5,
+              color: Color(0xFF00897B),
+              width: 1.8,
             ),
           ),
         ),
@@ -851,13 +864,18 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
-        title: Text(
-          editMode
-              ? 'Edit Customer'
-              : 'Add Customer',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              editMode ? 'Edit Customer Profile' : 'Add New Customer',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+            ),
+            const Text(
+              'PS Tax Consultancy • Client Master Setup',
+              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+            ),
+          ],
         ),
       ),
 
@@ -866,21 +884,13 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       // ======================================================
 
       body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          16,
-          18,
-          16,
-          30,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
         child: Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
             // =================================================
-            // HEADER CARD
+            // EXECUTIVE HEADER CARD
             // =================================================
-
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(18),
@@ -888,61 +898,76 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 gradient: const LinearGradient(
                   colors: [
                     Color(0xFF0F172A),
-                    Color(0xFF292929),
+                    Color(0xFF1E293B),
                   ],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
-                borderRadius:
-                    BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFF334155), width: 1.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.12),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
               child: Row(
                 children: [
-
                   Container(
                     width: 52,
                     height: 52,
+                    padding: const EdgeInsets.all(2.5),
                     decoration: BoxDecoration(
-                      color:
-                          const Color(0xFFB91C1C),
-                      borderRadius:
-                          BorderRadius.circular(15),
-                    ),
-                    child: Icon(
-                      editMode
-                          ? Icons.edit_outlined
-                          : Icons.person_add_alt_1_rounded,
                       color: Colors.white,
-                      size: 27,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFFE2E8F0),
+                        width: 1.2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.2),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: Image.asset(
+                        'assets/images/ps_tax_consultancy_logo.png',
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
-
                   const SizedBox(width: 14),
-
                   Expanded(
                     child: Column(
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          editMode
-                              ? 'Edit Customer Details'
-                              : 'Customer Details',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 19,
-                            fontWeight:
-                                FontWeight.bold,
-                          ),
+                        Row(
+                          children: [
+                            Text(
+                              editMode
+                                  ? 'Update Client Profile'
+                                  : 'Client Master Onboarding',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 5),
-                        Text(
-                          editMode
-                              ? 'Update customer information'
-                              : 'Add a new customer to your database',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
+                        const SizedBox(height: 3),
+                        const Text(
+                          'GSTIN auto-fetch, PAN verification & KYC setup',
+                          style: TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 11.5,
                           ),
                         ),
                       ],
@@ -955,46 +980,56 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             const SizedBox(height: 18),
 
             // =================================================
-            // GST AUTO-FILL & TAX SECTION
+            // GST AUTO-FILL & TAX SECTION CARD
             // =================================================
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.grey.shade300),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFB91C1C).withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(
-                          Icons.flash_on_rounded,
-                          color: Color(0xFFB91C1C),
-                          size: 18,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'GST Auto-Fetch (Quick Registration)',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF0F172A),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(
+                              Icons.verified_user_rounded,
+                              color: Color(0xFF0F172A),
+                              size: 18,
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'Tax Identification & GSTIN',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
                       ),
                       IconButton(
-                        tooltip: 'GST API Key Settings',
-                        icon: const Icon(Icons.key_rounded, size: 18, color: Colors.grey),
+                        tooltip: 'Configure GST API Key',
+                        icon: const Icon(Icons.vpn_key_rounded, size: 18, color: Color(0xFF64748B)),
                         onPressed: () {
                           final dummy = _gstDetails ??
                               GstLookupService.parseOffline(gstinController.text);
@@ -1005,45 +1040,56 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Enter customer GSTIN to automatically fetch Legal Name, PAN, and Address.',
-                    style: TextStyle(fontSize: 11.5, color: Colors.black54),
+                    'Enter 15-digit GSTIN to auto-fetch Business Name, PAN, and Registered Address.',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
+
                   inputField(
                     label: 'GSTIN (15 Digits)',
-                    icon: Icons.receipt_long_outlined,
+                    icon: Icons.receipt_long_rounded,
                     controller: gstinController,
                     textCapitalization: true,
                     suffixIcon: Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: gstinController.text.trim().length >= 15
-                          ? TextButton.icon(
-                              style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFFB91C1C),
-                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ? ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0F172A),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                               ),
                               onPressed: _isFetchingGst ? null : _fetchGstDetails,
                               icon: _isFetchingGst
                                   ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
+                                      width: 12,
+                                      height: 12,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        color: Color(0xFFB91C1C),
+                                        color: Colors.white,
                                       ),
                                     )
-                                  : const Icon(Icons.search_rounded, size: 18),
-                              label: Text(_isFetchingGst ? 'Fetching...' : 'Fetch'),
+                                  : const Icon(Icons.cloud_download_rounded, size: 14),
+                              label: Text(
+                                _isFetchingGst ? 'Fetching...' : 'Auto-Fetch',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
                             )
                           : null,
                     ),
                   ),
+
                   if (_gstDetails != null && _gstDetails!.gstin.length >= 15) ...[
                     _buildGstDetailsCard(),
                   ],
+
                   inputField(
                     label: 'PAN (Auto-filled from GSTIN)',
-                    icon: Icons.badge_outlined,
+                    icon: Icons.badge_rounded,
                     controller: panController,
                     textCapitalization: true,
                   ),
@@ -1051,243 +1097,311 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               ),
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
 
             // =================================================
-            // BASIC / CONTACT INFORMATION
+            // CLIENT MASTER CONTACT DETAILS CARD
             // =================================================
-            const Text(
-              'Customer & Contact Information',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            inputField(
-              label: 'Customer / Proprietor Name *',
-              icon: Icons.person_outline_rounded,
-              controller: nameController,
-            ),
-
-            inputField(
-              label: 'Business / Company Name',
-              icon: Icons.business_outlined,
-              controller: businessController,
-            ),
-
-            inputField(
-              label: 'Mobile Number *',
-              icon: Icons.phone_outlined,
-              controller: mobileController,
-              keyboardType: TextInputType.phone,
-            ),
-
-            inputField(
-              label: 'Email Address',
-              icon: Icons.email_outlined,
-              controller: emailController,
-              keyboardType: TextInputType.emailAddress,
-            ),
-
-            inputField(
-              label: 'Address',
-              icon: Icons.location_on_outlined,
-              controller: addressController,
-              maxLines: 3,
-            ),
-
-            const SizedBox(height: 8),
-
             Container(
-              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.grey.shade300),
-              ),
-              child: ListTile(
-                leading: const Icon(
-                  Icons.verified_user_outlined,
-                  color: Color(0xFFB91C1C),
-                ),
-                title: Text(
-                  _dscExpiryDate != null
-                      ? 'DSC Expiry: ${_dscExpiryDate!.day.toString().padLeft(2, '0')}-${_dscExpiryDate!.month.toString().padLeft(2, '0')}-${_dscExpiryDate!.year}'
-                      : 'DSC Expiry Date (Optional)',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: _dscExpiryDate != null
-                        ? const Color(0xFF0F172A)
-                        : Colors.grey.shade600,
-                    fontWeight: _dscExpiryDate != null
-                        ? FontWeight.w600
-                        : FontWeight.normal,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
                   ),
-                ),
-                subtitle: const Text(
-                  'Digital Signature Certificate renewal tracker',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-                trailing: _dscExpiryDate != null
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 20),
-                        onPressed: () => setState(() => _dscExpiryDate = null),
-                      )
-                    : const Icon(Icons.calendar_month, color: Colors.grey),
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _dscExpiryDate ?? DateTime.now(),
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2040),
-                    helpText: 'Select DSC Expiry Date',
-                  );
-                  if (!mounted) return;
-                  if (picked != null) {
-                    setState(() => _dscExpiryDate = picked);
-                  }
-                },
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E3A8A).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.contact_mail_rounded,
+                          color: Color(0xFF1E3A8A),
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Customer & Contact Information',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  inputField(
+                    label: 'Customer / Proprietor Name *',
+                    icon: Icons.person_rounded,
+                    controller: nameController,
+                  ),
+
+                  inputField(
+                    label: 'Business / Trade Name',
+                    icon: Icons.store_rounded,
+                    controller: businessController,
+                  ),
+
+                  inputField(
+                    label: 'Mobile Number *',
+                    icon: Icons.phone_android_rounded,
+                    controller: mobileController,
+                    keyboardType: TextInputType.phone,
+                  ),
+
+                  inputField(
+                    label: 'Email Address',
+                    icon: Icons.alternate_email_rounded,
+                    controller: emailController,
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+
+                  inputField(
+                    label: 'Office / Billing Address',
+                    icon: Icons.place_rounded,
+                    controller: addressController,
+                    maxLines: 3,
+                  ),
+                ],
               ),
             ),
 
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
 
-            // DATE OF BIRTH / BIRTHDAY TRACKER
+            // =================================================
+            // COMPLIANCE EXPIRIES & MILESTONES CARD
+            // =================================================
             Container(
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(15),
-                border: Border.all(color: Colors.grey.shade200),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
-              child: ListTile(
-                leading: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: Colors.pink.shade50,
-                    borderRadius: BorderRadius.circular(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD97706).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(
+                          Icons.event_note_rounded,
+                          color: Color(0xFFD97706),
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Compliance Milestones & Expiries',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
                   ),
-                  child: Icon(
-                    Icons.cake_rounded,
-                    color: Colors.pink.shade700,
-                    size: 22,
+                  const SizedBox(height: 14),
+
+                  // DSC Expiry Picker
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.security_rounded,
+                        color: Color(0xFF00897B),
+                        size: 22,
+                      ),
+                      title: Text(
+                        _dscExpiryDate != null
+                            ? 'DSC Expiry: ${_dscExpiryDate!.day.toString().padLeft(2, '0')}-${_dscExpiryDate!.month.toString().padLeft(2, '0')}-${_dscExpiryDate!.year}'
+                            : 'Digital Signature (DSC) Expiry Date',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: _dscExpiryDate != null
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFF64748B),
+                          fontWeight: _dscExpiryDate != null
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Automatic renewal tracker for tax filings',
+                        style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                      ),
+                      trailing: _dscExpiryDate != null
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 18),
+                              onPressed: () => setState(() => _dscExpiryDate = null),
+                            )
+                          : const Icon(Icons.calendar_month_rounded, color: Color(0xFF64748B)),
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _dscExpiryDate ?? DateTime.now(),
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2040),
+                          helpText: 'Select DSC Expiry Date',
+                        );
+                        if (!mounted) return;
+                        if (picked != null) {
+                          setState(() => _dscExpiryDate = picked);
+                        }
+                      },
+                    ),
                   ),
-                ),
-                title: Text(
-                  _dobDate != null
-                      ? 'Birthday: ${_dobDate!.day.toString().padLeft(2, '0')}-${_dobDate!.month.toString().padLeft(2, '0')}-${_dobDate!.year}'
-                      : 'Date of Birth / பிறந்த தேதி (Optional)',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: _dobDate != null
-                        ? const Color(0xFF0F172A)
-                        : Colors.grey.shade600,
-                    fontWeight: _dobDate != null
-                        ? FontWeight.w600
-                        : FontWeight.normal,
+
+                  const SizedBox(height: 12),
+
+                  // Date of Birth / Incorporation Picker
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.cake_rounded,
+                        color: Color(0xFFE11D48),
+                        size: 22,
+                      ),
+                      title: Text(
+                        _dobDate != null
+                            ? 'Birthday: ${_dobDate!.day.toString().padLeft(2, '0')}-${_dobDate!.month.toString().padLeft(2, '0')}-${_dobDate!.year}'
+                            : 'Date of Birth / Anniversary (Optional)',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: _dobDate != null
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFF64748B),
+                          fontWeight: _dobDate != null
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Used for annual client greeting posters',
+                        style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                      ),
+                      trailing: _dobDate != null
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 18),
+                              onPressed: () => setState(() => _dobDate = null),
+                            )
+                          : const Icon(Icons.calendar_month_rounded, color: Color(0xFF64748B)),
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _dobDate ?? DateTime(1990, 1, 1),
+                          firstDate: DateTime(1940),
+                          lastDate: DateTime.now(),
+                          helpText: 'Select Date of Birth',
+                        );
+                        if (!mounted) return;
+                        if (picked != null) {
+                          setState(() => _dobDate = picked);
+                        }
+                      },
+                    ),
                   ),
-                ),
-                subtitle: const Text(
-                  'Used for greeting cards and birthday wishes',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-                trailing: _dobDate != null
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 20),
-                        onPressed: () => setState(() => _dobDate = null),
-                      )
-                    : const Icon(Icons.calendar_month, color: Colors.grey),
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _dobDate ?? DateTime(1990, 1, 1),
-                    firstDate: DateTime(1940),
-                    lastDate: DateTime.now(),
-                    helpText: 'Select Date of Birth (பிறந்த தேதி)',
-                  );
-                  if (!mounted) return;
-                  if (picked != null) {
-                    setState(() => _dobDate = picked);
-                  }
-                },
+                ],
               ),
             ),
 
-            const SizedBox(height: 8),
+            const SizedBox(height: 24),
 
             // =================================================
-            // SAVE / UPDATE BUTTON
+            // EXECUTIVE SAVE / UPDATE BUTTON
             // =================================================
-
             SizedBox(
               width: double.infinity,
               height: 54,
               child: ElevatedButton.icon(
-                onPressed:
-                    isSaving ? null : saveCustomer,
+                onPressed: isSaving ? null : saveCustomer,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                      const Color(0xFFB91C1C),
-                  foregroundColor:
-                      Colors.white,
-                  disabledBackgroundColor:
-                      Colors.grey.shade400,
-                  shape:
-                      RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(15),
-                  ),
+                  backgroundColor: const Color(0xFF0F172A),
+                  foregroundColor: Colors.white,
                   elevation: 2,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: const BorderSide(
+                      color: Color(0xFF334155),
+                      width: 1.2,
+                    ),
+                  ),
                 ),
                 icon: isSaving
                     ? const SizedBox(
-                        width: 21,
-                        height: 21,
-                        child:
-                            CircularProgressIndicator(
-                          strokeWidth: 2.5,
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
                           color: Colors.white,
                         ),
                       )
                     : Icon(
-                        editMode
-                            ? Icons
-                                .save_as_rounded
-                            : Icons.save_rounded,
+                        editMode ? Icons.check_circle_rounded : Icons.how_to_reg_rounded,
+                        color: Colors.white,
                       ),
                 label: Text(
                   isSaving
                       ? editMode
-                          ? 'Updating...'
-                          : 'Saving...'
+                          ? 'Updating Client...'
+                          : 'Onboarding Client...'
                       : editMode
-                          ? 'Update Customer'
-                          : 'Save Customer',
+                          ? 'Update Client Profile'
+                          : 'Save & Onboard Client',
                   style: const TextStyle(
                     fontSize: 16,
-                    fontWeight:
-                        FontWeight.bold,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
                   ),
                 ),
               ),
             ),
 
-            const SizedBox(height: 14),
-
-            // =================================================
-            // REQUIRED FIELD NOTE
-            // =================================================
-
+            const SizedBox(height: 12),
             const Center(
               child: Text(
-                '* Required fields',
+                '🔒 Secured & Synced with PS Tax Cloud Database',
                 style: TextStyle(
-                  color: Colors.black45,
+                  color: Color(0xFF94A3B8),
                   fontSize: 11,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),

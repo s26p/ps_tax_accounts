@@ -1,4 +1,4 @@
-﻿
+
 import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 
@@ -75,7 +75,7 @@ class _DataManagementScreenState
 
   @override
   Widget build(BuildContext context) {
-    const primaryRed = Color(0xFFB91C1C);
+    const primaryRed = Color(0xFF0F172A);
     const darkBlack = Color(0xFF0F172A);
     const background = Color(0xFFF8FAFC);
 
@@ -140,7 +140,7 @@ class _DataManagementScreenState
                               title: 'Customers',
                               count: _customerCount,
                               icon: Icons.people_alt_outlined,
-                              color: Colors.blue,
+                              color: const Color(0xFF0F172A),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -149,7 +149,7 @@ class _DataManagementScreenState
                               title: 'Invoices',
                               count: _invoiceCount,
                               icon: Icons.receipt_long_outlined,
-                              color: primaryRed,
+                              color: const Color(0xFF0F172A),
                             ),
                           ),
                         ],
@@ -160,7 +160,7 @@ class _DataManagementScreenState
                         title: 'Payment Records',
                         count: _paymentCount,
                         icon: Icons.payments_outlined,
-                        color: Colors.green,
+                        color: const Color(0xFF0F172A),
                       ),
 
                       const SizedBox(height: 24),
@@ -171,19 +171,19 @@ class _DataManagementScreenState
                         title: 'Total Billing',
                         amount: _formatAmount(_totalBilling),
                         icon: Icons.account_balance_wallet_outlined,
-                        color: Colors.blue,
+                        color: const Color(0xFF0F172A),
                       ),
                       _buildAmountCard(
                         title: 'Total Paid',
                         amount: _formatAmount(_totalPaid),
                         icon: Icons.check_circle_outline,
-                        color: Colors.green,
+                        color: const Color(0xFF0F172A),
                       ),
                       _buildAmountCard(
                         title: 'Outstanding Amount',
                         amount: _formatAmount(_outstanding),
                         icon: Icons.pending_actions_outlined,
-                        color: Colors.orange,
+                        color: const Color(0xFF334155),
                       ),
 
                       const SizedBox(height: 20),

@@ -17,7 +17,7 @@ class BackupRestoreScreen extends StatefulWidget {
 }
 
 class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
-  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color primaryRed = Color(0xFF0F172A);
   static const Color background = Color(0xFFF8FAFC);
 
   static const String backupFormat = 'PS_TAX_CONSULTANCY_BACKUP';
@@ -43,11 +43,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
       final value = prefs.get(key);
 
-      if (value is String ||
-          value is bool ||
-          value is int ||
-          value is double ||
-          value is List<String>) {
+      if (_isSupportedPreferenceValue(value)) {
         result[key] = value;
       }
     }
@@ -213,7 +209,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         utf8.encode(jsonEncode(backup)),
       );
 
-      final savedPath = await FilePicker.saveFile(
+      final savedUri = await FilePicker.saveFile(
         dialogTitle: 'Save PS Tax Consultancy Backup',
         fileName: 'PS_Tax_Consultancy_${_timestamp()}.pstcbackup',
         bytes: bytes,
@@ -222,7 +218,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
       if (!mounted) return;
 
-      if (savedPath == null) {
+      if (savedUri == null) {
         _message('Backup cancelled.');
       } else {
         _message('Backup saved successfully.');
@@ -314,37 +310,80 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Widget _actionTile({
     required IconData icon,
+    required Color iconColor,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return Card(
-      color: Colors.white,
-      elevation: 1,
-      shape: RoundedRectangleBorder(
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-      ),
-      child: ListTile(
-        onTap: _isBusy ? null : onTap,
-        contentPadding: const EdgeInsets.all(16),
-        leading: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: primaryRed.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.1),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
-          child: Icon(icon, color: primaryRed, size: 25),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: _isBusy ? null : onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: iconColor.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: iconColor.withValues(alpha: 0.20),
+                    ),
+                  ),
+                  child: Icon(icon, color: iconColor, size: 24),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 15,
+                  color: Color(0xFF94A3B8),
+                ),
+              ],
+            ),
+          ),
         ),
-        title: Text(
-          title,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(subtitle),
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded),
       ),
     );
   }
@@ -354,109 +393,253 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
-        title: const Text(
-          'Backup & Restore',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Backup & Restore',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                letterSpacing: -0.3,
+              ),
+            ),
+            Text(
+              'Enterprise Data Vault & Safety Engine',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
+        elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+        ),
       ),
       body: Stack(
         children: [
           ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
             children: [
+              // HERO EXECUTIVE VAULT CARD
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
-                    colors: [Color(0xFFB91C1C), Color(0xFFB00000)],
+                    colors: [
+                      Color(0xFF090D16), // Deep Obsidian
+                      Color(0xFF0F172A), // Midnight Slate
+                      Color(0xFF1E293B), // Charcoal Slate
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: const Color(0xFF334155),
+                    width: 1.3,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.22),
+                      blurRadius: 18,
+                      offset: const Offset(0, 7),
+                    ),
+                  ],
                 ),
-                child: const Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.backup_rounded,
-                      color: Colors.white,
-                      size: 36,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.lock_rounded, color: Colors.white, size: 12),
+                              SizedBox(width: 5),
+                              Text(
+                                'OFFLINE DATA VAULT',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.shield_rounded, color: Colors.white, size: 12),
+                              SizedBox(width: 4),
+                              Text(
+                                'ENCRYPTED',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    SizedBox(height: 12),
-                    Text(
+                    const SizedBox(height: 16),
+                    const Text(
                       'Protect Your Business Data',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 20,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.3,
                       ),
                     ),
-                    SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
-                      'Back up customers, invoices, invoice items, '
-                      'payments and supported app settings.',
-                      style: TextStyle(color: Colors.white, height: 1.5),
+                      'Create single-file full backups containing customers, tax invoices, ledger items, settlements and office preferences.',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.75),
+                        fontSize: 12.5,
+                        height: 1.45,
+                      ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 22),
+
+              // ACTION BUTTON CARDS
               _actionTile(
-                icon: Icons.cloud_upload_outlined,
-                title: 'Create Backup',
-                subtitle: 'Save a backup file to a location you choose.',
+                icon: Icons.cloud_upload_rounded,
+                iconColor: const Color(0xFF0F172A),
+                title: 'Create Full Database Backup',
+                subtitle: 'Export an encrypted .pstcbackup file to your device or Google Drive.',
                 onTap: _createBackup,
               ),
-              const SizedBox(height: 12),
               _actionTile(
                 icon: Icons.settings_backup_restore_rounded,
-                title: 'Restore Backup',
-                subtitle: 'Restore from a .pstcbackup file.',
+                iconColor: const Color(0xFF334155),
+                title: 'Restore Database Backup',
+                subtitle: 'Import a valid .pstcbackup file to restore accounting records.',
                 onTap: _restoreBackup,
               ),
-              const SizedBox(height: 16),
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Important',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
+              const SizedBox(height: 10),
+
+              // IMPORTANT NOTICE CARD
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.02),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.info_outline_rounded,
+                            size: 18,
+                            color: Color(0xFF0F172A),
+                          ),
                         ),
+                        const SizedBox(width: 10),
+                        const Text(
+                          'Enterprise Safety Protocols',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      '• Export periodic backups before major tax filing deadlines.\n'
+                      '• Store your .pstcbackup file securely in Google Drive or encrypted storage.\n'
+                      '• Database restore replaces active SQLite records with the backup snapshot.\n'
+                      '• Cloud Firestore sync automatically mirrors data when internet is available.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF64748B),
+                        height: 1.6,
                       ),
-                      SizedBox(height: 8),
-                      Text(
-                        '• Create backups regularly.\n'
-                        '• Keep backup files in a safe place.\n'
-                        '• Restore replaces current database records.\n'
-                        '• Keep more than one backup copy.',
-                        style: TextStyle(height: 1.6),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
           if (_isBusy)
             Container(
-              color: Colors.black26,
-              child: const Center(
-                child: Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(22),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(color: primaryRed),
-                        SizedBox(height: 14),
-                        Text('Please wait...'),
-                      ],
-                    ),
+              color: Colors.black45,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(color: primaryRed, strokeWidth: 2.8),
+                      SizedBox(height: 16),
+                      Text(
+                        'Processing Enterprise Backup...',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

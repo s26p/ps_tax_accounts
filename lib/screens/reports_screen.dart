@@ -13,7 +13,7 @@ import '../database/database_helper.dart';
 import '../services/payment_reminder_service.dart';
 import '../utils/financial_year.dart';
 
-const Color _primaryRed = Color(0xFFB91C1C);
+const Color _primaryRed = Color(0xFF0F172A);
 const Color _darkBlack = Color(0xFF0F172A);
 const Color _background = Color(0xFFF8FAFC);
 const PdfColor _pdfRed = PdfColor.fromInt(0xFFB91C1C);
@@ -407,7 +407,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         );
       } else {
-        final savedPath = await FilePicker.saveFile(
+        final savedUri = await FilePicker.saveFile(
           dialogTitle: 'Save GSTR-1 Outward Supplies CSV / Excel',
           fileName: fileName,
           type: FileType.custom,
@@ -416,10 +416,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         );
 
         if (!mounted) return;
-        if (savedPath != null) {
+        if (savedUri != null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('GSTR-1 CSV saved to $savedPath'),
+              content: Text('GSTR-1 CSV saved successfully: $fileName'),
               backgroundColor: Colors.green,
             ),
           );
@@ -548,14 +548,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
         }
 
         rows.sort(
-          (a, b) => (b['outstanding'] as double)
-              .compareTo(a['outstanding'] as double),
+          (a, b) => ((b['outstanding'] as num?)?.toDouble() ?? 0.0)
+              .compareTo((a['outstanding'] as num?)?.toDouble() ?? 0.0),
         );
 
         return rows.map((row) {
+          final outVal = (row['outstanding'] as num?)?.toDouble() ?? 0.0;
           return [
             row['name'].toString(),
-            _pdfMoney(row['outstanding'] as double),
+            _pdfMoney(outVal),
           ];
         }).toList();
 
@@ -776,7 +777,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final bytes = await _generatePdfBytes();
       final fileName = _makeFileName();
 
-      final savedPath = await FilePicker.saveFile(
+      final savedUri = await FilePicker.saveFile(
         dialogTitle: 'Save PS Tax Consultancy Report',
         fileName: fileName,
         type: FileType.custom,
@@ -786,7 +787,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
       if (!mounted) return;
 
-      if (savedPath == null) {
+      if (savedUri == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('PDF save cancelled.'),
@@ -918,43 +919,132 @@ class _ReportsScreenState extends State<ReportsScreen> {
     IconData icon,
     Color color,
   ) {
-    return Card(
-      elevation: 1,
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            CircleAvatar(
-              backgroundColor: color.withValues(alpha: 0.12),
-              child: Icon(icon, color: color),
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF334155)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.20),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: Colors.black54,
-                      fontSize: 12,
-                    ),
+            child: Icon(icon, color: Colors.white, size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title.toUpperCase(),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.68),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _money(amount),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: color,
-                      fontSize: 16,
-                    ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _money(amount),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    fontSize: 19,
+                    letterSpacing: -0.3,
                   ),
-                ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _executiveMetricTile({
+    required String title,
+    required double amount,
+    required IconData icon,
+    required Color accentColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF334155)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.18),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, color: Colors.white, size: 16),
+          ),
+          const SizedBox(height: 9),
+          Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+              color: Colors.white.withValues(alpha: 0.68),
+            ),
+          ),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(amount),
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                letterSpacing: -0.3,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1383,13 +1473,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
 
     rows.sort(
-      (a, b) => (b['outstanding'] as double)
-          .compareTo(a['outstanding'] as double),
+      (a, b) => ((b['outstanding'] as num?)?.toDouble() ?? 0.0)
+          .compareTo((a['outstanding'] as num?)?.toDouble() ?? 0.0),
     );
 
     final total = rows.fold<double>(
       0,
-      (sum, row) => sum + (row['outstanding'] as double),
+      (sum, row) => sum + ((row['outstanding'] as num?)?.toDouble() ?? 0.0),
     );
 
     return Column(
@@ -1410,6 +1500,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ...rows.map((row) {
             final cust = row['customer'] as Map<String, dynamic>;
             final mobile = (cust['mobile'] ?? cust['phone'] ?? '').toString();
+            final outVal = (row['outstanding'] as num?)?.toDouble() ?? 0.0;
 
             return Card(
               color: Colors.white,
@@ -1430,7 +1521,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      _money(row['outstanding'] as double),
+                      _money(outVal),
                       style: const TextStyle(
                         color: _primaryRed,
                         fontWeight: FontWeight.bold,
@@ -1447,7 +1538,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         PaymentReminderService.showReminderSheet(
                           context,
                           customer: cust,
-                          pendingAmount: row['outstanding'] as double,
+                          pendingAmount: outVal,
                         );
                       },
                     ),
@@ -1509,208 +1600,399 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  _summaryCard(
-                    'Total Billing',
-                    _totalBilling,
-                    Icons.receipt_long,
-                    _primaryRed,
+                  // ==========================================
+                  // EXECUTIVE KPI ROW
+                  // ==========================================
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _executiveMetricTile(
+                          title: 'Total Billing',
+                          amount: _totalBilling,
+                          icon: Icons.receipt_long_rounded,
+                          accentColor: const Color(0xFF00897B),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _executiveMetricTile(
+                          title: 'Collected',
+                          amount: _totalCollected,
+                          icon: Icons.check_circle_rounded,
+                          accentColor: const Color(0xFF059669),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _executiveMetricTile(
+                          title: 'Outstanding',
+                          amount: _totalOutstanding,
+                          icon: Icons.pending_actions_rounded,
+                          accentColor: const Color(0xFFDC2626),
+                        ),
+                      ),
+                    ],
                   ),
-                  _summaryCard(
-                    'Total Collected',
-                    _totalCollected,
-                    Icons.payments,
-                    Colors.green,
-                  ),
-                  _summaryCard(
-                    'Outstanding',
-                    _totalOutstanding,
-                    Icons.pending_actions,
-                    Colors.orange,
-                  ),
-                  const SizedBox(height: 16),
-                  Card(
-                    color: Colors.white,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Select Report & Period',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          DropdownButtonFormField<String>(
-                            initialValue: _selectedFy,
-                            decoration: const InputDecoration(
-                              border: OutlineInputBorder(),
-                              labelText: 'Financial Year (FY)',
-                              prefixIcon: Icon(Icons.date_range_rounded),
-                            ),
-                            items: FinancialYear.options.map((fy) {
-                              return DropdownMenuItem(
-                                value: fy,
-                                child: Text(fy),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setState(() => _selectedFy = val);
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          DropdownButtonFormField<String>(
-                            initialValue: _selectedReport,
-                            decoration: const InputDecoration(
-                              border: OutlineInputBorder(),
-                              labelText: 'Report Type',
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                value: 'Monthly Billing',
-                                child: Text('Monthly Billing'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'GSTR-1 Outward Supplies',
-                                child:
-                                    Text('GSTR-1 Outward Supplies (GST Return)'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'Payment Collection',
-                                child: Text('Payment Collection'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'Customer-wise',
-                                child: Text('Customer-wise'),
-                              ),
-                              DropdownMenuItem(
-                                value: 'Outstanding',
-                                child: Text('Outstanding'),
-                              ),
-                            ],
-                            onChanged: (value) {
-                              if (value != null) {
-                                setState(() {
-                                  _selectedReport = value;
-                                });
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 12),
+                  const SizedBox(height: 14),
 
-                          if (_selectedReport == 'Monthly Billing' ||
-                              _selectedReport == 'GSTR-1 Outward Supplies')
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: _chooseMonth,
-                                icon: const Icon(Icons.calendar_month),
-                                label: Text(_monthLabel),
+                  // ==========================================
+                  // REPORT & PERIOD SELECTOR
+                  // ==========================================
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                          blurRadius: 12,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(
+                                Icons.analytics_rounded,
+                                color: Color(0xFF0F172A),
+                                size: 18,
                               ),
                             ),
-
-                          if (_selectedReport == 'Payment Collection') ...[
-                            const Text(
-                              'Payment Date Range',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _chooseFromDate,
-                                    icon: const Icon(Icons.date_range),
-                                    label: Text(
-                                      'From\n${_date(_fromDate)}',
-                                      textAlign: TextAlign.center,
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'STATUTORY & TAX FILINGS',
+                                    style: TextStyle(
+                                      color: Color(0xFF475569),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.8,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _chooseToDate,
-                                    icon: const Icon(Icons.event),
-                                    label: Text(
-                                      'To\n${_date(_toDate)}',
-                                      textAlign: TextAlign.center,
+                                  Text(
+                                    'Select Report & Assessment Period',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      color: Color(0xFF0F172A),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Selected: $_dateRangeLabel',
-                              style: const TextStyle(
-                                color: Colors.black54,
-                                fontSize: 12,
+                                ],
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 14),
 
-                          const SizedBox(height: 14),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton.icon(
-                              onPressed: _isExporting ? null : _savePdf,
-                              icon: const Icon(Icons.save_alt),
-                              label: const Text('Save PDF'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: _darkBlack,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 13,
+                        // Report Type Selector Chips
+                        const Text(
+                          'REPORT CATEGORY',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              'Monthly Billing',
+                              'GSTR-1 Outward Supplies',
+                              'Payment Collection',
+                              'Customer-wise',
+                              'Outstanding',
+                            ].map((rep) {
+                              final isSel = _selectedReport == rep;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  label: Text(
+                                    rep == 'GSTR-1 Outward Supplies'
+                                        ? 'GSTR-1 Return'
+                                        : rep,
+                                  ),
+                                  selected: isSel,
+                                  selectedColor: const Color(0xFF0F172A),
+                                  backgroundColor: const Color(0xFFF1F5F9),
+                                  side: BorderSide(
+                                    color: isSel
+                                        ? const Color(0xFF0F172A)
+                                        : const Color(0xFFCBD5E1),
+                                    width: isSel ? 1 : 0.8,
+                                  ),
+                                  labelStyle: TextStyle(
+                                    color: isSel
+                                        ? Colors.white
+                                        : const Color(0xFF334155),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11.5,
+                                  ),
+                                  onSelected: (_) {
+                                    setState(() => _selectedReport = rep);
+                                  },
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+
+                        const SizedBox(height: 14),
+
+                        // Financial Year Dropdown
+                        DropdownButtonFormField<String>(
+                          initialValue: _selectedFy,
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                            ),
+                            focusedBorder: const OutlineInputBorder(
+                              borderRadius: BorderRadius.all(Radius.circular(12)),
+                              borderSide: BorderSide(color: Color(0xFF0F172A), width: 1.5),
+                            ),
+                            labelText: 'Financial Year (FY)',
+                            prefixIcon: const Icon(Icons.date_range_rounded,
+                                color: Color(0xFF0F172A), size: 20),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                          ),
+                          items: FinancialYear.options.map((fy) {
+                            return DropdownMenuItem(
+                              value: fy,
+                              child: Text(
+                                fy,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton.icon(
-                              onPressed: _isExporting ? null : _sharePdf,
-                              icon: const Icon(Icons.share),
-                              label: const Text('Share PDF / WhatsApp'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.green.shade700,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 13,
-                                ),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _selectedFy = val);
+                            }
+                          },
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        if (_selectedReport == 'Monthly Billing' ||
+                            _selectedReport == 'GSTR-1 Outward Supplies')
+                          InkWell(
+                            onTap: _chooseMonth,
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
                               ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: _isExporting ? null : _exportPdf,
-                              icon: _isExporting
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.calendar_month_rounded,
+                                      color: Color(0xFF0F172A), size: 20),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Tax Month: $_monthLabel',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF0F172A),
                                       ),
-                                    )
-                                  : const Icon(Icons.print),
-                              label: Text(
-                                _isExporting
-                                    ? 'Preparing PDF...'
-                                    : 'Preview PDF / Print',
+                                    ),
+                                  ),
+                                  const Icon(Icons.arrow_drop_down,
+                                      color: Color(0xFF64748B)),
+                                ],
                               ),
+                            ),
+                          ),
+
+                        if (_selectedReport == 'Payment Collection') ...[
+                          const Text(
+                            'PAYMENT DATE RANGE',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _chooseFromDate,
+                                  style: OutlinedButton.styleFrom(
+                                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                  ),
+                                  icon: const Icon(Icons.date_range,
+                                      size: 16, color: Color(0xFF0F172A)),
+                                  label: Text(
+                                    'From\n${_date(_fromDate)}',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                        fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _chooseToDate,
+                                  style: OutlinedButton.styleFrom(
+                                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                  ),
+                                  icon: const Icon(Icons.event,
+                                      size: 16, color: Color(0xFF0F172A)),
+                                  label: Text(
+                                    'To\n${_date(_toDate)}',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                        fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Selected Range: $_dateRangeLabel',
+                            style: const TextStyle(
+                              color: Color(0xFF64748B),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ],
-                      ),
+
+                        const SizedBox(height: 16),
+
+                        // Export Actions Row
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: _isExporting ? null : _savePdf,
+                                  icon: const Icon(Icons.save_alt_rounded,
+                                      size: 18, color: Colors.white),
+                                  label: const Text(
+                                    'Save PDF',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F172A),
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      side: const BorderSide(
+                                          color: Color(0xFF334155), width: 0.8),
+                                    ),
+                                    elevation: 2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SizedBox(
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: _isExporting ? null : _sharePdf,
+                                  icon: const Icon(Icons.share_rounded, size: 18),
+                                  label: const Text(
+                                    'Share PDF',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF1E293B),
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    elevation: 2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: _isExporting ? null : _exportPdf,
+                            icon: _isExporting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  )
+                                : const Icon(Icons.print_rounded,
+                                    size: 18, color: Color(0xFF0F172A)),
+                            label: Text(
+                              _isExporting
+                                  ? 'Preparing PDF...'
+                                  : 'Preview PDF / Print',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Color(0xFF0F172A)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 12),

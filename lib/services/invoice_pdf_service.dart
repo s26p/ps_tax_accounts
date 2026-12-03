@@ -360,6 +360,13 @@ class InvoicePdfService {
       total = subtotal + cgst + sgst + igst;
     }
 
+    final paidAmount = toDouble(invoice['paid_amount']);
+    final paymentStatus = safeText(invoice['payment_status']).toUpperCase();
+    final isPaid = paymentStatus == 'PAID';
+    final payableAmount = isPaid
+        ? 0.0
+        : ((total - paidAmount) > 0 ? (total - paidAmount) : 0.0);
+
     final amountInWords = amountToWords(total.round());
 
     // ----------------------------------------------------------
@@ -547,7 +554,9 @@ class InvoicePdfService {
                     bankBranch: bankBranch,
                     swiftCode: swiftCode,
                     upiId: upiId,
-                    totalAmount: total,
+                    totalAmount: payableAmount,
+                    isPaid: isPaid,
+                    invoiceNumber: invoiceNumber,
                     businessName: businessName,
                     boldFont: boldFont,
                     regularFont: regularFont,
@@ -1101,6 +1110,31 @@ class InvoicePdfService {
   // ============================================================
   // WIRE REMITTANCE BOX (REAL USER BANK DETAILS)
   // ============================================================
+  /// Builds a valid UPI deep-link URI, omitting empty `am=` when amount <= 0.
+  static String buildUpiUri({
+    required String upiId,
+    required String businessName,
+    required double amount,
+    String? invoiceNumber,
+  }) {
+    final cleanUpi = upiId.trim();
+    if (cleanUpi.isEmpty) return '';
+
+    final payeeName =
+        businessName.trim().isNotEmpty ? businessName.trim() : 'PS Tax Consultancy';
+    final params = <String>[
+      'pa=${Uri.encodeComponent(cleanUpi)}',
+      'pn=${Uri.encodeComponent(payeeName)}',
+      if (amount > 0) 'am=${amount.toStringAsFixed(2)}',
+      'cu=INR',
+      if (invoiceNumber != null &&
+          invoiceNumber.trim().isNotEmpty &&
+          invoiceNumber.trim() != '-')
+        'tn=${Uri.encodeComponent('Invoice ${invoiceNumber.trim()}')}',
+    ];
+    return 'upi://pay?${params.join('&')}';
+  }
+
   static pw.Widget _buildWireRemittanceBox({
     required String accountTitle,
     required String bankName,
@@ -1110,6 +1144,8 @@ class InvoicePdfService {
     required String swiftCode,
     required String upiId,
     required double totalAmount,
+    bool isPaid = false,
+    String invoiceNumber = '',
     required String businessName,
     required pw.Font boldFont,
     required pw.Font regularFont,
@@ -1121,8 +1157,13 @@ class InvoicePdfService {
         bankBranch.isNotEmpty ||
         upiId.isNotEmpty;
 
-    final upiUri = upiId.isNotEmpty
-        ? 'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(businessName.isNotEmpty ? businessName : "PS Tax Consultancy")}&am=${totalAmount > 0 ? totalAmount.toStringAsFixed(2) : ""}&cu=INR'
+    final upiUri = (!isPaid && upiId.isNotEmpty)
+        ? buildUpiUri(
+            upiId: upiId,
+            businessName: businessName,
+            amount: totalAmount,
+            invoiceNumber: invoiceNumber,
+          )
         : '';
 
     return pw.Container(

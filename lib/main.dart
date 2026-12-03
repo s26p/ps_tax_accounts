@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -15,7 +16,7 @@ import 'widgets/app_lock_gate.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
@@ -31,7 +32,7 @@ Future<void> main() async {
   }
 
   // Sync active notification reminder schedules on mobile devices.
-  if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
+  if (!kIsWeb && !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
     try {
       await NotificationService.instance.syncAllPreferencesFromStorage(
         requestPermission: false,
@@ -68,9 +69,10 @@ class PSTaxAccountsApp extends StatelessWidget {
       title: 'PS Tax Consultancy',
       theme: ThemeData(
         useMaterial3: true,
+        fontFamily: 'NotoSans',
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFB91C1C),
-          primary: const Color(0xFFB91C1C),
+          seedColor: const Color(0xFF0F172A),
+          primary: const Color(0xFF0F172A),
           surface: Colors.white,
           brightness: Brightness.light,
         ),
@@ -95,9 +97,40 @@ class PSTaxAccountsApp extends StatelessWidget {
           ),
           color: Colors.white,
         ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.resolveWith((states) {
+            return Colors.white;
+          }),
+          trackColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return const Color(0xFF0F172A);
+            }
+            return const Color(0xFFCBD5E1);
+          }),
+          trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+          thumbIcon: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return const Icon(Icons.check, size: 12, color: Color(0xFF0F172A));
+            }
+            return null;
+          }),
+        ),
+        dividerTheme: const DividerThemeData(
+          color: Color(0xFFF1F5F9),
+          thickness: 1,
+          space: 1,
+        ),
+        floatingActionButtonTheme: FloatingActionButtonThemeData(
+          backgroundColor: const Color(0xFF0F172A),
+          foregroundColor: Colors.white,
+          elevation: 2,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFFB91C1C),
+            backgroundColor: const Color(0xFF0F172A),
             foregroundColor: Colors.white,
             elevation: 0,
             shape: RoundedRectangleBorder(
@@ -105,6 +138,69 @@ class PSTaxAccountsApp extends StatelessWidget {
             ),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: const Color(0xFF0F172A),
+            side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: const Color(0xFF0F172A),
+            textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF0F172A),
+          contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+        ),
+        chipTheme: ChipThemeData(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          side: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        checkboxTheme: CheckboxThemeData(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4),
+          ),
+          fillColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return const Color(0xFF0F172A);
+            }
+            return Colors.transparent;
+          }),
+        ),
+        radioTheme: RadioThemeData(
+          fillColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return const Color(0xFF0F172A);
+            }
+            return const Color(0xFF94A3B8);
+          }),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
@@ -120,7 +216,7 @@ class PSTaxAccountsApp extends StatelessWidget {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFB91C1C), width: 1.5),
+            borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
           ),
         ),
       ),
@@ -201,7 +297,11 @@ class PSTaxAccountsApp extends StatelessWidget {
                             SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
-                                onPressed: () {
+                                onPressed: () async {
+                                  final prefs = await SharedPreferences.getInstance();
+                                  await prefs.setBool('is_offline_mode', true);
+                                  await prefs.setBool('is_logged_in', true);
+                                  if (!context.mounted) return;
                                   Navigator.pushReplacement(
                                     context,
                                     MaterialPageRoute(

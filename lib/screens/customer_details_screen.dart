@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
 import '../services/customer_ledger_pdf_service.dart';
@@ -495,6 +496,7 @@ class _CustomerDetailsScreenState
     String title,
     String value, {
     bool hideIfEmpty = false,
+    Widget? trailing,
   }) {
     final clean = value.trim();
     if (clean.isEmpty && hideIfEmpty) {
@@ -552,6 +554,10 @@ class _CustomerDetailsScreenState
               ],
             ),
           ),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing,
+          ],
         ],
       ),
     );
@@ -1235,6 +1241,38 @@ class _CustomerDetailsScreenState
                       Icons.phone_outlined,
                       'Mobile',
                       mobile,
+                      trailing: mobile.trim().isNotEmpty
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.phone_rounded,
+                                      color: Color(0xFF10B981), size: 20),
+                                  tooltip: 'Call Customer',
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(6),
+                                  onPressed: () async {
+                                    final uri = Uri(scheme: 'tel', path: mobile.trim());
+                                    if (await canLaunchUrl(uri)) {
+                                      await launchUrl(uri);
+                                    }
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.chat_rounded,
+                                      color: Color(0xFF25D366), size: 20),
+                                  tooltip: 'WhatsApp Customer',
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(6),
+                                  onPressed: () async {
+                                    final phoneDigits = mobile.replaceAll(RegExp(r'\D'), '');
+                                    final waUrl = Uri.parse('https://wa.me/91$phoneDigits');
+                                    await launchUrl(waUrl, mode: LaunchMode.externalApplication);
+                                  },
+                                ),
+                              ],
+                            )
+                          : null,
                     ),
 
                     infoRow(
@@ -1242,6 +1280,21 @@ class _CustomerDetailsScreenState
                       'Email',
                       email,
                       hideIfEmpty: true,
+                      trailing: email.trim().isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.mail_rounded,
+                                  color: Color(0xFF2563EB), size: 20),
+                              tooltip: 'Send Email',
+                              constraints: const BoxConstraints(),
+                              padding: const EdgeInsets.all(6),
+                              onPressed: () async {
+                                final uri = Uri(scheme: 'mailto', path: email.trim());
+                                if (await canLaunchUrl(uri)) {
+                                  await launchUrl(uri);
+                                }
+                              },
+                            )
+                          : null,
                     ),
 
                     infoRow(

@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import '../services/invoice_pdf_service.dart';
 import '../services/payment_reminder_service.dart';
 import 'bank_details_screen.dart';
@@ -239,6 +240,7 @@ class _InvoiceDetailsScreenState
                                   notes: notesController.text.trim(),
                                   paymentDate: paymentDate,
                                 );
+                                FirestoreSyncService.instance.triggerBackgroundSync();
 
                                 final refreshed = await DatabaseHelper.instance
                                     .getInvoiceById(invId);
@@ -1173,7 +1175,7 @@ class _InvoiceDetailsScreenState
                       height: 52,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF16A34A),
+                          backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -1196,10 +1198,13 @@ class _InvoiceDetailsScreenState
                     SizedBox(
                       width: double.infinity,
                       height: 52,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0288D1),
-                          foregroundColor: Colors.white,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0F172A),
+                          side: const BorderSide(
+                            color: Color(0xFF0F172A),
+                            width: 1.3,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),

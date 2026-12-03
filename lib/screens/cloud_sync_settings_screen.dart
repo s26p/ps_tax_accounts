@@ -13,7 +13,7 @@ class CloudSyncSettingsScreen extends StatefulWidget {
 }
 
 class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
-  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
   static const Color background = Color(0xFFF8FAFC);
 
@@ -208,8 +208,8 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
     final busy = _checking || _syncing;
 
     final statusColor = _connected
-        ? Colors.green.shade700
-        : Colors.orange.shade800;
+        ? const Color(0xFF0F172A)
+        : const Color(0xFF475569);
 
     return Scaffold(
       backgroundColor: background,
@@ -240,13 +240,15 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [
-                    Color(0xFFB91C1C),
-                    Color(0xFFB00000),
+                    Color(0xFF090D16),
+                    Color(0xFF0F172A),
+                    Color(0xFF1E293B),
                   ],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: const Color(0xFF334155)),
               ),
               child: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,7 +293,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                 title: 'Signed-in Account',
                 value: _userAccount!,
                 subtitle: 'Data is synchronized securely under your organization.',
-                iconColor: Colors.blue.shade700,
+                iconColor: const Color(0xFF0F172A),
               ),
 
             _informationCard(
@@ -307,16 +309,16 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                       ? 'All local records are synchronized with cloud.'
                       : '$_pendingCount record(s) pending cloud upload.')
                   : 'Reading local sync queue...',
-              iconColor: _pendingCount == 0 ? Colors.green.shade700 : primaryRed,
+              iconColor: const Color(0xFF0F172A),
             ),
 
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: const Color(0xFFE8F5E9),
+                color: const Color(0xFFF1F5F9),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: const Color(0xFFC8E6C9),
+                  color: const Color(0xFFE2E8F0),
                 ),
               ),
               child: const Column(
@@ -326,14 +328,14 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                     children: [
                       Icon(
                         Icons.check_circle_outline_rounded,
-                        color: Colors.green,
+                        color: Color(0xFF0F172A),
                       ),
                       SizedBox(width: 8),
                       Text(
                         'Multi-User Sync Active',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF2E7D32),
+                          color: Color(0xFF0F172A),
                         ),
                       ),
                     ],
@@ -344,7 +346,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.45,
-                      color: Color(0xFF1B5E20),
+                      color: Color(0xFF334155),
                     ),
                   ),
                 ],

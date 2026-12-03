@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import 'add_payment_screen.dart';
 
 class PaymentManagementScreen extends StatefulWidget {
@@ -14,8 +15,11 @@ class PaymentManagementScreen extends StatefulWidget {
 class _PaymentManagementScreenState
     extends State<PaymentManagementScreen> {
   final DatabaseHelper db = DatabaseHelper.instance;
+  final TextEditingController _searchController = TextEditingController();
 
   List<Map<String, dynamic>> customers = [];
+  Map<int, Map<String, double>> accountSummaries = {};
+  String _selectedStatus = 'ALL';
 
   bool isLoading = true;
 
@@ -23,6 +27,28 @@ class _PaymentManagementScreenState
   void initState() {
     super.initState();
     loadCustomers();
+    _searchController.addListener(_onFilterChanged);
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onFilterChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onRemoteSync() {
+    if (mounted) {
+      loadCustomers();
+    }
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSync);
+    _searchController.removeListener(_onFilterChanged);
+    _searchController.dispose();
+    super.dispose();
   }
 
   // ============================================================
@@ -37,12 +63,18 @@ class _PaymentManagementScreenState
     }
 
     try {
-      final result = await db.getCustomers();
+      final results = await Future.wait([
+        db.getCustomers(),
+        db.getAllCustomerAccountSummaries(),
+      ]);
+      final customerList = results[0] as List<Map<String, dynamic>>;
+      final summaries = results[1] as Map<int, Map<String, double>>;
 
       if (!mounted) return;
 
       setState(() {
-        customers = result;
+        customers = customerList;
+        accountSummaries = summaries;
         isLoading = false;
       });
     } catch (e) {
@@ -59,6 +91,32 @@ class _PaymentManagementScreenState
     }
   }
 
+  List<Map<String, dynamic>> get _filteredCustomers {
+    final query = _searchController.text.trim().toLowerCase();
+
+    return customers.where((customer) {
+      final id = (customer['id'] as num?)?.toInt() ?? 0;
+      final summary = accountSummaries[id];
+      final totalInvoiced = summary?['invoiced'] ?? 0.0;
+      final totalPaid = summary?['paid'] ?? 0.0;
+      final status = statusText(totalInvoiced, totalPaid);
+
+      if (_selectedStatus != 'ALL' && status != _selectedStatus) {
+        return false;
+      }
+
+      if (query.isEmpty) return true;
+
+      final name = (customer['name'] ?? '').toString().toLowerCase();
+      final businessName = (customer['business_name'] ?? '').toString().toLowerCase();
+      final mobile = (customer['mobile'] ?? '').toString().toLowerCase();
+
+      return name.contains(query) ||
+          businessName.contains(query) ||
+          mobile.contains(query);
+    }).toList();
+  }
+
   // ============================================================
   // MONEY
   // ============================================================
@@ -68,47 +126,23 @@ class _PaymentManagementScreenState
   }
 
   // ============================================================
-  // TOTAL INVOICED
-  // ============================================================
-
-  Future<double> getTotalInvoiced(int customerId) async {
-    return await db.getCustomerTotalInvoiced(customerId);
-  }
-
-  // ============================================================
-  // TOTAL PAID
-  // ============================================================
-
-  Future<double> getTotalPaid(int customerId) async {
-    return await db.getCustomerTotalPaid(customerId);
-  }
-
-  // ============================================================
-  // OUTSTANDING
-  // ============================================================
-
-  Future<double> getOutstanding(int customerId) async {
-    return await db.getCustomerOutstanding(customerId);
-  }
-
-  // ============================================================
   // STATUS COLOR
   // ============================================================
 
   Color statusColor(double total, double paid) {
     if (total <= 0) {
-      return Colors.grey;
+      return const Color(0xFF64748B);
     }
 
     if (paid >= total) {
-      return Colors.green;
+      return const Color(0xFF0F172A);
     }
 
     if (paid > 0) {
-      return Colors.orange;
+      return const Color(0xFF334155);
     }
 
-    return Colors.red;
+    return const Color(0xFF0F172A);
   }
 
   // ============================================================
@@ -190,20 +224,190 @@ class _PaymentManagementScreenState
             )
           : customers.isEmpty
               ? _buildEmptyState()
-              : RefreshIndicator(
-                  onRefresh: loadCustomers,
-
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: customers.length,
-
-                    itemBuilder: (context, index) {
-                      return _buildCustomerCard(
-                        customers[index],
-                      );
-                    },
-                  ),
+              : Column(
+                  children: [
+                    _buildMncCollectionBanner(),
+                    _buildSearchAndFilters(),
+                    Expanded(
+                      child: _filteredCustomers.isEmpty
+                          ? Center(
+                              child: Text(
+                                'No matching customers found.',
+                                style: TextStyle(color: Colors.grey.shade600),
+                              ),
+                            )
+                          : RefreshIndicator(
+                              onRefresh: loadCustomers,
+                              child: ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                                itemCount: _filteredCustomers.length,
+                                itemBuilder: (context, index) {
+                                  return _buildCustomerCard(
+                                    _filteredCustomers[index],
+                                  );
+                                },
+                              ),
+                            ),
+                    ),
+                  ],
                 ),
+    );
+  }
+
+  Widget _buildMncCollectionBanner() {
+    double totalInvoicedAll = 0.0;
+    double totalPaidAll = 0.0;
+    double totalPendingAll = 0.0;
+    for (final s in accountSummaries.values) {
+      totalInvoicedAll += s['invoiced'] ?? 0.0;
+      totalPaidAll += s['paid'] ?? 0.0;
+      totalPendingAll += s['outstanding'] ?? 0.0;
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+          stops: [0.0, 0.58, 1.0],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: const Color(0xFF334155),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.20),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _bannerStat('BILLED', money(totalInvoicedAll), Colors.white),
+          ),
+          Container(width: 1, height: 30, color: Colors.white24),
+          Expanded(
+            child: _bannerStat(
+              'REALIZED',
+              money(totalPaidAll),
+              const Color(0xFFE2E8F0),
+            ),
+          ),
+          Container(width: 1, height: 30, color: Colors.white24),
+          Expanded(
+            child: _bannerStat(
+              'PENDING',
+              money(totalPendingAll),
+              const Color(0xFFCBD5E1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bannerStat(String label, String value, Color valueColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+              color: Colors.white.withValues(alpha: 0.70),
+            ),
+          ),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w900,
+                color: valueColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchAndFilters() {
+    const statuses = <String>[
+      'ALL',
+      'PENDING',
+      'PARTIALLY PAID',
+      'PAID',
+      'NO INVOICE',
+    ];
+
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      child: Column(
+        children: [
+          TextField(
+            controller: _searchController,
+            decoration: InputDecoration(
+              hintText: 'Search by customer, business, or mobile...',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _searchController.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () => _searchController.clear(),
+                    )
+                  : null,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 34,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: statuses.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final status = statuses[index];
+                final selected = _selectedStatus == status;
+                return ChoiceChip(
+                  label: Text(
+                    status,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  selected: selected,
+                  selectedColor: const Color(0xFF0F172A),
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  onSelected: (_) {
+                    setState(() => _selectedStatus = status);
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -226,59 +430,15 @@ class _PaymentManagementScreenState
     final String mobile =
         (customer['mobile'] ?? '').toString();
 
-    return FutureBuilder<List<double>>(
-      future: Future.wait([
-        getTotalInvoiced(customerId),
-        getTotalPaid(customerId),
-        getOutstanding(customerId),
-      ]),
+    final summary = accountSummaries[customerId];
+    final totalInvoiced = summary?['invoiced'] ?? 0.0;
+    final totalPaid = summary?['paid'] ?? 0.0;
+    final outstanding = summary?['outstanding'] ?? 0.0;
 
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return Card(
-            margin: const EdgeInsets.only(bottom: 14),
+    final color = statusColor(totalInvoiced, totalPaid);
+    final status = statusText(totalInvoiced, totalPaid);
 
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-
-              child: Row(
-                children: [
-                  const SizedBox(
-                    width: 22,
-                    height: 22,
-
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                    ),
-                  ),
-
-                  const SizedBox(width: 15),
-
-                  Expanded(
-                    child: Text(
-                      customerName,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        final totalInvoiced = snapshot.data![0];
-        final totalPaid = snapshot.data![1];
-        final outstanding = snapshot.data![2];
-
-        final color =
-            statusColor(totalInvoiced, totalPaid);
-
-        final status =
-            statusText(totalInvoiced, totalPaid);
-
-        return Card(
+    return Card(
           margin: const EdgeInsets.only(bottom: 14),
           elevation: 2,
 
@@ -305,15 +465,17 @@ class _PaymentManagementScreenState
                       height: 48,
 
                       decoration: BoxDecoration(
-                        color: const Color(0xFFB91C1C)
-                            .withValues(alpha: 0.10),
-
-                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF0F172A), Color(0xFF334155)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(14),
                       ),
 
                       child: const Icon(
                         Icons.person,
-                        color: Color(0xFFB91C1C),
+                        color: Colors.white,
                       ),
                     ),
 
@@ -426,8 +588,8 @@ class _PaymentManagementScreenState
                       child: _amountBox(
                         title: 'Invoiced',
                         amount: totalInvoiced,
-                        icon:
-                            Icons.receipt_long,
+                        icon: Icons.receipt_long,
+                        accentColor: const Color(0xFF2563EB),
                       ),
                     ),
 
@@ -437,8 +599,8 @@ class _PaymentManagementScreenState
                       child: _amountBox(
                         title: 'Paid',
                         amount: totalPaid,
-                        icon:
-                            Icons.check_circle,
+                        icon: Icons.check_circle,
+                        accentColor: const Color(0xFF059669),
                       ),
                     ),
 
@@ -449,6 +611,9 @@ class _PaymentManagementScreenState
                         title: 'Pending',
                         amount: outstanding,
                         icon: Icons.pending,
+                        accentColor: outstanding > 0
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF059669),
                       ),
                     ),
                   ],
@@ -485,16 +650,16 @@ class _PaymentManagementScreenState
                     style:
                         OutlinedButton.styleFrom(
                       foregroundColor:
-                          const Color(0xFFB91C1C),
+                          const Color(0xFF0F172A),
 
                       side: const BorderSide(
-                        color: Color(0xFFB91C1C),
+                        color: Color(0xFFCBD5E1),
                       ),
 
                       shape:
                           RoundedRectangleBorder(
                         borderRadius:
-                            BorderRadius.circular(10),
+                            BorderRadius.circular(12),
                       ),
                     ),
                   ),
@@ -503,8 +668,6 @@ class _PaymentManagementScreenState
             ),
           ),
         );
-      },
-    );
   }
 
   // ============================================================
@@ -515,43 +678,57 @@ class _PaymentManagementScreenState
     required String title,
     required double amount,
     required IconData icon,
+    Color accentColor = const Color(0xFF0F172A),
   }) {
     return Container(
       padding: const EdgeInsets.all(10),
-
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
+        gradient: const LinearGradient(
+          colors: [Colors.white, Color(0xFFF8FAFC)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFFE2E8F0),
+        ),
       ),
-
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            icon,
-            size: 18,
-            color: const Color(0xFF0F172A),
-          ),
-
-          const SizedBox(height: 6),
-
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 10,
-              color: Colors.grey,
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(
+              icon,
+              size: 16,
+              color: const Color(0xFF0F172A),
             ),
           ),
-
-          const SizedBox(height: 3),
-
+          const SizedBox(height: 6),
           Text(
-            money(amount),
+            title.toUpperCase(),
             style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+              color: Color(0xFF64748B),
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              money(amount),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
             ),
           ),
         ],
@@ -702,7 +879,7 @@ class _PaymentManagementScreenState
                     style:
                         ElevatedButton.styleFrom(
                       backgroundColor:
-                          const Color(0xFFB91C1C),
+                          const Color(0xFF0F172A),
 
                       foregroundColor:
                           Colors.white,
@@ -715,7 +892,7 @@ class _PaymentManagementScreenState
                       shape:
                           RoundedRectangleBorder(
                         borderRadius:
-                            BorderRadius.circular(10),
+                            BorderRadius.circular(12),
                       ),
                     ),
                   ),

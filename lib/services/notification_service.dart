@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -36,7 +37,7 @@ class NotificationService {
   // ------------------------------------------------------------
 
   Future<void> _initialize() async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid) return;
 
     if (_isInitialized) return;
 
@@ -84,7 +85,7 @@ class NotificationService {
   Future<bool> syncAllPreferencesFromStorage({
     bool requestPermission = false,
   }) async {
-    if (!Platform.isAndroid) return true;
+    if (kIsWeb || !Platform.isAndroid) return true;
 
     await _initialize();
 

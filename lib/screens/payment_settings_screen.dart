@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/mnc_toggle_switch.dart';
 
 class PaymentSettingsScreen extends StatefulWidget {
   const PaymentSettingsScreen({super.key});
@@ -11,7 +12,7 @@ class PaymentSettingsScreen extends StatefulWidget {
 
 class _PaymentSettingsScreenState
     extends State<PaymentSettingsScreen> {
-  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
   static const Color background = Color(0xFFF8FAFC);
 
@@ -286,73 +287,14 @@ class _PaymentSettingsScreenState
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(
-        bottom: 12,
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: Colors.grey.shade200,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(
-              alpha: 0.035,
-            ),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: SwitchListTile(
-        value: value,
-        onChanged: onChanged,
-        activeThumbColor: primaryRed,
-        contentPadding:
-            const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 7,
-        ),
-        secondary: Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: primaryRed.withValues(
-              alpha: 0.09,
-            ),
-            borderRadius:
-                BorderRadius.circular(14),
-          ),
-          child: Icon(
-            icon,
-            color: primaryRed,
-            size: 23,
-          ),
-        ),
-        title: Text(
-          title,
-          style: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.bold,
-            color: darkBlack,
-          ),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(
-            top: 4,
-          ),
-          child: Text(
-            subtitle,
-            style: const TextStyle(
-              fontSize: 11,
-              color: Colors.black54,
-            ),
-          ),
-        ),
-      ),
+    return MncSwitchTile(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      value: value,
+      onChanged: onChanged,
+      iconColor: primaryRed,
+      badgeText: value ? 'ACTIVE' : 'OFF',
     );
   }
 
@@ -448,22 +390,22 @@ class _PaymentSettingsScreenState
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.blue.shade50,
+        color: const Color(0xFFF1F5F9),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: Colors.blue.shade200,
+          color: const Color(0xFFE2E8F0),
         ),
       ),
-      child: Row(
+      child: const Row(
         crossAxisAlignment:
             CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.info_outline_rounded,
-            color: Colors.blue.shade700,
+            color: Color(0xFF0F172A),
           ),
-          const SizedBox(width: 12),
-          const Expanded(
+          SizedBox(width: 12),
+          Expanded(
             child: Text(
               'Payment Settings controls the payment methods available '
               'for customer payment records. The selected default method '

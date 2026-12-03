@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/mnc_toggle_switch.dart';
 
 class TermsConditionsSettingsScreen extends StatefulWidget {
   const TermsConditionsSettingsScreen({super.key});
@@ -116,7 +117,7 @@ class _TermsConditionsSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
-    const primaryRed = Color(0xFFB91C1C);
+    const primaryRed = Color(0xFF0F172A);
     const darkBlack = Color(0xFF0F172A);
     const background = Color(0xFFF8FAFC);
 
@@ -174,19 +175,12 @@ class _TermsConditionsSettingsScreenState
                             ),
                           ),
                           const SizedBox(height: 16),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            activeThumbColor: primaryRed,
-                            title: const Text(
-                              'Show Terms on Invoice',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: const Text(
-                              'Display terms & conditions on the invoice PDF',
-                            ),
+                          MncSwitchTile(
+                            icon: Icons.article_outlined,
+                            title: 'Show Terms on Invoice',
+                            subtitle: 'Display terms & conditions on the invoice PDF',
                             value: _includeTermsInInvoice,
+                            badgeText: _includeTermsInInvoice ? 'SHOWN' : 'HIDDEN',
                             onChanged: (value) {
                               setState(() {
                                 _includeTermsInInvoice = value;

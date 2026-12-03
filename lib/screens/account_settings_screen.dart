@@ -11,7 +11,7 @@ class AccountSettingsScreen extends StatefulWidget {
 
 class _AccountSettingsScreenState
     extends State<AccountSettingsScreen> {
-  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
   static const Color background = Color(0xFFF8FAFC);
 

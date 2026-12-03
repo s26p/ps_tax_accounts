@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../utils/financial_year.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
@@ -232,7 +236,7 @@ class DatabaseHelper {
     });
   }
 
-  // Ensure extended business fields exist (dsc_expiry_date in customers, prepared_by in invoices).
+  // Ensure extended business fields exist (dsc_expiry_date, dob in customers; prepared_by in invoices).
   Future<void> _ensureExtendedBusinessColumns(Database db) async {
     try {
       final customerInfo = await db.rawQuery('PRAGMA table_info(customers)');
@@ -242,6 +246,9 @@ class DatabaseHelper {
           .toSet();
       if (!customerCols.contains('dsc_expiry_date')) {
         await db.execute('ALTER TABLE customers ADD COLUMN dsc_expiry_date TEXT');
+      }
+      if (!customerCols.contains('dob')) {
+        await db.execute('ALTER TABLE customers ADD COLUMN dob TEXT');
       }
 
       final invoiceInfo = await db.rawQuery('PRAGMA table_info(invoices)');
@@ -306,7 +313,7 @@ class DatabaseHelper {
         rows = await db.rawQuery(
           '''
           SELECT name, business_name, mobile, email, address, gstin, pan,
-                 dsc_expiry_date, created_at, updated_at, version
+                 dsc_expiry_date, dob, created_at, updated_at, version
           FROM customers
           WHERE id = ? AND sync_id = ?
           LIMIT 1
@@ -419,7 +426,7 @@ class DatabaseHelper {
           WHERE entity_type = '$table';
         ''');
 
-        final inserted = await db.rawInsert('''
+        final int inserted = await db.rawInsert('''
           INSERT OR IGNORE INTO sync_queue (
             entity_type, local_id, sync_id, operation,
             record_version, created_at, attempts
@@ -588,6 +595,7 @@ class DatabaseHelper {
       'gstin': remote['gstin']?.toString(),
       'pan': remote['pan']?.toString(),
       'dsc_expiry_date': remote['dsc_expiry_date']?.toString(),
+      'dob': remote['dob']?.toString(),
       'sync_id': syncId,
       'version': remoteVersion,
       'sync_status': 'synced',
@@ -1195,13 +1203,36 @@ class DatabaseHelper {
   // INITIALIZE DATABASE
   // ============================================================
 
+  Future<String> _resolveDatabaseDirectory() async {
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      try {
+        final supportDir = await getApplicationSupportDirectory();
+        if (!await supportDir.exists()) {
+          await supportDir.create(recursive: true);
+        }
+        final targetDb = File(join(supportDir.path, 'ps_tax_accounts.db'));
+        if (!await targetDb.exists()) {
+          final legacyDir = await getDatabasesPath();
+          final legacyDb = File(join(legacyDir, 'ps_tax_accounts.db'));
+          if (await legacyDb.exists()) {
+            await legacyDb.copy(targetDb.path);
+          }
+        }
+        return supportDir.path;
+      } catch (_) {
+        // Fallback to default FFI databases directory if support dir unavailable.
+      }
+    }
+    return await getDatabasesPath();
+  }
+
   Future<Database> _initDatabase() async {
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
 
-    final databasePath = await getDatabasesPath();
+    final databasePath = await _resolveDatabaseDirectory();
 
     final dbPath = join(databasePath, 'ps_tax_accounts.db');
 
@@ -1228,7 +1259,8 @@ class DatabaseHelper {
             email TEXT,
             address TEXT,
             gstin TEXT,
-            pan TEXT
+            pan TEXT,
+            dsc_expiry_date TEXT
           )
         ''');
 
@@ -1256,7 +1288,8 @@ class DatabaseHelper {
             payment_status TEXT NOT NULL DEFAULT 'PENDING',
             paid_amount REAL NOT NULL DEFAULT 0,
             payment_date TEXT,
-            payment_mode TEXT
+            payment_mode TEXT,
+            prepared_by TEXT
           )
         ''');
 
@@ -1703,7 +1736,9 @@ class DatabaseHelper {
       );
 
       for (final invoice in invoices) {
-        final invoiceId = invoice['id'] as int;
+        final invoiceId = (invoice['id'] as num?)?.toInt() ??
+            int.tryParse(invoice['id']?.toString() ?? '') ??
+            0;
 
         await txn.delete(
           'invoice_items',
@@ -2029,6 +2064,31 @@ class DatabaseHelper {
           ],
         );
       }
+
+      final payResult = await txn.rawQuery(
+        'SELECT COALESCE(SUM(amount), 0.0) as total_paid FROM payments WHERE invoice_id = ?',
+        [invoiceId],
+      );
+      final actualPaid =
+          (payResult.first['total_paid'] as num?)?.toDouble() ?? 0.0;
+      final invoiceTotal = (invoice['total'] as num?)?.toDouble() ?? 0.0;
+      String newStatus = 'PENDING';
+      if (actualPaid >= invoiceTotal - 0.001 && invoiceTotal > 0) {
+        newStatus = 'PAID';
+      } else if (actualPaid > 0) {
+        newStatus = 'PARTIAL';
+      }
+      await txn.update(
+        'invoices',
+        {
+          'paid_amount': actualPaid > invoiceTotal ? invoiceTotal : actualPaid,
+          'payment_status': newStatus,
+          'sync_status': 'pending',
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+      );
 
       return invoiceId;
     });
@@ -2356,6 +2416,107 @@ class DatabaseHelper {
     return (result.first['due'] as num).toDouble();
   }
 
+  /// Returns a map of customerId -> {'invoiced': double, 'paid': double, 'outstanding': double}
+  /// in two grouped SQL queries instead of N+1 per-customer queries.
+  Future<Map<int, Map<String, double>>> getAllCustomerAccountSummaries() async {
+    final db = await database;
+
+    final invoiceRows = await db.rawQuery('''
+      SELECT customer_id,
+             COALESCE(SUM(total), 0) AS total_invoiced,
+             COALESCE(SUM(
+               CASE
+                 WHEN UPPER(COALESCE(payment_status, '')) = 'PAID' THEN 0
+                 ELSE MAX(0, total - COALESCE(paid_amount, 0))
+               END
+             ), 0) AS outstanding
+      FROM invoices
+      WHERE customer_id IS NOT NULL
+      GROUP BY customer_id
+    ''');
+
+    final paymentRows = await db.rawQuery('''
+      SELECT customer_id,
+             COALESCE(SUM(amount), 0) AS total_paid
+      FROM payments
+      WHERE customer_id IS NOT NULL
+      GROUP BY customer_id
+    ''');
+
+    final summaries = <int, Map<String, double>>{};
+
+    for (final row in invoiceRows) {
+      final customerId = (row['customer_id'] as num?)?.toInt() ?? 0;
+      if (customerId <= 0) continue;
+      summaries[customerId] = {
+        'invoiced': (row['total_invoiced'] as num?)?.toDouble() ?? 0.0,
+        'paid': 0.0,
+        'outstanding': (row['outstanding'] as num?)?.toDouble() ?? 0.0,
+      };
+    }
+
+    for (final row in paymentRows) {
+      final customerId = (row['customer_id'] as num?)?.toInt() ?? 0;
+      if (customerId <= 0) continue;
+      final existing = summaries.putIfAbsent(
+        customerId,
+        () => {'invoiced': 0.0, 'paid': 0.0, 'outstanding': 0.0},
+      );
+      existing['paid'] = (row['total_paid'] as num?)?.toDouble() ?? 0.0;
+    }
+
+    return summaries;
+  }
+
+  /// Computes dashboard totals ('billing', 'paid', 'outstanding') for either
+  /// All Time (direct SQL aggregates) or a specific Financial Year (lightweight
+  /// column-only queries).
+  Future<Map<String, double>> getDashboardTotals({String? fyLabel}) async {
+    if (fyLabel == null || fyLabel == FinancialYear.allTime) {
+      final results = await Future.wait([
+        getTotalInvoiceAmount(),
+        getTotalPaidAmount(),
+        getTotalOutstandingAmount(),
+      ]);
+      return {
+        'billing': results[0],
+        'paid': results[1],
+        'outstanding': results[2],
+      };
+    }
+
+    final db = await database;
+    final invRows = await db.query(
+      'invoices',
+      columns: ['invoice_date', 'total'],
+    );
+    final payRows = await db.query(
+      'payments',
+      columns: ['payment_date', 'amount'],
+    );
+
+    double billing = 0.0;
+    for (final row in invRows) {
+      if (FinancialYear.matches(row['invoice_date'], fyLabel)) {
+        billing += (row['total'] as num?)?.toDouble() ?? 0.0;
+      }
+    }
+
+    double paid = 0.0;
+    for (final row in payRows) {
+      if (FinancialYear.matches(row['payment_date'], fyLabel)) {
+        paid += (row['amount'] as num?)?.toDouble() ?? 0.0;
+      }
+    }
+
+    final outstanding = (billing - paid) < 0 ? 0.0 : (billing - paid);
+    return {
+      'billing': billing,
+      'paid': paid,
+      'outstanding': outstanding,
+    };
+  }
+
   Future<List<Map<String, dynamic>>> getAllPayments() async {
     final db = await database;
 
@@ -2365,7 +2526,67 @@ class DatabaseHelper {
   Future<int> deletePayment(int paymentId) async {
     final db = await database;
 
-    return await db.delete('payments', where: 'id = ?', whereArgs: [paymentId]);
+    return await db.transaction<int>((txn) async {
+      // 1. Fetch the payment record before deletion
+      final payments = await txn.query(
+        'payments',
+        where: 'id = ?',
+        whereArgs: [paymentId],
+        limit: 1,
+      );
+
+      if (payments.isEmpty) return 0;
+
+      final payment = payments.first;
+      final invoiceId = (payment['invoice_id'] as num?)?.toInt();
+      final nowIso = DateTime.now().toIso8601String();
+
+      // 2. Delete the payment
+      final count = await txn.delete(
+        'payments',
+        where: 'id = ?',
+        whereArgs: [paymentId],
+      );
+
+      // 3. If this payment was allocated to an invoice, recalculate invoice paid_amount & status
+      if (invoiceId != null && invoiceId > 0) {
+        final invList = await txn.query(
+          'invoices',
+          where: 'id = ?',
+          whereArgs: [invoiceId],
+          limit: 1,
+        );
+
+        if (invList.isNotEmpty) {
+          final inv = invList.first;
+          final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+
+          final remPaidRes = await txn.rawQuery(
+            'SELECT SUM(amount) as paid FROM payments WHERE invoice_id = ?',
+            [invoiceId],
+          );
+
+          final newPaid = (remPaidRes.first['paid'] as num?)?.toDouble() ?? 0.0;
+          final newStatus = (newPaid >= total - 0.009 && total > 0)
+              ? 'PAID'
+              : (newPaid > 0 ? 'PARTIAL' : 'PENDING');
+
+          await txn.update(
+            'invoices',
+            {
+              'paid_amount': newPaid,
+              'payment_status': newStatus,
+              'sync_status': 'pending',
+              'updated_at': nowIso,
+            },
+            where: 'id = ?',
+            whereArgs: [invoiceId],
+          );
+        }
+      }
+
+      return count;
+    });
   }
 
   // ============================================================
@@ -2602,7 +2823,8 @@ class DatabaseHelper {
     }
 
     expiring.sort((a, b) =>
-        (a['days_remaining'] as int).compareTo(b['days_remaining'] as int));
+        ((a['days_remaining'] as num?)?.toInt() ?? 0)
+            .compareTo((b['days_remaining'] as num?)?.toInt() ?? 0));
     return expiring;
   }
 
@@ -2659,7 +2881,8 @@ class DatabaseHelper {
 
     double running = 0.0;
     for (final tx in transactions) {
-      running += (tx['debit'] as double) - (tx['credit'] as double);
+      running += ((tx['debit'] as num?)?.toDouble() ?? 0.0) -
+          ((tx['credit'] as num?)?.toDouble() ?? 0.0);
       tx['running_balance'] = running;
     }
 
@@ -2912,7 +3135,7 @@ class DatabaseHelper {
       throw Exception('Invalid SQLite backup file.');
     }
 
-    final directory = await getDatabasesPath();
+    final directory = await _resolveDatabaseDirectory();
     final dbPath = join(directory, 'ps_tax_accounts.db');
     final stagedPath = join(directory, 'restore_staged.db');
     final validationPath = join(directory, 'restore_validation.db');

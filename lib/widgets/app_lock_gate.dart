@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -118,7 +119,7 @@ class _AppLockGateState extends State<AppLockGate>
       if (!mounted) return;
 
       if (!supported) {
-        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        if (kIsWeb || Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
           setState(() {
             _isLocked = false;
             _isAuthenticating = false;

@@ -26,9 +26,12 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static const Color primaryRed = Color(0xFFB91C1C);
-  static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
+  // Monochrome MNC Executive Palette
+  static const Color primaryRed = Color(0xFF0F172A); // Obsidian Midnight
+  static const Color darkSlate = Color(0xFF0F172A); // Midnight Slate
+  static const Color background = Color(0xFFF8FAFC); // Clean Canvas
+  static const Color cardBorder = Color(0xFFE2E8F0); // Subtle Micro-border
+  static const Color goldAccent = Color(0xFFE2E8F0); // Platinum Silver Accent
 
   String businessName = 'PS Tax Consultancy';
   String ownerName = '';
@@ -55,25 +58,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         businessName =
             preferences.getString('business_name') ?? 'PS Tax Consultancy';
-        ownerName = preferences.getString('owner_name') ?? '';
-        mobile =
-            preferences.getString('business_mobile') ??
+        ownerName = preferences.getString('owner_name') ?? 'Tax Consultant';
+        mobile = preferences.getString('business_mobile') ??
             preferences.getString('mobile') ??
-            '';
-        email =
-            preferences.getString('business_email') ??
+            '7339533148';
+        email = preferences.getString('business_email') ??
             preferences.getString('email') ??
-            '';
-        address =
-            preferences.getString('business_address') ??
+            'pstaxconsultancyoffice@gmail.com';
+        address = preferences.getString('business_address') ??
             preferences.getString('address') ??
-            '';
-        gstin =
-            preferences.getString('business_gstin') ??
+            'V.V complex, Sendurai 621714';
+        gstin = preferences.getString('business_gstin') ??
             preferences.getString('gstin') ??
             '';
-        pan =
-            preferences.getString('business_pan') ??
+        pan = preferences.getString('business_pan') ??
             preferences.getString('pan') ??
             '';
         isLoading = false;
@@ -89,7 +87,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context,
       MaterialPageRoute(builder: (_) => const AccountSettingsScreen()),
     );
-
     if (!mounted) return;
     await _loadBusinessDetails();
   }
@@ -99,7 +96,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context,
       MaterialPageRoute(builder: (_) => const BusinessProfileScreen()),
     );
-
     if (!mounted) return;
     await _loadBusinessDetails();
   }
@@ -178,24 +174,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text(
-          'Logout',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.logout_rounded, color: primaryRed, size: 24),
+            SizedBox(width: 10),
+            Text(
+              'Sign Out Session',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+            ),
+          ],
         ),
-        content: const Text('Are you sure you want to logout?'),
+        content: const Text(
+          'Are you sure you want to sign out from this device? Local records remain safely backed up.',
+          style: TextStyle(fontSize: 13.5, height: 1.4),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('CANCEL'),
+            child: const Text('CANCEL', style: TextStyle(color: Colors.grey)),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: primaryRed,
               foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             ),
-            child: const Text('LOGOUT'),
+            child: const Text('SIGN OUT', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -208,16 +217,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FirestoreSyncService.instance.cancelListeners();
       } catch (_) {}
 
-      // Sign out from Firebase account
       await FirebaseAuth.instance.signOut();
 
-      // Update local login state
       final preferences = await SharedPreferences.getInstance();
       await preferences.setBool('is_logged_in', false);
 
       if (!mounted) return;
 
-      // Navigate to Login screen and clear stack
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -225,12 +231,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Failed to logout: $error',
-          ),
+          content: Text('Failed to logout: $error'),
           backgroundColor: primaryRed,
         ),
       );
@@ -240,96 +243,313 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showAbout() {
     showAboutDialog(
       context: context,
-      applicationName: 'PS Tax Consultancy',
-      applicationVersion: '1.0.0',
+      applicationName: 'PS Tax Consultancy Enterprise ERP',
+      applicationVersion: '1.0.0 (Enterprise Edition)',
       applicationIcon: Container(
-        width: 48,
-        height: 48,
+        width: 52,
+        height: 52,
         decoration: BoxDecoration(
-          color: primaryRed,
+          color: const Color(0xFF1E293B),
           borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: goldAccent.withValues(alpha: 0.65), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.25),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
-        child: const Icon(Icons.receipt_long_rounded, color: Colors.white),
+        clipBehavior: Clip.antiAlias,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.asset(
+            'assets/images/logo.png',
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) => const Icon(
+              Icons.account_balance_rounded,
+              color: goldAccent,
+              size: 32,
+            ),
+          ),
+        ),
       ),
       children: const [
-        Text('GST • TAX • ACCOUNTS'),
+        Text(
+          'MNC Standard Corporate Tax Advisory & Chartered Accounts Platform.',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        ),
         SizedBox(height: 8),
         Text(
-          'PS Tax Consultancy helps manage customers, invoices, '
-          'payments and tax-related business activities.',
+          'Integrated Invoicing, GSTR-1 Compliance, Digital Signatures (DSC), '
+          'Festival Greetings Studio, and Real-Time Cloud Synchronization.',
+          style: TextStyle(fontSize: 12, color: Colors.black87),
+        ),
+        SizedBox(height: 12),
+        Text(
+          '• Office: V.V complex, Udayarpalayam Main Road, Sendurai 621714\n'
+          '• Support Phone: +91 7339533148\n'
+          '• Portal: www.pstaxconsultancy.org',
+          style: TextStyle(fontSize: 11, color: Colors.black54, height: 1.5),
         ),
       ],
     );
   }
 
-  Widget _businessHeader() {
-    final displayName = businessName.trim().isEmpty
-        ? 'PS Tax Consultancy'
-        : businessName.trim();
+  // ============================================================
+  // MNC EXECUTIVE PROFILE BANNER
+  // ============================================================
+  Widget _buildMncExecutiveProfileCard() {
+    final displayName =
+        businessName.trim().isEmpty ? 'PS Tax Consultancy' : businessName.trim();
+    final effectiveOwner =
+        ownerName.trim().isEmpty ? 'Tax Consultant & Advisor' : ownerName.trim();
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 22),
-      padding: const EdgeInsets.all(20),
+      margin: const EdgeInsets.only(bottom: 24),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFFB91C1C), Color(0xFFB00000)],
+          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFF334155), width: 1.2),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 16,
-            offset: const Offset(0, 7),
+            color: darkSlate.withValues(alpha: 0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: Row(
+      child: Stack(
         children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.16),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.settings_rounded,
-              color: Colors.white,
-              size: 32,
+          // Background subtle watermarked logo icon
+          Positioned(
+            right: -15,
+            bottom: -20,
+            child: Opacity(
+              opacity: 0.05,
+              child: const Icon(
+                Icons.account_balance_rounded,
+                size: 150,
+                color: Colors.white,
+              ),
             ),
           ),
-          const SizedBox(width: 16),
-          Expanded(
+          Padding(
+            padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'SETTINGS',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.2,
-                  ),
+                // Top Badge Row
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: primaryRed.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: primaryRed.withValues(alpha: 0.6),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.verified_rounded, color: goldAccent, size: 13),
+                          SizedBox(width: 5),
+                          Text(
+                            'ENTERPRISE ERP PROFILE',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    ValueListenableBuilder<SyncState>(
+                      valueListenable: FirestoreSyncService.instance.stateNotifier,
+                      builder: (context, syncState, _) {
+                        final isSyncing = syncState == SyncState.syncing;
+                        final isError = syncState == SyncState.error;
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: isError
+                                  ? Colors.orange.withValues(alpha: 0.4)
+                                  : Colors.green.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: isSyncing
+                                      ? Colors.blueAccent
+                                      : (isError ? Colors.orangeAccent : const Color(0xFF10B981)),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                isSyncing
+                                    ? 'Syncing...'
+                                    : (isError ? 'Cloud Offline' : 'Cloud Online'),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  displayName,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
+                const SizedBox(height: 16),
+
+                // Main Identity Row
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    // Official Logo Tile
+                    Container(
+                      width: 62,
+                      height: 62,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E293B),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: goldAccent, width: 1.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.asset(
+                          'assets/images/logo.png',
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) => const Icon(
+                            Icons.business_center_rounded,
+                            color: goldAccent,
+                            size: 32,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 15),
+
+                    // Titles
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            effectiveOwner,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: goldAccent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'GST • Income Tax • Audit • Corporate Accounts',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.65),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Manage your application preferences',
-                  style: TextStyle(color: Colors.white70, fontSize: 11),
+
+                const SizedBox(height: 16),
+                const Divider(color: Color(0xFF334155), height: 1),
+                const SizedBox(height: 14),
+
+                // Contact & Reg Metadata Chips
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  children: [
+                    if (mobile.isNotEmpty)
+                      _profileMetaChip(Icons.phone_rounded, mobile),
+                    if (email.isNotEmpty)
+                      _profileMetaChip(Icons.mail_outline_rounded, email),
+                    if (gstin.isNotEmpty)
+                      _profileMetaChip(Icons.verified_user_outlined, 'GSTIN: $gstin')
+                    else
+                      _profileMetaChip(Icons.security_rounded, 'PAN & GST Registered'),
+                  ],
+                ),
+
+                const SizedBox(height: 14),
+
+                // Quick Edit Profile Action
+                SizedBox(
+                  width: double.infinity,
+                  height: 38,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    icon: const Icon(Icons.edit_note_rounded, size: 18, color: goldAccent),
+                    label: const Text(
+                      'Manage Business Profile & Office Details',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: _openBusinessProfile,
+                  ),
                 ),
               ],
             ),
@@ -339,102 +559,298 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _sectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 10, top: 4),
-      child: Text(
-        title,
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          color: Colors.black54,
-          letterSpacing: 0.7,
-        ),
-      ),
-    );
-  }
-
-  Widget _settingsTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
+  Widget _profileMetaChip(IconData icon, String label) {
     return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: Colors.white70),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(18),
-        child: ListTile(
-          onTap: onTap,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 7,
+    );
+  }
+
+  // ============================================================
+  // CORPORATE GROUP CONTAINER
+  // ============================================================
+  Widget _buildCorporateGroup({
+    required String title,
+    required String subtitle,
+    required List<Widget> items,
+    IconData sectionIcon = Icons.layers_rounded,
+    String? badgeLabel,
+  }) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 24),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: Colors.white,
+        border: Border.all(
+          color: cardBorder,
+          width: 1.15,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: darkSlate.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
-          leading: Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: primaryRed.withValues(alpha: 0.09),
-              borderRadius: BorderRadius.circular(14),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+                  stops: [0.0, 0.6, 1.0],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                    child: Icon(sectionIcon, color: Colors.white, size: 19),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                  letterSpacing: 0.85,
+                                ),
+                              ),
+                            ),
+                            if (badgeLabel != null) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.22),
+                                  ),
+                                ),
+                                child: Text(
+                                  badgeLabel,
+                                  style: const TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFE2E8F0),
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.white.withValues(alpha: 0.65),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-            child: Icon(icon, color: primaryRed, size: 23),
-          ),
-          title: Text(
-            title,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.bold,
-              color: darkBlack,
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: items.length,
+              separatorBuilder: (context, index) => const Divider(
+                height: 1,
+                thickness: 0.8,
+                indent: 72,
+                color: Color(0xFFF1F5F9),
+              ),
+              itemBuilder: (_, index) => items[index],
             ),
-          ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              subtitle,
-              style: const TextStyle(fontSize: 11, color: Colors.black54),
-            ),
-          ),
-          trailing: const Icon(
-            Icons.chevron_right_rounded,
-            color: Colors.black38,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _corporateTile({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    Widget? trailingWidget,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13.5),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0F172A), Color(0xFF334155)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: darkSlate.withValues(alpha: 0.14),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Icon(icon, color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: darkSlate,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF64748B),
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              trailingWidget ??
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: cardBorder),
+                    ),
+                    child: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Color(0xFF475569),
+                      size: 18,
+                    ),
+                  ),
+            ],
           ),
         ),
       ),
     );
   }
 
+  // ============================================================
+  // BUILD METHOD
+  // ============================================================
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
-        title: const Text(
-          'Settings',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Enterprise Settings',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                letterSpacing: -0.3,
+              ),
+            ),
+            Text(
+              'PS Tax Consultancy • Office & Accounting Engine',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
         backgroundColor: Colors.white,
-        foregroundColor: darkBlack,
+        foregroundColor: darkSlate,
         elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: cardBorder),
+        ),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: 'Refresh configuration',
             onPressed: _loadBusinessDetails,
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(Icons.refresh_rounded, size: 22),
           ),
+          const SizedBox(width: 6),
         ],
       ),
       body: SafeArea(
@@ -442,159 +858,228 @@ class _SettingsScreenState extends State<SettingsScreen> {
           color: primaryRed,
           onRefresh: _loadBusinessDetails,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
             children: [
-              _businessHeader(),
+              // 1. EXECUTIVE MNC CORPORATE BANNER
+              _buildMncExecutiveProfileCard(),
 
-              _sectionTitle('ACCOUNT'),
-
-              _settingsTile(
-                icon: Icons.manage_accounts_outlined,
-                title: 'Account Settings',
-                subtitle: 'Username, mobile and password',
-                onTap: _openAccountSettings,
+              // 2. CORPORATE IDENTITY & FINANCIAL ACCOUNTS
+              _buildCorporateGroup(
+                title: 'Corporate Profile & Financials',
+                subtitle: 'Tax entity identity, payout accounts & service tariffs',
+                sectionIcon: Icons.account_balance_rounded,
+                badgeLabel: 'FINANCE',
+                items: [
+                  _corporateTile(
+                    icon: Icons.business_rounded,
+                    iconColor: const Color(0xFF2563EB), // Enterprise Blue
+                    title: 'Business Profile & Tax Registration',
+                    subtitle: 'Legal entity name, GSTIN, PAN, and office address',
+                    onTap: _openBusinessProfile,
+                  ),
+                  _corporateTile(
+                    icon: Icons.account_balance_rounded,
+                    iconColor: const Color(0xFF059669), // Emerald
+                    title: 'Bank Accounts & Settlement Details',
+                    subtitle: 'IFSC, account numbers, and customer payout QR codes',
+                    onTap: _openBankDetails,
+                  ),
+                  _corporateTile(
+                    icon: Icons.receipt_long_rounded,
+                    iconColor: const Color(0xFF7C3AED), // Purple
+                    title: 'Service Catalogue & Tariff Pricing',
+                    subtitle: 'Consultancy fees, GST filing packages, and custom tariffs',
+                    onTap: _openServices,
+                  ),
+                  _corporateTile(
+                    icon: Icons.payments_rounded,
+                    iconColor: const Color(0xFFD97706), // Amber
+                    title: 'Payment Modes & Collection Rules',
+                    subtitle: 'UPI, bank transfer, cash settlement, and receipt defaults',
+                    onTap: _openPaymentSettings,
+                  ),
+                ],
               ),
 
-              _settingsTile(
-                icon: Icons.security_outlined,
-                title: 'Security',
-                subtitle: 'Password and app security',
-                onTap: _openSecuritySettings,
+              // 3. INVOICING & DOCUMENT STUDIO
+              _buildCorporateGroup(
+                title: 'Invoicing & Document Engine',
+                subtitle: 'MNC letterhead, GST billing numbering & PDF design studio',
+                sectionIcon: Icons.description_rounded,
+                badgeLabel: 'STUDIO',
+                items: [
+                  _corporateTile(
+                    icon: Icons.confirmation_number_outlined,
+                    iconColor: const Color(0xFF0284C7), // Sky Blue
+                    title: 'Invoice Numbering & Defaults',
+                    subtitle: 'Custom prefix (PSTAX/24-25/001), terms, and auto-increment',
+                    onTap: _openInvoiceSettings,
+                  ),
+                  _corporateTile(
+                    icon: Icons.picture_as_pdf_rounded,
+                    iconColor: primaryRed, // Crimson
+                    title: 'PDF Letterhead & Invoice Studio',
+                    subtitle: 'Corporate header styles, official logo, and print layouts',
+                    onTap: _openPdfInvoiceDesignSettings,
+                  ),
+                  _corporateTile(
+                    icon: Icons.article_outlined,
+                    iconColor: const Color(0xFF4B5563), // Slate
+                    title: 'Terms, Conditions & Disclaimers',
+                    subtitle: 'Statutory declarations, payment terms, and notes',
+                    onTap: _openTermsConditionsSettings,
+                  ),
+                ],
               ),
 
-              _sectionTitle('BUSINESS SETTINGS'),
-
-              _settingsTile(
-                icon: Icons.business_outlined,
-                title: 'Business Profile',
-                subtitle: 'PS Tax Consultancy details',
-                onTap: _openBusinessProfile,
+              // 4. CLOUD INFRASTRUCTURE & SECURITY
+              _buildCorporateGroup(
+                title: 'Cloud Infrastructure & Security',
+                subtitle: 'Real-time synchronization, PIN authentication & backups',
+                sectionIcon: Icons.shield_rounded,
+                badgeLabel: 'SECURITY',
+                items: [
+                  _corporateTile(
+                    icon: Icons.cloud_sync_rounded,
+                    iconColor: const Color(0xFF06B6D4), // Cyan
+                    title: 'Real-Time Cloud Synchronization',
+                    subtitle: 'Firestore live link, offline queues, and instant sync',
+                    onTap: _openCloudSyncSettings,
+                  ),
+                  _corporateTile(
+                    icon: Icons.lock_outline_rounded,
+                    iconColor: const Color(0xFFE11D48), // Rose
+                    title: 'Security & Biometric Access Control',
+                    subtitle: 'Passcode protection, biometric login, and security policies',
+                    onTap: _openSecuritySettings,
+                  ),
+                  _corporateTile(
+                    icon: Icons.cloud_download_outlined,
+                    iconColor: const Color(0xFF0D9488), // Teal
+                    title: 'Backup, Snapshot & Migration',
+                    subtitle: 'Full encrypted SQLite backup and instant restore',
+                    onTap: _openBackupRestore,
+                  ),
+                  _corporateTile(
+                    icon: Icons.manage_accounts_rounded,
+                    iconColor: const Color(0xFF6366F1), // Indigo
+                    title: 'User Account Credentials',
+                    subtitle: 'Manage administrative login, username, and password',
+                    onTap: _openAccountSettings,
+                  ),
+                ],
               ),
 
-              _settingsTile(
-                icon: Icons.account_balance_outlined,
-                title: 'Bank Details',
-                subtitle: 'Bank account and payment details',
-                onTap: _openBankDetails,
-              ),
-
-              _settingsTile(
-                icon: Icons.miscellaneous_services_outlined,
-                title: 'Services',
-                subtitle: 'Manage your consultancy services',
-                onTap: _openServices,
-              ),
-
-              _settingsTile(
-                icon: Icons.receipt_long_outlined,
-                title: 'Invoice Settings',
-                subtitle: 'Invoice number, GST and defaults',
-                onTap: _openInvoiceSettings,
-              ),
-
-              _settingsTile(
-                icon: Icons.payments_outlined,
-                title: 'Payment Settings',
-                subtitle: 'Payment methods and collection preferences',
-                onTap: _openPaymentSettings,
-              ),
-
-              _sectionTitle('INVOICE & DOCUMENTS'),
-
-              _settingsTile(
-                icon: Icons.picture_as_pdf_outlined,
-                title: 'PDF / Invoice Design',
-                subtitle: 'Invoice PDF and print design settings',
-                onTap: _openPdfInvoiceDesignSettings,
-              ),
-
-              _settingsTile(
-                icon: Icons.description_outlined,
-                title: 'Terms & Conditions',
-                subtitle: 'Manage invoice terms and conditions',
-                onTap: _openTermsConditionsSettings,
-              ),
-
-              _sectionTitle('DATA & SYSTEM'),
-
-              _settingsTile(
-                icon: Icons.cloud_sync_outlined,
-                title: 'Cloud Sync',
-                subtitle: 'Cloud connection and pending local changes',
-                onTap: _openCloudSyncSettings,
-              ),
-
-              _settingsTile(
-                icon: Icons.backup_outlined,
-                title: 'Backup & Restore',
-                subtitle: 'Backup and restore application data',
-                onTap: _openBackupRestore,
-              ),
-
-              _settingsTile(
-                icon: Icons.storage_outlined,
-                title: 'Data Management',
-                subtitle: 'Manage customers, invoices and payments',
-                onTap: _openDataManagement,
-              ),
-
-              _settingsTile(
-                icon: Icons.notifications_outlined,
-                title: 'Notifications',
-                subtitle: 'Notification preferences',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const NotificationSettingsScreen(),
+              // 5. SYSTEM COMPLIANCE & ADMINISTRATION
+              _buildCorporateGroup(
+                title: 'System Administration & Compliance',
+                subtitle: 'Filing reminders, database maintenance & diagnostics',
+                sectionIcon: Icons.admin_panel_settings_rounded,
+                badgeLabel: 'GOVERNANCE',
+                items: [
+                  _corporateTile(
+                    icon: Icons.notifications_active_outlined,
+                    iconColor: const Color(0xFFEA580C), // Orange
+                    title: 'Compliance Notifications & Alerts',
+                    subtitle: 'GST filing reminders, DSC renewals, and client wishes',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const NotificationSettingsScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  _corporateTile(
+                    icon: Icons.inventory_2_outlined,
+                    iconColor: const Color(0xFF475569), // Slate
+                    title: 'Data Management & Records Maintenance',
+                    subtitle: 'Customer database pruning, invoice archiving, and wipe',
+                    onTap: _openDataManagement,
+                  ),
+                  _corporateTile(
+                    icon: Icons.info_outline_rounded,
+                    iconColor: const Color(0xFF0284C7),
+                    title: 'About PS Tax Enterprise Platform',
+                    subtitle: 'System version 1.0.0, architecture, and developer support',
+                    onTap: _showAbout,
+                  ),
+                  _corporateTile(
+                    icon: Icons.power_settings_new_rounded,
+                    iconColor: primaryRed,
+                    title: 'Sign Out Session',
+                    subtitle: 'Safely disconnect this device from active session',
+                    onTap: _logout,
+                    trailingWidget: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: primaryRed.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        'LOGOUT',
+                        style: TextStyle(
+                          color: primaryRed,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
-                  );
-                },
-              ),
-
-              _sectionTitle('APP'),
-
-              _settingsTile(
-                icon: Icons.info_outline_rounded,
-                title: 'About',
-                subtitle: 'PS Tax Consultancy app information',
-                onTap: _showAbout,
-              ),
-
-              _settingsTile(
-                icon: Icons.logout_rounded,
-                title: 'Logout',
-                subtitle: 'Sign out from this device',
-                onTap: _logout,
-              ),
-
-              const SizedBox(height: 20),
-
-              const Center(
-                child: Text(
-                  'PS Tax Consultancy',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black45,
                   ),
+                ],
+              ),
+
+              const SizedBox(height: 10),
+
+              // MNC TRUST FOOTER
+              Center(
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE2E8F0).withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.shield_outlined, size: 12, color: Color(0xFF475569)),
+                          SizedBox(width: 5),
+                          Text(
+                            '256-Bit Encrypted Offline-First ERP Architecture',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'PS TAX CONSULTANCY • ENTERPRISE EDITION',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF64748B),
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'Sendurai, Ariyalur Dt. Tamil Nadu 621714',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-
-              const SizedBox(height: 4),
-
-              const Center(
-                child: Text(
-                  'GST • TAX • ACCOUNTS',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: Colors.black38,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
             ],
           ),
         ),

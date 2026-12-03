@@ -58,7 +58,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     try {
       final database = DatabaseHelper.instance;
 
-      final customerId = widget.customer['id'] as int;
+      final customerId = (widget.customer['id'] as num?)?.toInt() ??
+          int.tryParse(widget.customer['id']?.toString() ?? '') ??
+          0;
 
       final invoiced =
           await database.getCustomerTotalInvoiced(customerId);
@@ -102,7 +104,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       lastDate: DateTime.now(),
     );
 
-    if (picked != null) {
+    if (picked != null && mounted) {
       setState(() {
         selectedDate = picked;
       });
@@ -179,7 +181,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     try {
       final database = DatabaseHelper.instance;
 
-      final customerId = widget.customer['id'] as int;
+      final customerId = (widget.customer['id'] as num?)?.toInt() ??
+          int.tryParse(widget.customer['id']?.toString() ?? '') ??
+          0;
 
       // ========================================================
       // RECORD PAYMENT & AUTO-SETTLE INVOICES
@@ -331,79 +335,107 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(18),
-
                       decoration: BoxDecoration(
-                        color: darkBlack,
-                        borderRadius:
-                            BorderRadius.circular(18),
-
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: const Color(0xFF334155),
+                          width: 1.2,
+                        ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black
-                                .withValues(alpha: 0.08),
-                            blurRadius: 10,
+                            color: const Color(0xFF0F172A).withValues(alpha: 0.2),
+                            blurRadius: 14,
                             offset: const Offset(0, 4),
                           ),
                         ],
                       ),
-
                       child: Row(
                         children: [
                           Container(
-                            width: 52,
-                            height: 52,
-
+                            width: 50,
+                            height: 50,
                             decoration: BoxDecoration(
-                              color: primaryRed,
-                              borderRadius:
-                                  BorderRadius.circular(14),
+                              color: Colors.white.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.18),
+                              ),
                             ),
-
-                            child: const Icon(
-                              Icons.person_rounded,
-                              color: Colors.white,
-                              size: 27,
+                            child: const Center(
+                              child: Icon(
+                                Icons.corporate_fare_rounded,
+                                color: Colors.white,
+                                size: 25,
+                              ),
                             ),
                           ),
-
                           const SizedBox(width: 14),
-
                           Expanded(
                             child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Customer',
-                                  style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                  ),
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'CLIENT ENTITY',
+                                      style: TextStyle(
+                                        color: Color(0xFFCBD5E1),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 1.0,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                                      ),
+                                      child: const Text(
+                                        'ACTIVE',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-
-                                const SizedBox(height: 4),
-
+                                const SizedBox(height: 3),
                                 Text(
                                   customerName,
                                   maxLines: 2,
-                                  overflow:
-                                      TextOverflow.ellipsis,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 17,
-                                    fontWeight:
-                                        FontWeight.bold,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: -0.2,
                                   ),
                                 ),
-
                                 if (mobile.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    mobile,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 12,
-                                    ),
+                                  const SizedBox(height: 3),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.phone_rounded, size: 12, color: Colors.white60),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        mobile,
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ],
@@ -492,7 +524,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       decoration: InputDecoration(
                         prefixIcon: const Icon(
                           Icons.currency_rupee_rounded,
-                          color: primaryRed,
+                          color: Color(0xFF0F172A),
                         ),
 
                         hintText: 'Enter payment amount',
@@ -523,7 +555,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                               BorderRadius.circular(14),
                           borderSide:
                               const BorderSide(
-                            color: primaryRed,
+                            color: Color(0xFF0F172A),
                             width: 1.5,
                           ),
                         ),
@@ -567,7 +599,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                           children: [
                             const Icon(
                               Icons.calendar_month_rounded,
-                              color: primaryRed,
+                              color: Color(0xFF0F172A),
                               size: 23,
                             ),
 
@@ -703,7 +735,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                               EdgeInsets.only(bottom: 60),
                           child: Icon(
                             Icons.notes_rounded,
-                            color: primaryRed,
+                            color: Color(0xFF0F172A),
                           ),
                         ),
 
@@ -730,7 +762,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                               BorderRadius.circular(14),
                           borderSide:
                               const BorderSide(
-                            color: primaryRed,
+                            color: Color(0xFF0F172A),
                             width: 1.5,
                           ),
                         ),
@@ -745,51 +777,44 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
                     SizedBox(
                       width: double.infinity,
-                      height: 55,
-
+                      height: 54,
                       child: ElevatedButton.icon(
                         onPressed:
                             isSaving ? null : _savePayment,
-
-                        style:
-                            ElevatedButton.styleFrom(
-                          backgroundColor: primaryRed,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
-
-                          disabledBackgroundColor:
-                              Colors.grey.shade400,
-
-                          shape:
-                              RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(15),
+                          disabledBackgroundColor: Colors.grey.shade400,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: const BorderSide(
+                              color: Color(0xFF334155),
+                              width: 1,
+                            ),
                           ),
-
-                          elevation: 2,
+                          elevation: 4,
                         ),
-
                         icon: isSaving
                             ? const SizedBox(
                                 width: 20,
                                 height: 20,
-                                child:
-                                    CircularProgressIndicator(
+                                child: CircularProgressIndicator(
                                   strokeWidth: 2.2,
                                   color: Colors.white,
                                 ),
                               )
                             : const Icon(
-                                Icons.save_rounded,
+                                Icons.check_circle_rounded,
+                                color: Colors.white,
                               ),
-
                         label: Text(
                           isSaving
-                              ? 'Saving...'
-                              : 'Save Payment',
+                              ? 'Reconciling Ledger...'
+                              : 'Confirm & Save Payment',
                           style: const TextStyle(
                             fontSize: 16,
-                            fontWeight:
-                                FontWeight.bold,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.3,
                           ),
                         ),
                       ),
@@ -806,13 +831,11 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       padding: const EdgeInsets.all(14),
 
                       decoration: BoxDecoration(
-                        color:
-                            Colors.blue.withValues(alpha: 0.06),
+                        color: const Color(0xFFF1F5F9),
                         borderRadius:
                             BorderRadius.circular(13),
                         border: Border.all(
-                          color:
-                              Colors.blue.withValues(alpha: 0.15),
+                          color: const Color(0xFFE2E8F0),
                         ),
                       ),
 
@@ -823,7 +846,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                         children: [
                           const Icon(
                             Icons.info_outline_rounded,
-                            color: Colors.blue,
+                            color: Color(0xFF0F172A),
                             size: 20,
                           ),
 
@@ -876,49 +899,61 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     required Color iconColor,
   }) {
     return Container(
-      padding: const EdgeInsets.all(12),
-
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(15),
-
-        border: Border.all(
-          color: Colors.grey.shade200,
+        gradient: const LinearGradient(
+          colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-      ),
-
-      child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
-        children: [
-          Icon(
-            icon,
-            color: iconColor,
-            size: 21,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF334155),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.18),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
-
-          const SizedBox(height: 8),
-
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 10,
-              color: Colors.grey.shade600,
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(
+              icon,
+              color: Colors.white,
+              size: 18,
             ),
           ),
-
+          const SizedBox(height: 9),
+          Text(
+            title.toUpperCase(),
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: Colors.white.withValues(alpha: 0.68),
+              letterSpacing: 0.7,
+            ),
+          ),
           const SizedBox(height: 3),
-
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               value,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                color: iconColor,
+              style: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                letterSpacing: -0.3,
               ),
             ),
           ),

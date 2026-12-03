@@ -313,32 +313,39 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             child: Column(
               children: [
-                // BUSINESS LOGO
+                // BUSINESS LOGO (3D PlayStation Metallic Edition)
                 Container(
                   width: 110,
                   height: 110,
-                  padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(28),
+                    color: const Color(0xFF1E293B),
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.75),
+                      width: 1.5,
+                    ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.10),
-                        blurRadius: 18,
-                        offset: const Offset(0, 8),
+                        color: Colors.black.withValues(alpha: 0.25),
+                        blurRadius: 20,
+                        offset: const Offset(0, 6),
                       ),
                     ],
                   ),
-                  child: Image.asset(
-                    'assets/images/ps_tax_consultancy_logo.png',
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return const Icon(
-                        Icons.business_rounded,
-                        size: 58,
-                        color: primaryRed,
-                      );
-                    },
+                  clipBehavior: Clip.antiAlias,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: Image.asset(
+                      'assets/images/logo.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        return const Icon(
+                          Icons.business_rounded,
+                          size: 54,
+                          color: primaryRed,
+                        );
+                      },
+                    ),
                   ),
                 ),
 
@@ -617,6 +624,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           onPressed: () async {
                             final prefs = await SharedPreferences.getInstance();
                             await prefs.setBool('is_offline_mode', true);
+                            await prefs.setBool('is_logged_in', true);
                             if (!context.mounted) return;
                             Navigator.pushReplacement(
                               context,

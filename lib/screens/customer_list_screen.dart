@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
 import '../services/payment_reminder_service.dart';
@@ -75,13 +76,18 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     });
 
     try {
-      final data = await db.getCustomers();
+      final results = await Future.wait([
+        db.getCustomers(),
+        db.getAllCustomerAccountSummaries(),
+      ]);
+      final data = results[0] as List<Map<String, dynamic>>;
+      final summaries = results[1] as Map<int, Map<String, double>>;
 
       final balances = <int, double>{};
       for (final c in data) {
         final id = (c['id'] as num?)?.toInt() ?? 0;
         if (id > 0) {
-          balances[id] = await db.getCustomerOutstanding(id);
+          balances[id] = summaries[id]?['outstanding'] ?? 0.0;
         }
       }
 
@@ -190,7 +196,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       await db.deleteCustomer(
         customerId is int
             ? customerId
-            : int.parse(customerId.toString()),
+            : (int.tryParse(customerId?.toString() ?? '') ?? 0),
       );
 
       FirestoreSyncService.instance.triggerBackgroundSync();
@@ -235,7 +241,8 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   Future<void> _sendCustomerReminder(Map<String, dynamic> customer) async {
-    final id = (customer['id'] as num).toInt();
+    final id = int.tryParse('${customer['id'] ?? ''}') ?? 0;
+    if (id <= 0) return;
     final due = await DatabaseHelper.instance.getCustomerOutstanding(id);
     if (!mounted) return;
 
@@ -279,12 +286,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.1),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 8,
+            color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+            blurRadius: 10,
             offset: const Offset(0, 3),
           ),
         ],
@@ -292,7 +299,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           onTap: () async {
             await Navigator.push(
               context,
@@ -310,11 +317,18 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 52,
-                  height: 52,
+                  width: 50,
+                  height: 50,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFB91C1C),
-                    borderRadius: BorderRadius.circular(15),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFE2E8F0),
+                    ),
                   ),
                   child: Center(
                     child: Text(
@@ -323,8 +337,8 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           : 'C',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
                       ),
                     ),
                   ),
@@ -363,22 +377,33 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
                       if (mobile.isNotEmpty) ...[
                         const SizedBox(height: 5),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.phone_outlined,
-                              size: 15,
-                              color: Colors.black45,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              mobile,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.black54,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () async {
+                            final uri = Uri(scheme: 'tel', path: mobile.trim());
+                            if (await canLaunchUrl(uri)) {
+                              await launchUrl(uri);
+                            }
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.phone_outlined,
+                                size: 15,
+                                color: Color(0xFF0F172A),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 5),
+                              Text(
+                                mobile,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF0F172A),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
 
@@ -393,37 +418,41 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                               runSpacing: 4,
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: due > 0 ? Colors.red.shade50 : Colors.green.shade50,
+                                    color: due > 0
+                                        ? const Color(0xFF0F172A)
+                                        : const Color(0xFFF1F5F9),
                                     borderRadius: BorderRadius.circular(6),
                                     border: Border.all(
-                                      color: due > 0 ? Colors.red.shade200 : Colors.green.shade200,
+                                      color: due > 0
+                                          ? const Color(0xFF0F172A)
+                                          : const Color(0xFFE2E8F0),
                                     ),
                                   ),
                                   child: Text(
                                     due > 0 ? 'Due: ₹${due.toStringAsFixed(2)}' : 'No Dues (Cleared)',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: due > 0 ? const Color(0xFFB91C1C) : Colors.green.shade700,
+                                      fontWeight: FontWeight.w700,
+                                      color: due > 0 ? Colors.white : const Color(0xFF334155),
                                     ),
                                   ),
                                 ),
                                 if (gstin.isNotEmpty)
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: Colors.blue.shade50,
+                                      color: const Color(0xFFF8FAFC),
                                       borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: Colors.blue.shade200),
+                                      border: Border.all(color: const Color(0xFFE2E8F0)),
                                     ),
                                     child: Text(
                                       'GST: $gstin',
-                                      style: TextStyle(
+                                      style: const TextStyle(
                                         fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.blue.shade800,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF334155),
                                       ),
                                     ),
                                   ),
@@ -450,6 +479,15 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                       createInvoice(customer);
                     } else if (value == 'reminder') {
                       _sendCustomerReminder(customer);
+                    } else if (value == 'call') {
+                      final uri = Uri(scheme: 'tel', path: mobile.trim());
+                      canLaunchUrl(uri).then((ok) {
+                        if (ok) launchUrl(uri);
+                      });
+                    } else if (value == 'whatsapp') {
+                      final phoneDigits = mobile.replaceAll(RegExp(r'\D'), '');
+                      final waUrl = Uri.parse('https://wa.me/91$phoneDigits');
+                      launchUrl(waUrl, mode: LaunchMode.externalApplication);
                     } else if (value == 'greeting') {
                       Navigator.push(
                         context,
@@ -461,75 +499,108 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                       );
                     }
                   },
-                  itemBuilder: (context) => const [
-                    PopupMenuItem<String>(
+                  itemBuilder: (context) => [
+                    if (mobile.isNotEmpty) ...[
+                      const PopupMenuItem<String>(
+                        value: 'call',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.phone_rounded,
+                              size: 20,
+                              color: Color(0xFF0F172A),
+                            ),
+                            SizedBox(width: 10),
+                            Text('Call Customer'),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem<String>(
+                        value: 'whatsapp',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.chat_rounded,
+                              size: 20,
+                              color: Color(0xFF0F172A),
+                            ),
+                            SizedBox(width: 10),
+                            Text('WhatsApp Customer'),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const PopupMenuItem<String>(
                       value: 'greeting',
                       child: Row(
                         children: [
                           Icon(
                             Icons.celebration_rounded,
                             size: 20,
-                            color: Colors.purple,
+                            color: Color(0xFF0F172A),
                           ),
                           SizedBox(width: 10),
-                          Text('Send Greeting (வாழ்த்து)'),
+                          Text('Send Greeting'),
                         ],
                       ),
                     ),
-                    PopupMenuItem<String>(
+                    const PopupMenuItem<String>(
                       value: 'reminder',
                       child: Row(
                         children: [
                           Icon(
                             Icons.notifications_active_outlined,
                             size: 20,
-                            color: Color(0xFF0288D1),
+                            color: Color(0xFF0F172A),
                           ),
                           SizedBox(width: 10),
                           Text('Payment Reminder'),
                         ],
                       ),
                     ),
-                    PopupMenuItem<String>(
+                    const PopupMenuItem<String>(
                       value: 'edit',
                       child: Row(
                         children: [
                           Icon(
                             Icons.edit_outlined,
                             size: 20,
+                            color: Color(0xFF0F172A),
                           ),
                           SizedBox(width: 10),
                           Text('Edit'),
                         ],
                       ),
                     ),
-                    PopupMenuItem<String>(
+                    const PopupMenuItem<String>(
                       value: 'invoice',
                       child: Row(
                         children: [
                           Icon(
                             Icons.receipt_long_outlined,
                             size: 20,
+                            color: Color(0xFF0F172A),
                           ),
                           SizedBox(width: 10),
                           Text('Create Invoice'),
                         ],
                       ),
                     ),
-                    PopupMenuItem<String>(
+                    const PopupMenuItem<String>(
                       value: 'delete',
                       child: Row(
                         children: [
                           Icon(
                             Icons.delete_outline,
                             size: 20,
-                            color: Colors.red,
+                            color: Color(0xFF475569),
                           ),
                           SizedBox(width: 10),
                           Text(
                             'Delete',
                             style: TextStyle(
-                              color: Colors.red,
+                              color: Color(0xFF0F172A),
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],
@@ -696,20 +767,119 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     );
   }
 
+  Widget _buildClientPortfolioBanner() {
+    final totalDues = customerBalances.values.fold<double>(0.0, (a, b) => a + b);
+    final gstCount = customers
+        .where((c) => (c['gstin'] ?? '').toString().trim().isNotEmpty)
+        .length;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF334155)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.16),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _clientBannerStat('CLIENTS', '${customers.length}'),
+          ),
+          Container(width: 1, height: 28, color: Colors.white24),
+          Expanded(
+            child: _clientBannerStat('GST ENTITIES', '$gstCount'),
+          ),
+          Container(width: 1, height: 28, color: Colors.white24),
+          Expanded(
+            child: _clientBannerStat(
+              'RECEIVABLES',
+              '₹${totalDues.toStringAsFixed(0)}',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _clientBannerStat(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+              color: Colors.white.withValues(alpha: 0.65),
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
 
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0F172A),
         elevation: 0,
-        title: const Text(
-          'Customers',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+        centerTitle: false,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Client Directory',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                letterSpacing: -0.3,
+              ),
+            ),
+            Text(
+              '${customers.length} Registered Accounts • Tax Clients',
+              style: const TextStyle(
+                fontSize: 10.5,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: Color(0xFFE2E8F0)),
         ),
         actions: [
           IconButton(
@@ -717,6 +887,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
             tooltip: 'Refresh',
             icon: const Icon(
               Icons.refresh_rounded,
+              color: Color(0xFF0F172A),
             ),
           ),
         ],
@@ -725,7 +896,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       body: isLoading
           ? const Center(
               child: CircularProgressIndicator(
-                color: Color(0xFFB91C1C),
+                color: Color(0xFF0F172A),
               ),
             )
           : customers.isEmpty
@@ -739,15 +910,14 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         Container(
                           width: 85,
                           height: 85,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFB91C1C)
-                                .withValues(alpha: 0.10),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFF1F5F9),
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
                             Icons.people_outline_rounded,
                             size: 42,
-                            color: Color(0xFFB91C1C),
+                            color: Color(0xFF0F172A),
                           ),
                         ),
 
@@ -782,8 +952,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                             'Add Customer',
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor:
-                                const Color(0xFFB91C1C),
+                            backgroundColor: const Color(0xFF0F172A),
                             foregroundColor: Colors.white,
                           ),
                         ),
@@ -793,14 +962,15 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 )
               : Column(
                   children: [
+                    _buildClientPortfolioBanner(),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                       child: TextField(
                         controller: searchController,
                         onChanged: filterCustomers,
                         decoration: InputDecoration(
                           hintText: 'Search by name, business, phone, GST, PAN...',
-                          prefixIcon: const Icon(Icons.search, color: Colors.grey),
+                          prefixIcon: const Icon(Icons.search, color: Color(0xFF64748B)),
                           suffixIcon: searchController.text.isNotEmpty
                               ? IconButton(
                                   icon: const Icon(Icons.clear, size: 20),
@@ -817,8 +987,16 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                             vertical: 12,
                           ),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
                           ),
                         ),
                       ),
@@ -835,7 +1013,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                               ),
                             )
                           : RefreshIndicator(
-                              color: const Color(0xFFB91C1C),
+                              color: const Color(0xFF0F172A),
                               onRefresh: loadCustomers,
                               child: ListView.builder(
                                 padding: const EdgeInsets.fromLTRB(
@@ -858,7 +1036,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
       floatingActionButton: FloatingActionButton.extended(
         onPressed: addCustomer,
-        backgroundColor: const Color(0xFFB91C1C),
+        backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         icon: const Icon(
           Icons.person_add_alt_1_rounded,

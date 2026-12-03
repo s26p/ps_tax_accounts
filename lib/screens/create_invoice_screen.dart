@@ -29,7 +29,7 @@ class _CreateInvoiceScreenState
   // COLORS
   // =====================================================
 
-  static const Color primaryRed = Color(0xFFB91C1C);
+  static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
   static const Color background = Color(0xFFF8FAFC);
 
@@ -892,14 +892,14 @@ class _CreateInvoiceScreenState
             item['service']!.text.trim();
 
         final quantity =
-            double.parse(
+            double.tryParse(
           item['quantity']!.text.trim(),
-        );
+        ) ?? 1.0;
 
         final rate =
-            double.parse(
+            double.tryParse(
           item['rate']!.text.trim(),
-        );
+        ) ?? 0.0;
 
         final itemSubtotal =
             quantity * rate;
@@ -961,18 +961,18 @@ class _CreateInvoiceScreenState
               .trim();
 
       final firstQuantity =
-          double.parse(
+          double.tryParse(
         serviceItems.first['quantity']!
             .text
             .trim(),
-      );
+      ) ?? 1.0;
 
       final firstRate =
-          double.parse(
+          double.tryParse(
         serviceItems.first['rate']!
             .text
             .trim(),
-      );
+      ) ?? 0.0;
 
       // ---------------------------------------------------
       // INVOICE DATA
@@ -1286,14 +1286,14 @@ class _CreateInvoiceScreenState
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade300),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),
@@ -1308,11 +1308,11 @@ class _CreateInvoiceScreenState
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: primaryRed.withValues(alpha: 0.1),
+                  color: const Color(0xFFF1F5F9),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(Icons.receipt_long_rounded,
-                    color: primaryRed, size: 20),
+                    color: Color(0xFF0F172A), size: 20),
               ),
               const SizedBox(width: 10),
               const Expanded(
@@ -1320,16 +1320,16 @@ class _CreateInvoiceScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Invoice Details & Numbering',
+                      'Invoice Numbering & Date',
                       style: TextStyle(
                         fontSize: 15,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w800,
                         color: darkBlack,
                       ),
                     ),
                     Text(
-                      'Editable according to your requirements',
-                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                      'MNC custom prefix & sequential auto-generation',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                     ),
                   ],
                 ),
@@ -1344,7 +1344,8 @@ class _CreateInvoiceScreenState
             decoration: InputDecoration(
               labelText: 'Invoice Number *',
               hintText: 'e.g. PSTC-INV-0001, PSTC/26-27/001',
-              prefixIcon: const Icon(Icons.tag_rounded, color: primaryRed),
+              labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+              prefixIcon: const Icon(Icons.tag_rounded, color: Color(0xFF0F172A)),
               suffixIcon: IconButton(
                 tooltip: 'Reset to Auto Sequential Number',
                 icon: isLoadingNextNumber
@@ -1352,19 +1353,30 @@ class _CreateInvoiceScreenState
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: primaryRed),
+                            strokeWidth: 2, color: Color(0xFF0F172A)),
                       )
-                    : const Icon(Icons.sync_rounded, color: primaryRed),
+                    : const Icon(Icons.sync_rounded, color: Color(0xFF0F172A)),
                 onPressed:
                     isSaving ? null : () => _initAutoInvoiceNumber(force: true),
               ),
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
               filled: true,
-              fillColor: const Color(0xFFFBFBFB),
+              fillColor: const Color(0xFFF8FAFC),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.8),
+              ),
             ),
             style: const TextStyle(
-                fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                fontWeight: FontWeight.w700, letterSpacing: 0.5, fontFamily: 'monospace'),
           ),
 
           const SizedBox(height: 12),
@@ -1379,16 +1391,16 @@ class _CreateInvoiceScreenState
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 12),
+                        horizontal: 14, vertical: 12),
                     decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey.shade400),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                       borderRadius: BorderRadius.circular(12),
-                      color: const Color(0xFFFBFBFB),
+                      color: const Color(0xFFF8FAFC),
                     ),
                     child: Row(
                       children: [
                         const Icon(Icons.calendar_month_rounded,
-                            color: primaryRed, size: 20),
+                            color: Color(0xFF0F172A), size: 20),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -1397,7 +1409,7 @@ class _CreateInvoiceScreenState
                               const Text('Invoice Date',
                                   style: TextStyle(
                                       fontSize: 10,
-                                      color: Colors.grey,
+                                      color: Color(0xFF64748B),
                                       fontWeight: FontWeight.bold)),
                               const SizedBox(height: 2),
                               Text(dateStr,
@@ -1408,7 +1420,7 @@ class _CreateInvoiceScreenState
                             ],
                           ),
                         ),
-                        const Icon(Icons.arrow_drop_down, color: Colors.grey),
+                        const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
                       ],
                     ),
                   ),
@@ -1422,13 +1434,21 @@ class _CreateInvoiceScreenState
                   controller: preparedByController,
                   decoration: InputDecoration(
                     labelText: 'Prepared by',
-                    prefixIcon: const Icon(Icons.person_pin_rounded, size: 20),
+                    labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                    prefixIcon: const Icon(Icons.person_pin_rounded, size: 20, color: Color(0xFF64748B)),
                     border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                    focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.8)),
                     contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 12),
                     filled: true,
-                    fillColor: const Color(0xFFFBFBFB),
+                    fillColor: const Color(0xFFF8FAFC),
                   ),
                   style: const TextStyle(
                       fontSize: 13, fontWeight: FontWeight.w600),
@@ -1470,45 +1490,50 @@ class _CreateInvoiceScreenState
 
     return Container(
       width: double.infinity,
-      padding:
-          const EdgeInsets.all(17),
-      decoration:
-          BoxDecoration(
-        gradient:
-            const LinearGradient(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
           colors: [
-            darkBlack,
-            Color(0xFF292929),
+            Color(0xFF0F172A),
+            Color(0xFF1E293B),
           ],
-          begin:
-              Alignment.topLeft,
-          end:
-              Alignment.bottomRight,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-        borderRadius:
-            BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF334155), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
           Container(
-            width: 55,
-            height: 55,
-            decoration:
-                BoxDecoration(
-              color: primaryRed,
-              borderRadius:
-                  BorderRadius.circular(16),
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.3),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.15),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
             ),
             child: Center(
               child: Text(
                 firstLetter,
-                style:
-                    const TextStyle(
-                  color:
-                      Colors.white,
-                  fontSize: 23,
-                  fontWeight:
-                      FontWeight.bold,
+                style: const TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
             ),
@@ -1516,64 +1541,94 @@ class _CreateInvoiceScreenState
           const SizedBox(width: 14),
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  name.isEmpty
-                      ? 'Customer'
-                      : name,
-                  maxLines: 1,
-                  overflow:
-                      TextOverflow.ellipsis,
-                  style:
-                      const TextStyle(
-                    color:
-                        Colors.white,
-                    fontSize: 18,
-                    fontWeight:
-                        FontWeight.bold,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name.isEmpty ? 'Customer' : name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.25), width: 0.8),
+                      ),
+                      child: const Text(
+                        'CLIENT',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 if (business.isNotEmpty) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 3),
                   Text(
                     business,
                     maxLines: 1,
-                    overflow:
-                        TextOverflow.ellipsis,
-                    style:
-                        const TextStyle(
-                      color:
-                          Colors.white70,
-                      fontSize: 13,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFCBD5E1),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],
-                if (mobile.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    mobile,
-                    style:
-                        const TextStyle(
-                      color:
-                          Colors.white60,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-                if (gstin.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    'GSTIN: $gstin',
-                    style:
-                        const TextStyle(
-                      color:
-                          Colors.white60,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 2,
+                  children: [
+                    if (mobile.isNotEmpty)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.phone_rounded, color: Color(0xFF94A3B8), size: 11),
+                          const SizedBox(width: 3),
+                          Text(
+                            mobile,
+                            style: const TextStyle(
+                              color: Color(0xFFCBD5E1),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (gstin.isNotEmpty)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.verified_rounded, color: Color(0xFF4ADE80), size: 11),
+                          const SizedBox(width: 3),
+                          Text(
+                            'GST: $gstin',
+                            style: const TextStyle(
+                              color: Color(0xFFCBD5E1),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -1607,31 +1662,17 @@ class _CreateInvoiceScreenState
 
     return Container(
       width: double.infinity,
-      margin:
-          const EdgeInsets.only(
-        bottom: 14,
-      ),
-      padding:
-          const EdgeInsets.all(15),
-      decoration:
-          BoxDecoration(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius:
-            BorderRadius.circular(18),
-        border:
-            Border.all(
-          color:
-              Colors.grey.shade200,
-        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black
-                .withValues(
-              alpha: 0.03,
-            ),
-            blurRadius: 8,
-            offset:
-                const Offset(0, 3),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -1640,28 +1681,24 @@ class _CreateInvoiceScreenState
           Row(
             children: [
               Container(
-                width: 34,
-                height: 34,
-                decoration:
-                    BoxDecoration(
-                  color:
-                      const Color(
-                    0xFFFFEBEE,
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
                   ),
-                  borderRadius:
-                      BorderRadius.circular(
-                    10,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: const Color(0xFFFFD700).withValues(alpha: 0.4),
                   ),
                 ),
                 child: Center(
                   child: Text(
-                    '${index + 1}',
-                    style:
-                        const TextStyle(
-                      color:
-                          primaryRed,
-                      fontWeight:
-                          FontWeight.bold,
+                    '#${index + 1}',
+                    style: const TextStyle(
+                      color: Color(0xFFFFD700),
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
@@ -1669,12 +1706,12 @@ class _CreateInvoiceScreenState
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
-                  'Service Item',
-                  style:
-                      TextStyle(
-                    fontSize: 16,
-                    fontWeight:
-                        FontWeight.bold,
+                  'Service / Item Details',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
+                    letterSpacing: -0.2,
                   ),
                 ),
               ),
@@ -1691,9 +1728,11 @@ class _CreateInvoiceScreenState
                   icon: const Icon(
                     Icons
                         .delete_outline_rounded,
-                    color:
-                        primaryRed,
+                    color: Color(0xFFDC2626),
+                    size: 20,
                   ),
+                  tooltip: 'Remove Item',
+                  visualDensity: VisualDensity.compact,
                 ),
             ],
           ),
@@ -1724,45 +1763,42 @@ class _CreateInvoiceScreenState
                   const Icon(
                 Icons
                     .description_outlined,
-                color:
-                    primaryRed,
+                color: Color(0xFF00897B),
               ),
               filled: true,
               fillColor:
-                  const Color(0xFFF8F8F8),
+                  const Color(0xFFF8FAFC),
               border:
                   OutlineInputBorder(
                 borderRadius:
                     BorderRadius.circular(
-                  14,
+                  12,
                 ),
                 borderSide:
-                    BorderSide(
-                  color:
-                      Colors.grey.shade300,
+                    const BorderSide(
+                  color: Color(0xFFE2E8F0),
                 ),
               ),
               enabledBorder:
                   OutlineInputBorder(
                 borderRadius:
                     BorderRadius.circular(
-                  14,
+                  12,
                 ),
                 borderSide:
-                    BorderSide(
-                  color:
-                      Colors.grey.shade300,
+                    const BorderSide(
+                  color: Color(0xFFE2E8F0),
                 ),
               ),
               focusedBorder:
                   const OutlineInputBorder(
                 borderRadius:
                     BorderRadius.all(
-                  Radius.circular(14),
+                  Radius.circular(12),
                 ),
                 borderSide:
                     BorderSide(
-                  color: primaryRed,
+                  color: Color(0xFF00897B),
                   width: 1.5,
                 ),
               ),
@@ -1781,12 +1817,21 @@ class _CreateInvoiceScreenState
               hintText: 'Enter service SAC code (e.g. 998233)',
               prefixIcon: const Icon(
                 Icons.qr_code_2_rounded,
-                color: primaryRed,
+                color: Color(0xFF00897B),
               ),
               filled: true,
-              fillColor: const Color(0xFFF8F8F8),
+              fillColor: const Color(0xFFF8FAFC),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              focusedBorder: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+                borderSide: BorderSide(color: Color(0xFF00897B), width: 1.5),
               ),
             ),
           ),
@@ -1849,21 +1894,27 @@ class _CreateInvoiceScreenState
                         const Icon(
                       Icons
                           .numbers_rounded,
-                      color:
-                          primaryRed,
+                      color: Color(0xFF00897B),
                     ),
                     filled: true,
                     fillColor:
-                        const Color(
-                      0xFFF8F8F8,
-                    ),
+                        const Color(0xFFF8FAFC),
                     border:
                         OutlineInputBorder(
                       borderRadius:
                           BorderRadius
                               .circular(
-                        14,
+                        12,
                       ),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    focusedBorder: const OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                      borderSide: BorderSide(color: Color(0xFF00897B), width: 1.5),
                     ),
                   ),
                 ),
@@ -1897,21 +1948,27 @@ class _CreateInvoiceScreenState
                         const Icon(
                       Icons
                           .currency_rupee_rounded,
-                      color:
-                          primaryRed,
+                      color: Color(0xFF00897B),
                     ),
                     filled: true,
                     fillColor:
-                        const Color(
-                      0xFFF8F8F8,
-                    ),
+                        const Color(0xFFF8FAFC),
                     border:
                         OutlineInputBorder(
                       borderRadius:
                           BorderRadius
                               .circular(
-                        14,
+                        12,
                       ),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    focusedBorder: const OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                      borderSide: BorderSide(color: Color(0xFF00897B), width: 1.5),
                     ),
                   ),
                 ),
@@ -1926,29 +1983,37 @@ class _CreateInvoiceScreenState
             padding:
                 const EdgeInsets.symmetric(
               horizontal: 14,
-              vertical: 11,
+              vertical: 10,
             ),
             decoration:
                 BoxDecoration(
-              color:
-                  background,
+              color: const Color(0xFFF8FAFC),
               borderRadius:
                   BorderRadius.circular(
                 12,
               ),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: Row(
               mainAxisAlignment:
                   MainAxisAlignment
                       .spaceBetween,
               children: [
-                const Text(
-                  'Item Amount',
-                  style:
-                      TextStyle(
-                    fontWeight:
-                        FontWeight.w600,
-                  ),
+                const Row(
+                  children: [
+                    Icon(Icons.calculate_outlined, size: 16, color: Color(0xFF64748B)),
+                    SizedBox(width: 6),
+                    Text(
+                      'Item Subtotal',
+                      style:
+                          TextStyle(
+                        fontWeight:
+                            FontWeight.w600,
+                        fontSize: 13,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ],
                 ),
                 Text(
                   '₹ ${amount.toStringAsFixed(2)}',
@@ -1957,8 +2022,7 @@ class _CreateInvoiceScreenState
                     fontSize: 16,
                     fontWeight:
                         FontWeight.bold,
-                    color:
-                        primaryRed,
+                    color: Color(0xFF00897B),
                   ),
                 ),
               ],
@@ -2345,14 +2409,23 @@ class _CreateInvoiceScreenState
                       ElevatedButton.icon(
                         onPressed: isSaving ? null : showServicePicker,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryRed,
+                          backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(10),
+                            side: const BorderSide(
+                              color: Color(0xFF334155),
+                              width: 0.8,
+                            ),
                           ),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          elevation: 1,
                         ),
-                        icon: const Icon(Icons.list_alt_rounded, size: 18),
-                        label: const Text('Pick Service', style: TextStyle(fontWeight: FontWeight.bold)),
+                        icon: const Icon(Icons.list_alt_rounded, size: 16, color: Colors.white),
+                        label: const Text(
+                          'Pick Service',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
@@ -2364,33 +2437,35 @@ class _CreateInvoiceScreenState
                             OutlinedButton
                                 .styleFrom(
                           foregroundColor:
-                              primaryRed,
+                              const Color(0xFF0F172A),
                           side:
                               const BorderSide(
                             color:
-                                primaryRed,
+                                Color(0xFFCBD5E1),
                           ),
                           shape:
                               RoundedRectangleBorder(
                             borderRadius:
                                 BorderRadius
                                     .circular(
-                              12,
+                              10,
                             ),
                           ),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         ),
                         icon:
                             const Icon(
-                          Icons.add,
-                          size: 20,
+                          Icons.add_rounded,
+                          size: 16,
                         ),
                         label:
                             const Text(
-                          'Add Service',
+                          'Add Item',
                           style:
                               TextStyle(
                             fontWeight:
                                 FontWeight.bold,
+                            fontSize: 12,
                           ),
                         ),
                       ),
@@ -2649,47 +2724,118 @@ class _CreateInvoiceScreenState
                         // =================================================
 
                         Container(
-                          width:
-                              double.infinity,
-                          padding:
-                              const EdgeInsets.all(
-                            15,
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 16,
                           ),
-                          decoration:
-                              BoxDecoration(
-                            color:
-                                const Color(
-                              0xFFFFEBEE,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
-                            borderRadius:
-                                BorderRadius
-                                    .circular(
-                              14,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: const Color(0xFF334155),
+                              width: 1.2,
                             ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment
-                                    .spaceBetween,
-                            children: [
-                              const Text(
-                                'Grand Total',
-                                style:
-                                    TextStyle(
-                                  fontSize: 18,
-                                  fontWeight:
-                                      FontWeight.bold,
-                                ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF0F172A).withValues(alpha: 0.25),
+                                blurRadius: 16,
+                                offset: const Offset(0, 6),
                               ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(5),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: const Icon(
+                                          Icons.receipt_long_rounded,
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Text(
+                                        'GRAND TOTAL',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFFE2E8F0),
+                                          letterSpacing: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.24),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      withoutGst
+                                          ? 'Non-GST'
+                                          : gstType == 'INTERSTATE'
+                                              ? 'IGST'
+                                              : 'CGST+SGST',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    'Net Payable',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      color: Colors.white.withValues(alpha: 0.75),
+                                    ),
+                                  ),
+                                  Text(
+                                    '₹ ${total.toStringAsFixed(2)}',
+                                    style: const TextStyle(
+                                      fontSize: 24,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
                               Text(
-                                '₹ ${total.toStringAsFixed(2)}',
-                                style:
-                                    const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight:
-                                      FontWeight.bold,
-                                  color:
-                                      primaryRed,
+                                'Taxable: ₹${subtotal.toStringAsFixed(2)}  •  Tax: ₹${gstAmount.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white.withValues(alpha: 0.5),
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
@@ -2707,19 +2853,26 @@ class _CreateInvoiceScreenState
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.grey.shade300),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.badge_outlined,
-                            color: primaryRed, size: 20),
+                        const Icon(Icons.verified_user_rounded,
+                            color: Color(0xFF0F172A), size: 20),
                         const SizedBox(width: 10),
                         const Text(
                           'Prepared by:',
                           style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
-                              color: Colors.grey),
+                              color: Color(0xFF64748B)),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -2745,52 +2898,38 @@ class _CreateInvoiceScreenState
                   // =================================================
 
                   SizedBox(
-                    width:
-                        double.infinity,
-                    height: 56,
-                    child:
-                        ElevatedButton.icon(
+                    width: double.infinity,
+                    height: 54,
+                    child: ElevatedButton.icon(
                       onPressed:
-                          isSaving ||
-                                  isLoadingEdit
-                              ? null
-                              : saveInvoice,
-                      style:
-                          ElevatedButton
-                              .styleFrom(
-                        backgroundColor:
-                            primaryRed,
-                        foregroundColor:
-                            Colors.white,
-                        disabledBackgroundColor:
-                            Colors.grey.shade400,
-                        shape:
-                            RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(
-                            15,
+                          isSaving || isLoadingEdit ? null : saveInvoice,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0F172A),
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: Colors.grey.shade400,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: const BorderSide(
+                            color: Color(0xFF334155),
+                            width: 1,
                           ),
                         ),
-                        elevation: 3,
+                        elevation: 4,
                       ),
                       icon: isSaving
                           ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child:
-                                  CircularProgressIndicator(
-                                strokeWidth:
-                                    2.5,
-                                color:
-                                    Colors.white,
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
                               ),
                             )
                           : Icon(
                               isEditMode
-                                  ? Icons
-                                      .update_rounded
-                                  : Icons
-                                      .save_rounded,
+                                  ? Icons.update_rounded
+                                  : Icons.save_rounded,
+                              color: Colors.white,
                             ),
                       label: Text(
                         isSaving
@@ -2802,11 +2941,10 @@ class _CreateInvoiceScreenState
                                 : withoutGst
                                     ? 'Save Invoice'
                                     : 'Save GST Invoice',
-                        style:
-                            const TextStyle(
-                          fontSize: 17,
-                          fontWeight:
-                              FontWeight.bold,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.3,
                         ),
                       ),
                     ),
@@ -2820,21 +2958,28 @@ class _CreateInvoiceScreenState
   Widget _sacChip(String label, VoidCallback onTap) {
     return InkWell(
       onTap: isSaving ? null : onTap,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-          color: primaryRed.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: primaryRed.withValues(alpha: 0.2)),
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFCBD5E1)),
         ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.bold,
-            color: primaryRed,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.tag_rounded, size: 11, color: Color(0xFF00897B)),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF334155),
+              ),
+            ),
+          ],
         ),
       ),
     );

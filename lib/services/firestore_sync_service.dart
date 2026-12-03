@@ -369,6 +369,41 @@ class FirestoreSyncService {
     } catch (e) {
       debugPrint('Pull company bank profile notice/timeout: $e');
     }
+
+    try {
+      final profileDoc = await _firestore
+          .collection('pstc_company_profile')
+          .doc('business_profile')
+          .get(const GetOptions(source: Source.serverAndCache))
+          .timeout(timeout);
+      if (profileDoc.exists && profileDoc.data() != null) {
+        final data = profileDoc.data()!;
+        final prefs = await SharedPreferences.getInstance();
+        for (final key in const [
+          'business_name',
+          'owner_name',
+          'business_mobile',
+          'business_whatsapp',
+          'business_email',
+          'business_address',
+          'business_gstin',
+          'business_pan',
+          'invoice_prefix',
+        ]) {
+          if (data[key] != null) {
+            await prefs.setString(key, data[key].toString());
+          }
+        }
+        if (data['business_mobile'] != null) {
+          await prefs.setString(
+            'business_phone',
+            data['business_mobile'].toString(),
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('Pull business profile notice/timeout: $e');
+    }
   }
 
   String _getCollectionName(String entityType) {

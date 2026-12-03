@@ -1,275 +1,264 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../utils/validators.dart';
 
 class BusinessProfileScreen extends StatefulWidget {
   const BusinessProfileScreen({super.key});
 
   @override
-  State<BusinessProfileScreen> createState() =>
-      _BusinessProfileScreenState();
+  State<BusinessProfileScreen> createState() => _BusinessProfileScreenState();
 }
 
-class _BusinessProfileScreenState
-    extends State<BusinessProfileScreen> {
-  // ==========================================================
-  // COLORS
-  // ==========================================================
+class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
+  // Ultra-Premium Monochrome MNC Executive Palette
+  static const Color primaryRed = Color(0xFF0F172A); // Obsidian Midnight
+  static const Color darkSlate = Color(0xFF0F172A); // Midnight Executive Slate
+  static const Color background = Color(0xFFF8FAFC); // Clean Canvas
+  static const Color cardBorder = Color(0xFFE2E8F0); // Micro-border
+  static const Color goldAccent = Color(0xFFE2E8F0); // Platinum Silver Accent
 
-  static const Color primaryRed = Color(0xFFB91C1C);
-  static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
-
-  // ==========================================================
-  // CONTROLLERS
-  // ==========================================================
-
-  final TextEditingController businessNameController =
-      TextEditingController();
-
-  final TextEditingController ownerNameController =
-      TextEditingController();
-
-  final TextEditingController mobileController =
-      TextEditingController();
-
-  final TextEditingController whatsappController =
-      TextEditingController();
-
-  final TextEditingController emailController =
-      TextEditingController();
-
-  final TextEditingController addressController =
-      TextEditingController();
-
-  final TextEditingController gstinController =
-      TextEditingController();
-
-  final TextEditingController panController =
-      TextEditingController();
-
-  final TextEditingController bankNameController =
-      TextEditingController();
-
-  final TextEditingController accountNumberController =
-      TextEditingController();
-
-  final TextEditingController ifscController =
-      TextEditingController();
-
-  final TextEditingController branchController =
-      TextEditingController();
-
-  final TextEditingController invoicePrefixController =
-      TextEditingController();
+  // Form Controllers
+  final TextEditingController businessNameController = TextEditingController();
+  final TextEditingController ownerNameController = TextEditingController();
+  final TextEditingController mobileController = TextEditingController();
+  final TextEditingController whatsappController = TextEditingController();
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController addressController = TextEditingController();
+  final TextEditingController gstinController = TextEditingController();
+  final TextEditingController panController = TextEditingController();
+  final TextEditingController bankNameController = TextEditingController();
+  final TextEditingController accountNumberController = TextEditingController();
+  final TextEditingController ifscController = TextEditingController();
+  final TextEditingController branchController = TextEditingController();
+  final TextEditingController invoicePrefixController = TextEditingController();
 
   bool isLoading = true;
   bool isSaving = false;
 
-  // ==========================================================
-  // INIT
-  // ==========================================================
+  void _onFieldChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _loadBusinessProfile();
+    // Update live banner when business name or owner changes
+    businessNameController.addListener(_onFieldChanged);
+    ownerNameController.addListener(_onFieldChanged);
+    gstinController.addListener(_onFieldChanged);
+    panController.addListener(_onFieldChanged);
   }
-
-  // ==========================================================
-  // LOAD BUSINESS PROFILE
-  // ==========================================================
 
   Future<void> _loadBusinessProfile() async {
     try {
-      final preferences =
-          await SharedPreferences.getInstance();
+      final preferences = await SharedPreferences.getInstance();
 
       businessNameController.text =
-          preferences.getString('business_name') ??
-              'PS Tax Consultancy';
-
+          preferences.getString('business_name') ?? 'PS Tax Consultancy';
       ownerNameController.text =
-          preferences.getString('owner_name') ?? '';
-
+          preferences.getString('owner_name') ?? 'Tax Consultant';
       mobileController.text =
-          preferences.getString('business_mobile') ?? '';
-
+          preferences.getString('business_mobile') ??
+              preferences.getString('business_phone') ??
+              '7339533148';
       whatsappController.text =
-          preferences.getString('business_whatsapp') ?? '';
-
+          preferences.getString('business_whatsapp') ?? '7339533148';
       emailController.text =
-          preferences.getString('business_email') ?? '';
-
+          preferences.getString('business_email') ?? 'pstaxconsultancyoffice@gmail.com';
       addressController.text =
-          preferences.getString('business_address') ?? '';
-
+          preferences.getString('business_address') ??
+              'V.V complex udayarpalayam main road, Sendurai 621714';
       gstinController.text =
           preferences.getString('business_gstin') ?? '';
-
       panController.text =
           preferences.getString('business_pan') ?? '';
-
       bankNameController.text =
           preferences.getString('bank_name') ?? '';
-
       accountNumberController.text =
-          preferences.getString('account_number') ?? '';
-
+          preferences.getString('bank_account_number') ??
+              preferences.getString('account_number') ??
+              '';
       ifscController.text =
-          preferences.getString('ifsc_code') ?? '';
-
+          preferences.getString('bank_ifsc') ??
+              preferences.getString('ifsc_code') ??
+              '';
       branchController.text =
-          preferences.getString('bank_branch') ?? '';
-
+          preferences.getString('bank_branch') ??
+              preferences.getString('branch') ??
+              '';
       invoicePrefixController.text =
           preferences.getString('invoice_prefix') ?? 'INV';
 
       if (!mounted) return;
-
-      setState(() {
-        isLoading = false;
-      });
-    } catch (e) {
+      setState(() => isLoading = false);
+    } catch (_) {
       if (!mounted) return;
-
-      setState(() {
-        isLoading = false;
-      });
+      setState(() => isLoading = false);
     }
   }
 
-  // ==========================================================
-  // SAVE BUSINESS PROFILE
-  // ==========================================================
-
   Future<void> _saveBusinessProfile() async {
-    if (businessNameController.text.trim().isEmpty) {
-      _showMessage(
-        'Business Name is required',
-        isError: true,
-      );
+    final bName = businessNameController.text.trim();
+    final oName = ownerNameController.text.trim();
+    final mobile = mobileController.text.trim();
+    final whatsapp = whatsappController.text.trim();
+    final email = emailController.text.trim();
+    final address = addressController.text.trim();
+    final gstin = gstinController.text.trim().toUpperCase();
+    final pan = panController.text.trim().toUpperCase();
+    final bankName = bankNameController.text.trim();
+    final accNumber = accountNumberController.text.trim();
+    final ifsc = ifscController.text.trim().toUpperCase();
+    final branch = branchController.text.trim();
+    final invoicePrefix = invoicePrefixController.text.trim().toUpperCase();
+
+    if (bName.isEmpty) {
+      _showMessage('Business Name is required', isError: true);
+      return;
+    }
+    if (gstin.isNotEmpty && !AppValidators.isValidGstin(gstin)) {
+      _showMessage('Please enter a valid 15-character GSTIN', isError: true);
+      return;
+    }
+    if (pan.isNotEmpty && !AppValidators.isValidPan(pan)) {
+      _showMessage('Please enter a valid 10-character PAN (e.g. ABCDE1234F)', isError: true);
+      return;
+    }
+    if (mobile.isNotEmpty && !AppValidators.isValidPhone(mobile)) {
+      _showMessage('Please enter a valid 10-digit Mobile number', isError: true);
+      return;
+    }
+    if (whatsapp.isNotEmpty && !AppValidators.isValidPhone(whatsapp)) {
+      _showMessage('Please enter a valid WhatsApp number', isError: true);
+      return;
+    }
+    if (email.isNotEmpty && !AppValidators.isValidEmail(email)) {
+      _showMessage('Please enter a valid Official Email address', isError: true);
+      return;
+    }
+    if (ifsc.isNotEmpty && !AppValidators.isValidIfsc(ifsc)) {
+      _showMessage('Please enter a valid 11-character IFSC code (e.g. SBIN0001234)', isError: true);
       return;
     }
 
-    setState(() {
-      isSaving = true;
-    });
+    HapticFeedback.mediumImpact();
+    setState(() => isSaving = true);
 
     try {
-      final preferences =
-          await SharedPreferences.getInstance();
+      final preferences = await SharedPreferences.getInstance();
 
-      await preferences.setString(
-        'business_name',
-        businessNameController.text.trim(),
-      );
-
-      await preferences.setString(
-        'owner_name',
-        ownerNameController.text.trim(),
-      );
-
-      await preferences.setString(
-        'business_mobile',
-        mobileController.text.trim(),
-      );
-
-      await preferences.setString(
-        'business_whatsapp',
-        whatsappController.text.trim(),
-      );
-
-      await preferences.setString(
-        'business_email',
-        emailController.text.trim(),
-      );
-
-      await preferences.setString(
-        'business_address',
-        addressController.text.trim(),
-      );
-
-      await preferences.setString(
-        'business_gstin',
-        gstinController.text.trim().toUpperCase(),
-      );
-
-      await preferences.setString(
-        'business_pan',
-        panController.text.trim().toUpperCase(),
-      );
-
-      await preferences.setString(
-        'bank_name',
-        bankNameController.text.trim(),
-      );
-
-      await preferences.setString(
-        'account_number',
-        accountNumberController.text.trim(),
-      );
-
-      await preferences.setString(
-        'ifsc_code',
-        ifscController.text.trim().toUpperCase(),
-      );
-
-      await preferences.setString(
-        'bank_branch',
-        branchController.text.trim(),
-      );
-
+      await preferences.setString('business_name', bName);
+      await preferences.setString('owner_name', oName);
+      await preferences.setString('business_mobile', mobile);
+      await preferences.setString('business_phone', mobile);
+      await preferences.setString('business_whatsapp', whatsapp);
+      await preferences.setString('business_email', email);
+      await preferences.setString('business_address', address);
+      await preferences.setString('business_gstin', gstin);
+      await preferences.setString('business_pan', pan);
+      await preferences.setString('bank_name', bankName);
+      await preferences.setString('bank_account_number', accNumber);
+      await preferences.setString('account_number', accNumber);
+      await preferences.setString('bank_ifsc', ifsc);
+      await preferences.setString('ifsc_code', ifsc);
+      await preferences.setString('bank_branch', branch);
+      await preferences.setString('branch', branch);
       await preferences.setString(
         'invoice_prefix',
-        invoicePrefixController.text.trim().toUpperCase(),
+        invoicePrefix.isEmpty ? 'INV' : invoicePrefix,
       );
+
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        final updatedBy = user.email ?? user.phoneNumber ?? user.uid;
+        final nowIso = DateTime.now().toIso8601String();
+        try {
+          await FirebaseFirestore.instance
+              .collection('pstc_company_profile')
+              .doc('business_profile')
+              .set({
+            'business_name': bName,
+            'owner_name': oName,
+            'business_mobile': mobile,
+            'business_whatsapp': whatsapp,
+            'business_email': email,
+            'business_address': address,
+            'business_gstin': gstin,
+            'business_pan': pan,
+            'invoice_prefix': invoicePrefix.isEmpty ? 'INV' : invoicePrefix,
+            'updated_at': nowIso,
+            'updated_by': updatedBy,
+          }, SetOptions(merge: true));
+
+          await FirebaseFirestore.instance
+              .collection('pstc_company_profile')
+              .doc('bank_details')
+              .set({
+            'bank_name': bankName,
+            'bank_account_number': accNumber,
+            'bank_ifsc': ifsc,
+            'bank_branch': branch,
+            'updated_at': nowIso,
+            'updated_by': updatedBy,
+          }, SetOptions(merge: true));
+        } catch (cloudError) {
+          debugPrint('Firestore business profile sync notice: $cloudError');
+        }
+      }
 
       if (!mounted) return;
-
-      setState(() {
-        isSaving = false;
-      });
-
-      _showMessage(
-        'Business Profile saved successfully',
-      );
+      setState(() => isSaving = false);
+      _showMessage('Business Profile updated successfully!');
     } catch (e) {
       if (!mounted) return;
-
-      setState(() {
-        isSaving = false;
-      });
-
-      _showMessage(
-        'Unable to save Business Profile',
-        isError: true,
-      );
+      setState(() => isSaving = false);
+      _showMessage('Unable to save Business Profile: $e', isError: true);
     }
   }
 
-  // ==========================================================
-  // MESSAGE
-  // ==========================================================
-
-  void _showMessage(
-    String message, {
-    bool isError = false,
-  }) {
+  void _showMessage(String message, {bool isError = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor:
-            isError ? Colors.red : Colors.green,
+        content: Row(
+          children: [
+            Icon(
+              isError ? Icons.error_outline_rounded : Icons.check_circle_rounded,
+              color: isError ? Colors.red.shade300 : const Color(0xFF10B981),
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: darkSlate,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }
 
-  // ==========================================================
-  // DISPOSE
-  // ==========================================================
-
   @override
   void dispose() {
+    businessNameController.removeListener(_onFieldChanged);
+    ownerNameController.removeListener(_onFieldChanged);
+    gstinController.removeListener(_onFieldChanged);
+    panController.removeListener(_onFieldChanged);
     businessNameController.dispose();
     ownerNameController.dispose();
     mobileController.dispose();
@@ -283,478 +272,613 @@ class _BusinessProfileScreenState
     ifscController.dispose();
     branchController.dispose();
     invoicePrefixController.dispose();
-
     super.dispose();
   }
-
-  // ==========================================================
-  // BUILD
-  // ==========================================================
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: background,
-
-      // ======================================================
-      // APP BAR
-      // ======================================================
-
       appBar: AppBar(
-        backgroundColor: darkBlack,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: darkSlate,
         elevation: 0,
-        title: const Text(
-          'Business Profile',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+        centerTitle: false,
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Business Profile',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                letterSpacing: -0.3,
+              ),
+            ),
+            Text(
+              'Enterprise Entity & Tax Filing Configuration',
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: cardBorder),
         ),
       ),
-
-      // ======================================================
-      // BODY
-      // ======================================================
-
       body: isLoading
           ? const Center(
-              child: CircularProgressIndicator(),
+              child: CircularProgressIndicator(color: primaryRed),
             )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
-                16,
-                18,
-                16,
-                30,
-              ),
-              child: Column(
-                crossAxisAlignment:
-                    CrossAxisAlignment.start,
-                children: [
-                  // =================================================
-                  // PROFILE HEADER
-                  // =================================================
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
+              children: [
+                // 1. EXECUTIVE MNC CORPORATE IDENTITY CARD
+                _buildExecutiveIdentityCard(),
+                const SizedBox(height: 22),
 
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [
-                          Color(0xFF0F172A),
-                          Color(0xFF292929),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius:
-                          BorderRadius.circular(22),
+                // 2. GROUP 1: LEGAL ENTITY & TAX IDENTIFIERS
+                _buildCardGroup(
+                  sectionTitle: 'Legal Entity & Tax Registrations',
+                  sectionSubtitle: 'Official business name, consultant identity & tax numbers',
+                  sectionIcon: Icons.account_balance_rounded,
+                  children: [
+                    _premiumField(
+                      controller: businessNameController,
+                      label: 'Legal Business / Office Name',
+                      hint: 'e.g. PS Tax Consultancy',
+                      icon: Icons.business_rounded,
+                      required: true,
+                      capitalization: TextCapitalization.words,
                     ),
-                    child: Row(
+                    const SizedBox(height: 12),
+                    _premiumField(
+                      controller: ownerNameController,
+                      label: 'Owner / Consultant Name',
+                      hint: 'e.g. S. Sanjai / Tax Consultant',
+                      icon: Icons.person_outline_rounded,
+                      capitalization: TextCapitalization.words,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
                       children: [
-                        Container(
-                          width: 72,
-                          height: 72,
-                          padding:
-                              const EdgeInsets.all(5),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius:
-                                BorderRadius.circular(18),
-                          ),
-                          child: Image.asset(
-                            'assets/images/ps_tax_consultancy_logo.png',
-                            fit: BoxFit.contain,
+                        Expanded(
+                          flex: 3,
+                          child: _premiumField(
+                            controller: gstinController,
+                            label: 'GSTIN Number',
+                            hint: '15-Digit GST Number',
+                            icon: Icons.verified_user_outlined,
+                            capitalization: TextCapitalization.characters,
+                            helperText: gstinController.text.trim().isNotEmpty
+                                ? '${gstinController.text.trim().length}/15 Chars'
+                                : null,
                           ),
                         ),
-
-                        const SizedBox(width: 14),
-
+                        const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'PS Tax Consultancy',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 19,
-                                  fontWeight:
-                                      FontWeight.bold,
-                                ),
-                              ),
-
-                              const SizedBox(height: 5),
-
-                              const Text(
-                                'BUSINESS PROFILE',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 10,
-                                  fontWeight:
-                                      FontWeight.bold,
-                                  letterSpacing: 1,
-                                ),
-                              ),
-
-                              const SizedBox(height: 8),
-
-                              Container(
-                                padding:
-                                    const EdgeInsets
-                                        .symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: primaryRed,
-                                  borderRadius:
-                                      BorderRadius.circular(
-                                    15,
-                                  ),
-                                ),
-                                child: const Text(
-                                  'Edit Business Details',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight:
-                                        FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ],
+                          flex: 2,
+                          child: _premiumField(
+                            controller: panController,
+                            label: 'Income Tax PAN',
+                            hint: '10-Digit PAN',
+                            icon: Icons.badge_outlined,
+                            capitalization: TextCapitalization.characters,
+                            helperText: panController.text.trim().isNotEmpty
+                                ? '${panController.text.trim().length}/10 Chars'
+                                : null,
                           ),
                         ),
                       ],
                     ),
-                  ),
+                  ],
+                ),
+                const SizedBox(height: 20),
 
-                  const SizedBox(height: 24),
-
-                  // =================================================
-                  // BUSINESS INFORMATION
-                  // =================================================
-
-                  _sectionTitle(
-                    'Business Information',
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _textField(
-                    controller:
-                        businessNameController,
-                    label: 'Business Name',
-                    hint: 'Enter business name',
-                    icon:
-                        Icons.business_outlined,
-                    required: true,
-                  ),
-
-                  _textField(
-                    controller:
-                        ownerNameController,
-                    label:
-                        'Owner / Consultant Name',
-                    hint:
-                        'Enter owner or consultant name',
-                    icon:
-                        Icons.person_outline_rounded,
-                  ),
-
-                  _textField(
-                    controller:
-                        mobileController,
-                    label: 'Mobile Number',
-                    hint:
-                        'Enter mobile number',
-                    icon:
-                        Icons.phone_outlined,
-                    keyboardType:
-                        TextInputType.phone,
-                  ),
-
-                  _textField(
-                    controller:
-                        whatsappController,
-                    label: 'WhatsApp Number',
-                    hint:
-                        'Enter WhatsApp number',
-                    icon:
-                        Icons.chat_outlined,
-                    keyboardType:
-                        TextInputType.phone,
-                  ),
-
-                  _textField(
-                    controller:
-                        emailController,
-                    label: 'Email Address',
-                    hint:
-                        'Enter email address',
-                    icon:
-                        Icons.email_outlined,
-                    keyboardType:
-                        TextInputType.emailAddress,
-                  ),
-
-                  _textField(
-                    controller:
-                        addressController,
-                    label: 'Business Address',
-                    hint:
-                        'Enter complete business address',
-                    icon:
-                        Icons.location_on_outlined,
-                    maxLines: 4,
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // =================================================
-                  // TAX INFORMATION
-                  // =================================================
-
-                  _sectionTitle(
-                    'Tax Information',
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _textField(
-                    controller:
-                        gstinController,
-                    label: 'GSTIN',
-                    hint:
-                        'Enter GSTIN',
-                    icon:
-                        Icons.receipt_long_outlined,
-                    textCapitalization:
-                        TextCapitalization.characters,
-                  ),
-
-                  _textField(
-                    controller:
-                        panController,
-                    label: 'PAN',
-                    hint:
-                        'Enter PAN',
-                    icon:
-                        Icons.badge_outlined,
-                    textCapitalization:
-                        TextCapitalization.characters,
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // =================================================
-                  // BANK INFORMATION
-                  // =================================================
-
-                  _sectionTitle(
-                    'Bank Information',
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _textField(
-                    controller:
-                        bankNameController,
-                    label: 'Bank Name',
-                    hint:
-                        'Enter bank name',
-                    icon:
-                        Icons.account_balance_outlined,
-                  ),
-
-                  _textField(
-                    controller:
-                        accountNumberController,
-                    label: 'Account Number',
-                    hint:
-                        'Enter account number',
-                    icon:
-                        Icons.credit_card_outlined,
-                    keyboardType:
-                        TextInputType.number,
-                  ),
-
-                  _textField(
-                    controller:
-                        ifscController,
-                    label: 'IFSC Code',
-                    hint:
-                        'Enter IFSC code',
-                    icon:
-                        Icons.account_balance_wallet_outlined,
-                    textCapitalization:
-                        TextCapitalization.characters,
-                  ),
-
-                  _textField(
-                    controller:
-                        branchController,
-                    label: 'Branch',
-                    hint:
-                        'Enter bank branch',
-                    icon:
-                        Icons.location_city_outlined,
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // =================================================
-                  // INVOICE SETTINGS
-                  // =================================================
-
-                  _sectionTitle(
-                    'Invoice Settings',
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _textField(
-                    controller:
-                        invoicePrefixController,
-                    label: 'Invoice Prefix',
-                    hint:
-                        'Example: INV',
-                    icon:
-                        Icons.tag_outlined,
-                    textCapitalization:
-                        TextCapitalization.characters,
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // =================================================
-                  // SAVE BUTTON
-                  // =================================================
-
-                  SizedBox(
-                    width: double.infinity,
-                    height: 54,
-                    child: ElevatedButton.icon(
-                      onPressed: isSaving
-                          ? null
-                          : _saveBusinessProfile,
-                      icon: isSaving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child:
-                                  CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(
-                              Icons.save_outlined,
-                            ),
-                      label: Text(
-                        isSaving
-                            ? 'SAVING...'
-                            : 'SAVE BUSINESS PROFILE',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              FontWeight.bold,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      style:
-                          ElevatedButton.styleFrom(
-                        backgroundColor:
-                            primaryRed,
-                        foregroundColor:
-                            Colors.white,
-                        disabledBackgroundColor:
-                            Colors.grey,
-                        elevation: 0,
-                        shape:
-                            RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(
-                            15,
+                // 3. GROUP 2: CONTACT & OFFICIAL COMMUNICATIONS
+                _buildCardGroup(
+                  sectionTitle: 'Official Contact & Office Address',
+                  sectionSubtitle: 'Client calling line, WhatsApp business & physical office address',
+                  sectionIcon: Icons.contact_phone_rounded,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _premiumField(
+                            controller: mobileController,
+                            label: 'Official Calling Line',
+                            hint: '10-Digit Mobile',
+                            icon: Icons.phone_rounded,
+                            keyboardType: TextInputType.phone,
                           ),
                         ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _premiumField(
+                            controller: whatsappController,
+                            label: 'WhatsApp Business',
+                            hint: 'WhatsApp Number',
+                            icon: Icons.chat_rounded,
+                            keyboardType: TextInputType.phone,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _premiumField(
+                      controller: emailController,
+                      label: 'Official Email Address',
+                      hint: 'e.g. pstaxconsultancyoffice@gmail.com',
+                      icon: Icons.alternate_email_rounded,
+                      keyboardType: TextInputType.emailAddress,
+                    ),
+                    const SizedBox(height: 12),
+                    _premiumField(
+                      controller: addressController,
+                      label: 'Registered Office Address',
+                      hint: 'Door no, street, landmark, city & pincode',
+                      icon: Icons.location_on_outlined,
+                      maxLines: 2,
+                      capitalization: TextCapitalization.sentences,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // 4. GROUP 3: BANKING & INVOICE SETTINGS
+                _buildCardGroup(
+                  sectionTitle: 'Banking & Invoice Numbering Preferences',
+                  sectionSubtitle: 'Bank details for payment QR generation and default invoice code',
+                  sectionIcon: Icons.account_balance_wallet_rounded,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: _premiumField(
+                            controller: bankNameController,
+                            label: 'Bank Name',
+                            hint: 'e.g. State Bank of India / HDFC',
+                            icon: Icons.account_balance_rounded,
+                            capitalization: TextCapitalization.words,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: _premiumField(
+                            controller: branchController,
+                            label: 'Bank Branch',
+                            hint: 'e.g. Sendurai',
+                            icon: Icons.location_city_rounded,
+                            capitalization: TextCapitalization.words,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: _premiumField(
+                            controller: accountNumberController,
+                            label: 'Bank Account Number',
+                            hint: 'Account No',
+                            icon: Icons.credit_card_rounded,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: _premiumField(
+                            controller: ifscController,
+                            label: 'IFSC Code',
+                            hint: '11-char IFSC',
+                            icon: Icons.qr_code_rounded,
+                            capitalization: TextCapitalization.characters,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _premiumField(
+                      controller: invoicePrefixController,
+                      label: 'Default Invoice Series Prefix',
+                      hint: 'e.g. INV, PST, 2026',
+                      icon: Icons.tag_rounded,
+                      capitalization: TextCapitalization.characters,
+                      helperText: 'Prefix used when auto-generating invoice numbers',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 28),
+
+                // 5. ULTRA-PREMIUM MNC SAVE BUTTON
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    onPressed: isSaving ? null : _saveBusinessProfile,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryRed,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: primaryRed.withValues(alpha: 0.5),
+                      elevation: 2,
+                      shadowColor: primaryRed.withValues(alpha: 0.35),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
                       ),
                     ),
+                    child: isSaving
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                            ),
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.save_rounded, size: 20),
+                              SizedBox(width: 10),
+                              Text(
+                                'Save Business Profile',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
+                ),
+                const SizedBox(height: 16),
 
-                  const SizedBox(height: 25),
-
-                  // =================================================
-                  // FOOTER
-                  // =================================================
-
-                  const Center(
-                    child: Text(
-                      'PS Tax Consultancy',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            FontWeight.bold,
-                        color: Colors.black45,
+                // Footer
+                Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.shield_outlined, size: 14, color: Color(0xFF94A3B8)),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Secured & Encrypted • PS Tax Consultancy Engine',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade600,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-
-                  const SizedBox(height: 5),
-
-                  const Center(
-                    child: Text(
-                      'Professional Tax & Business Solutions',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.black38,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
     );
   }
 
-  // ==========================================================
-  // SECTION TITLE
-  // ==========================================================
+  // ============================================================
+  // EXECUTIVE IDENTITY CARD (HERO)
+  // ============================================================
+  Widget _buildExecutiveIdentityCard() {
+    final name = businessNameController.text.trim().isNotEmpty
+        ? businessNameController.text.trim()
+        : 'PS Tax Consultancy';
+    final owner = ownerNameController.text.trim().isNotEmpty
+        ? ownerNameController.text.trim()
+        : 'Tax Consultant';
+    final gstin = gstinController.text.trim().toUpperCase();
+    final pan = panController.text.trim().toUpperCase();
 
-  Widget _sectionTitle(String title) {
-    return Row(
-      children: [
-        Container(
-          width: 4,
-          height: 22,
-          decoration: BoxDecoration(
-            color: primaryRed,
-            borderRadius:
-                BorderRadius.circular(4),
-          ),
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFF090D16), // Deep Obsidian
+            Color(0xFF0F172A), // Midnight Slate
+            Color(0xFF1E293B), // Charcoal Slate
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-
-        const SizedBox(width: 9),
-
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: darkBlack,
-          ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFF334155),
+          width: 1.3,
         ),
-      ],
+        boxShadow: [
+          BoxShadow(
+            color: darkSlate.withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Top row: Entity Badge + Verified Pill
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.2),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.apartment_rounded, color: Colors.white, size: 13),
+                    SizedBox(width: 5),
+                    Text(
+                      'CORPORATE TAX ENTITY',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: goldAccent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: goldAccent.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.verified_rounded, color: goldAccent, size: 13),
+                    SizedBox(width: 4),
+                    Text(
+                      'VERIFIED',
+                      style: TextStyle(
+                        color: goldAccent,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Middle row: Logo + Business Name + Owner
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // Logo tile
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: goldAccent, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    'assets/images/logo.png',
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => const Icon(
+                      Icons.business_center_rounded,
+                      color: goldAccent,
+                      size: 32,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+
+              // Title & Subtitle
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      owner,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: goldAccent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'GST • Income Tax • Accounts & Business Filings',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          // Bottom pill row: GSTIN & PAN badges
+          if (gstin.isNotEmpty || pan.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (gstin.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                    ),
+                    child: Text(
+                      'GSTIN: $gstin',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                if (pan.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                    ),
+                    child: Text(
+                      'PAN: $pan',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 
-  // ==========================================================
-  // TEXT FIELD
-  // ==========================================================
+  // ============================================================
+  // GROUPED CARD CONTAINER
+  // ============================================================
+  Widget _buildCardGroup({
+    required String sectionTitle,
+    required String sectionSubtitle,
+    required IconData sectionIcon,
+    required List<Widget> children,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cardBorder, width: 1.1),
+        boxShadow: [
+          BoxShadow(
+            color: darkSlate.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Section header
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: primaryRed.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: primaryRed.withValues(alpha: 0.18),
+                  ),
+                ),
+                child: Icon(sectionIcon, color: primaryRed, size: 19),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      sectionTitle,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: darkSlate,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    Text(
+                      sectionSubtitle,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(height: 1, color: cardBorder),
+          const SizedBox(height: 14),
 
-  Widget _textField({
+          // Form fields
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // PREDICTABLE PREMIUM FORM INPUT
+  // ============================================================
+  Widget _premiumField({
     required TextEditingController controller,
     required String label,
     required String hint,
@@ -762,59 +886,71 @@ class _BusinessProfileScreenState
     TextInputType? keyboardType,
     int maxLines = 1,
     bool required = false,
-    TextCapitalization textCapitalization =
-        TextCapitalization.none,
+    TextCapitalization capitalization = TextCapitalization.none,
+    String? helperText,
   }) {
-    return Container(
-      margin: const EdgeInsets.only(
-        bottom: 12,
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        maxLines: maxLines,
-        textCapitalization: textCapitalization,
-        decoration: InputDecoration(
-          labelText:
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
               required ? '$label *' : label,
-          hintText: hint,
-          prefixIcon: Icon(
-            icon,
-            color: darkBlack,
-          ),
-          filled: true,
-          fillColor: Colors.white,
-          contentPadding:
-              const EdgeInsets.symmetric(
-            horizontal: 15,
-            vertical: 16,
-          ),
-          border: OutlineInputBorder(
-            borderRadius:
-                BorderRadius.circular(15),
-            borderSide: BorderSide(
-              color: Colors.grey.shade300,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF334155),
+              ),
             ),
+            if (helperText != null)
+              Text(
+                helperText,
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF94A3B8),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: controller,
+          keyboardType: keyboardType,
+          maxLines: maxLines,
+          textCapitalization: capitalization,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: darkSlate,
           ),
-          enabledBorder:
-              OutlineInputBorder(
-            borderRadius:
-                BorderRadius.circular(15),
-            borderSide: BorderSide(
-              color: Colors.grey.shade300,
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w400,
+              color: Colors.grey.shade400,
             ),
-          ),
-          focusedBorder:
-              OutlineInputBorder(
-            borderRadius:
-                BorderRadius.circular(15),
-            borderSide: const BorderSide(
-              color: primaryRed,
-              width: 1.5,
+            prefixIcon: Icon(icon, color: const Color(0xFF64748B), size: 19),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            filled: true,
+            fillColor: const Color(0xFFF8FAFC),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: cardBorder),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: cardBorder),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: primaryRed, width: 1.5),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
