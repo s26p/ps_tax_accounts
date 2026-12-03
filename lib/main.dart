@@ -229,7 +229,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                     backgroundColor: Color(0xFFF8FAFC),
                     body: Center(
                       child: CircularProgressIndicator(
-                        color: Color(0xFFB91C1C),
+                        color: Color(0xFF0F172A),
                       ),
                     ),
                   );
@@ -250,7 +250,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                     backgroundColor: Color(0xFFF8FAFC),
                     body: Center(
                       child: CircularProgressIndicator(
-                        color: Color(0xFFB91C1C),
+                        color: Color(0xFF0F172A),
                       ),
                     ),
                   );
@@ -269,13 +269,13 @@ class PSTaxAccountsApp extends StatelessWidget {
                               width: 80,
                               height: 80,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFB91C1C).withValues(alpha: 0.1),
+                                color: const Color(0xFF0F172A).withValues(alpha: 0.08),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
                                 Icons.cloud_off_rounded,
                                 size: 40,
-                                color: Color(0xFFB91C1C),
+                                color: Color(0xFF0F172A),
                               ),
                             ),
                             const SizedBox(height: 20),

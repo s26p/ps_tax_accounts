@@ -24,6 +24,9 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
 
   int _pendingCount = 0;
   bool _pendingMayExceedLimit = false;
+  Map<String, int> _localCounts = const {'customers': 0, 'invoices': 0, 'payments': 0};
+  Map<String, int> _cloudCounts = const {'customers': 0, 'invoices': 0, 'payments': 0};
+  String? _lastSyncError;
 
   String _statusTitle = 'Checking...';
   String _statusMessage = 'Connecting to Cloud Firestore...';
@@ -39,6 +42,8 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
     try {
       final queue =
           await DatabaseHelper.instance.getPendingSyncQueue(limit: 500);
+      final localCounts =
+          await DatabaseHelper.instance.getSyncDiagnosticsCounts();
 
       if (!mounted) return;
 
@@ -46,6 +51,11 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
         _queueLoaded = true;
         _pendingCount = queue.length;
         _pendingMayExceedLimit = queue.length == 500;
+        _localCounts = localCounts;
+        _cloudCounts = Map<String, int>.from(
+          FirestoreSyncService.instance.lastCloudCountsNotifier.value,
+        );
+        _lastSyncError = FirestoreSyncService.instance.lastErrorNotifier.value;
       });
     } catch (_) {
       if (!mounted) return;
@@ -94,6 +104,24 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
 
       if (!mounted) return;
 
+      final syncErr = FirestoreSyncService.instance.lastErrorNotifier.value;
+      if (syncErr != null && syncErr.isNotEmpty) {
+        setState(() {
+          _connected = FirebaseAuth.instance.currentUser != null;
+          _statusTitle = 'Sync Incomplete';
+          _statusMessage = syncErr;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Sync notice: $syncErr'),
+            backgroundColor: const Color(0xFF334155),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+
       setState(() {
         _connected = true;
         _statusTitle = 'Connected (Online)';
@@ -101,12 +129,12 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text(
+        const SnackBar(
+          content: Text(
             'Online Cloud Sync Complete! All data is updated across devices.',
           ),
-          backgroundColor: Colors.green.shade700,
-          duration: const Duration(seconds: 4),
+          backgroundColor: Color(0xFF0F172A),
+          duration: Duration(seconds: 4),
         ),
       );
     } catch (error) {
@@ -120,7 +148,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Sync failed: $error'),
-          backgroundColor: Colors.red.shade700,
+          backgroundColor: const Color(0xFF334155),
         ),
       );
 
@@ -310,6 +338,17 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                       : '$_pendingCount record(s) pending cloud upload.')
                   : 'Reading local sync queue...',
               iconColor: const Color(0xFF0F172A),
+            ),
+
+            _informationCard(
+              icon: Icons.dataset_outlined,
+              title: 'Local vs Cloud Records',
+              value:
+                  'C: ${_localCounts['customers'] ?? 0}  •  I: ${_localCounts['invoices'] ?? 0}  •  P: ${_localCounts['payments'] ?? 0}',
+              subtitle: _lastSyncError != null && _lastSyncError!.isNotEmpty
+                  ? 'Last sync error: $_lastSyncError'
+                  : 'Last cloud pull — Customers: ${_cloudCounts['customers'] ?? 0}, Invoices: ${_cloudCounts['invoices'] ?? 0}, Payments: ${_cloudCounts['payments'] ?? 0}',
+              iconColor: const Color(0xFF1E293B),
             ),
 
             Container(

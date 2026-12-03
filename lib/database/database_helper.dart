@@ -14,6 +14,36 @@ class DatabaseHelper {
 
   static Database? _database;
   static int _placeholderSeq = 0;
+  static Future<void> _remoteSyncChain = Future<void>.value();
+
+  static Future<T> _runRemoteSyncSerialized<T>(Future<T> Function() action) {
+    final next = _remoteSyncChain.catchError((_) {}).then((_) => action());
+    _remoteSyncChain = next.then<void>((_) {}, onError: (_) {});
+    return next;
+  }
+
+  static double _safeDouble(dynamic value, [double fallback = 0.0]) {
+    if (value == null) return fallback;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString().trim()) ?? fallback;
+  }
+
+  static int _safeInt(dynamic value, [int fallback = 0]) {
+    if (value == null) return fallback;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString().trim()) ?? fallback;
+  }
+
+  static String? _safeIsoString(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value.toIso8601String();
+    if (value is String) return value;
+    try {
+      final dynamic converted = (value as dynamic).toDate();
+      if (converted is DateTime) return converted.toIso8601String();
+    } catch (_) {}
+    return value.toString();
+  }
 
   @visibleForTesting
   static String? testDatabaseDirectory;
@@ -448,7 +478,8 @@ class DatabaseHelper {
                  COALESCE(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                  0
           FROM $table
-          WHERE sync_id IS NOT NULL AND sync_id <> '';
+          WHERE sync_id IS NOT NULL AND sync_id <> ''
+            AND COALESCE(sync_status, 'pending') <> 'synced';
         ''');
         queued += inserted;
       } catch (_) {}
@@ -577,371 +608,377 @@ class DatabaseHelper {
     return (rows.first['id'] as num).toInt();
   }
 
-  Future<void> applyRemoteCustomer(Map<String, dynamic> remote) async {
-    final db = await database;
-    final syncId = remote['sync_id']?.toString() ?? '';
-    if (syncId.isEmpty) return;
+  Future<void> applyRemoteCustomer(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
 
-    final deletedAt = remote['deleted_at']?.toString();
-    if (deletedAt != null && deletedAt.isNotEmpty) {
-      final existingCust = await db.query(
-        'customers',
-        columns: ['id'],
-        where: 'sync_id = ?',
-        whereArgs: [syncId],
-        limit: 1,
-      );
-      if (existingCust.isNotEmpty) {
-        final custId = (existingCust.first['id'] as num).toInt();
-        await db.transaction((txn) async {
-          await _deleteCustomerCascade(txn, custId);
-        });
-      }
-      return;
-    }
-
-    final existing = await db.query(
-      'customers',
-      where: 'sync_id = ?',
-      whereArgs: [syncId],
-      limit: 1,
-    );
-
-    final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;
-
-    final customerData = <String, dynamic>{
-      'name': remote['name']?.toString() ?? '',
-      'business_name': remote['business_name']?.toString(),
-      'mobile': remote['mobile']?.toString() ?? '',
-      'email': remote['email']?.toString(),
-      'address': remote['address']?.toString(),
-      'gstin': remote['gstin']?.toString(),
-      'pan': remote['pan']?.toString(),
-      'dsc_expiry_date': remote['dsc_expiry_date']?.toString(),
-      'dob': remote['dob']?.toString(),
-      'sync_id': syncId,
-      'version': remoteVersion,
-      'sync_status': 'synced',
-      'created_at':
-          remote['created_at']?.toString() ?? DateTime.now().toIso8601String(),
-      'updated_at':
-          remote['updated_at']?.toString() ?? DateTime.now().toIso8601String(),
-      'deleted_at': null,
-    };
-
-    if (existing.isNotEmpty) {
-      final localVersion = (existing.first['version'] as num?)?.toInt() ?? 0;
-      final localStatus = existing.first['sync_status']?.toString() ?? '';
-      if (localStatus == 'pending' && localVersion > remoteVersion) {
-        return;
-      }
-      await db.update(
-        'customers',
-        customerData,
-        where: 'sync_id = ?',
-        whereArgs: [syncId],
-      );
-    } else {
-      await db.insert('customers', customerData);
-    }
-  }
-
-  Future<void> applyRemoteInvoice(Map<String, dynamic> remote) async {
-    final db = await database;
-    final syncId = remote['sync_id']?.toString() ?? '';
-    if (syncId.isEmpty) return;
-
-    final deletedAt = remote['deleted_at']?.toString();
-    if (deletedAt != null && deletedAt.isNotEmpty) {
-      final existingInv = await db.query(
-        'invoices',
-        columns: ['id'],
-        where: 'sync_id = ?',
-        whereArgs: [syncId],
-        limit: 1,
-      );
-      if (existingInv.isNotEmpty) {
-        final invId = (existingInv.first['id'] as num).toInt();
-        await db.transaction((txn) async {
-          await _deleteInvoiceCascade(txn, invId);
-        });
-      }
-      return;
-    }
-
-    final customerSyncId = remote['customer_sync_id']?.toString() ?? '';
-    int? localCustomerId;
-    if (customerSyncId.isNotEmpty) {
-      localCustomerId = await getCustomerIdBySyncId(customerSyncId);
-    }
-
-    if (localCustomerId == null) {
-      final custName = remote['customer_name']?.toString() ??
-          remote['name']?.toString() ??
-          '';
-      final custMobile = remote['customer_mobile']?.toString() ??
-          remote['mobile']?.toString() ??
-          '';
-      if (custMobile.isNotEmpty) {
-        final existingByMobile = await db.query(
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        final existingCust = await db.query(
           'customers',
-          where: 'mobile = ?',
-          whereArgs: [custMobile],
-          limit: 1,
-        );
-        if (existingByMobile.isNotEmpty) {
-          localCustomerId = (existingByMobile.first['id'] as num).toInt();
-        }
-      }
-      if (localCustomerId == null && custName.isNotEmpty) {
-        final existingByName = await db.query(
-          'customers',
-          where: 'name = ?',
-          whereArgs: [custName],
-          limit: 1,
-        );
-        if (existingByName.isNotEmpty) {
-          localCustomerId = (existingByName.first['id'] as num).toInt();
-        }
-      }
-      localCustomerId ??= await db.insert('customers', {
-        'sync_id': customerSyncId.isNotEmpty
-            ? customerSyncId
-            : 'cust_${DateTime.now().microsecondsSinceEpoch}_${++_placeholderSeq}',
-        'name': custName.isNotEmpty ? custName : 'Customer',
-        'mobile': custMobile,
-        'business_name': remote['business_name']?.toString() ?? '',
-        'email': remote['customer_email']?.toString() ??
-            remote['email']?.toString() ??
-            '',
-        'address': remote['customer_address']?.toString() ??
-            remote['address']?.toString() ??
-            '',
-        'gstin': remote['customer_gstin']?.toString() ??
-            remote['gstin']?.toString() ??
-            '',
-        'pan': remote['customer_pan']?.toString() ??
-            remote['pan']?.toString() ??
-            '',
-        'version': 1,
-        'sync_status': 'synced',
-        'created_at': remote['created_at']?.toString() ??
-            DateTime.now().toIso8601String(),
-        'updated_at': remote['updated_at']?.toString() ??
-            DateTime.now().toIso8601String(),
-      });
-    }
-
-    final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;
-
-    final invoiceData = <String, dynamic>{
-      'invoice_number': remote['invoice_number']?.toString() ?? '',
-      'invoice_date': remote['invoice_date']?.toString() ?? '',
-      'customer_id': localCustomerId,
-      'service': remote['service']?.toString() ?? '',
-      'quantity': (remote['quantity'] as num?)?.toDouble() ?? 1.0,
-      'rate': (remote['rate'] as num?)?.toDouble() ?? 0.0,
-      'gst_percent': (remote['gst_percent'] as num?)?.toDouble() ?? 0.0,
-      'gst_type': remote['gst_type']?.toString() ?? 'LOCAL',
-      'subtotal': (remote['subtotal'] as num?)?.toDouble() ?? 0.0,
-      'cgst': (remote['cgst'] as num?)?.toDouble() ?? 0.0,
-      'sgst': (remote['sgst'] as num?)?.toDouble() ?? 0.0,
-      'igst': (remote['igst'] as num?)?.toDouble() ?? 0.0,
-      'gst_amount': (remote['gst_amount'] as num?)?.toDouble() ?? 0.0,
-      'total': (remote['total'] as num?)?.toDouble() ?? 0.0,
-      'payment_status': remote['payment_status']?.toString() ?? 'PENDING',
-      'paid_amount': (remote['paid_amount'] as num?)?.toDouble() ?? 0.0,
-      'payment_date': remote['payment_date']?.toString(),
-      'payment_mode': remote['payment_mode']?.toString(),
-      'prepared_by': remote['prepared_by']?.toString(),
-      'sync_id': syncId,
-      'version': remoteVersion,
-      'sync_status': 'synced',
-      'created_at':
-          remote['created_at']?.toString() ?? DateTime.now().toIso8601String(),
-      'updated_at':
-          remote['updated_at']?.toString() ?? DateTime.now().toIso8601String(),
-      'deleted_at': null,
-    };
-
-    final itemsRaw = remote['items'] as List?;
-    final items = itemsRaw != null
-        ? itemsRaw
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList()
-        : <Map<String, dynamic>>[];
-
-    await db.transaction((txn) async {
-      final existing = await txn.query(
-        'invoices',
-        where: 'sync_id = ?',
-        whereArgs: [syncId],
-        limit: 1,
-      );
-
-      int invoiceId;
-      if (existing.isNotEmpty) {
-        final localVersion = (existing.first['version'] as num?)?.toInt() ?? 0;
-        final localStatus = existing.first['sync_status']?.toString() ?? '';
-        if (localStatus == 'pending' && localVersion > remoteVersion) {
-          return;
-        }
-        invoiceId = (existing.first['id'] as num).toInt();
-        await txn.update(
-          'invoices',
-          invoiceData,
-          where: 'id = ?',
-          whereArgs: [invoiceId],
-        );
-        await txn.delete(
-          'invoice_items',
-          where: 'invoice_id = ?',
-          whereArgs: [invoiceId],
-        );
-      } else {
-        invoiceId = await txn.insert('invoices', invoiceData);
-      }
-
-      for (final item in items) {
-        final service =
-            item['service']?.toString() ??
-            item['description']?.toString() ??
-            '';
-        final desc = item['description']?.toString() ?? service;
-        final totalVal = (item['total'] as num?)?.toDouble() ?? 0.0;
-        await txn.insert('invoice_items', {
-          'invoice_id': invoiceId,
-          'description': desc,
-          'service': service,
-          'sac_code': item['sac_code']?.toString() ?? '',
-          'quantity': (item['quantity'] as num?)?.toDouble() ?? 1.0,
-          'rate': (item['rate'] as num?)?.toDouble() ?? 0.0,
-          'gst_percent': (item['gst_percent'] as num?)?.toDouble() ?? 0.0,
-          'gst_type': item['gst_type']?.toString() ?? 'LOCAL',
-          'subtotal': (item['subtotal'] as num?)?.toDouble() ?? 0.0,
-          'cgst': (item['cgst'] as num?)?.toDouble() ?? 0.0,
-          'sgst': (item['sgst'] as num?)?.toDouble() ?? 0.0,
-          'igst': (item['igst'] as num?)?.toDouble() ?? 0.0,
-          'gst_amount': (item['gst_amount'] as num?)?.toDouble() ?? 0.0,
-          'total': totalVal,
-          'amount': (item['amount'] as num?)?.toDouble() ?? totalVal,
-          'sync_status': 'synced',
-        });
-      }
-    });
-  }
-
-  Future<void> applyRemotePayment(Map<String, dynamic> remote) async {
-    final db = await database;
-    final syncId = remote['sync_id']?.toString() ?? '';
-    if (syncId.isEmpty) return;
-
-    final deletedAt = remote['deleted_at']?.toString();
-    if (deletedAt != null && deletedAt.isNotEmpty) {
-      await db.transaction((txn) async {
-        final existingPay = await txn.query(
-          'payments',
-          columns: ['invoice_id'],
+          columns: ['id'],
           where: 'sync_id = ?',
           whereArgs: [syncId],
           limit: 1,
         );
-        final linkedInvoiceId = existingPay.isNotEmpty
-            ? (existingPay.first['invoice_id'] as num?)?.toInt()
-            : null;
-        await txn.delete('payments', where: 'sync_id = ?', whereArgs: [syncId]);
-        if (linkedInvoiceId != null && linkedInvoiceId > 0) {
-          await _recalculateInvoiceFromPayments(
-            txn,
-            linkedInvoiceId,
-            enqueueSync: false,
-          );
+        if (existingCust.isNotEmpty) {
+          final custId = _safeInt(existingCust.first['id']);
+          await db.transaction((txn) async {
+            await _deleteCustomerCascade(txn, custId);
+          });
         }
-      });
-      return;
-    }
-
-    final customerSyncId = remote['customer_sync_id']?.toString() ?? '';
-    int? localCustomerId;
-    if (customerSyncId.isNotEmpty) {
-      localCustomerId = await getCustomerIdBySyncId(customerSyncId);
-    }
-
-    int? localInvoiceId;
-    final invoiceSyncId = remote['invoice_sync_id']?.toString();
-    if (invoiceSyncId != null && invoiceSyncId.isNotEmpty) {
-      localInvoiceId = await getInvoiceIdBySyncId(invoiceSyncId);
-    }
-
-    if (localCustomerId == null && localInvoiceId != null) {
-      final inv = await db.query(
-        'invoices',
-        columns: ['customer_id'],
-        where: 'id = ?',
-        whereArgs: [localInvoiceId],
-        limit: 1,
-      );
-      if (inv.isNotEmpty) {
-        localCustomerId = (inv.first['customer_id'] as num?)?.toInt();
-      }
-    }
-
-    localCustomerId ??= await db.insert('customers', {
-      'sync_id': customerSyncId.isNotEmpty
-          ? customerSyncId
-          : 'cust_${DateTime.now().microsecondsSinceEpoch}_${++_placeholderSeq}',
-      'name': remote['customer_name']?.toString().isNotEmpty == true
-          ? remote['customer_name'].toString()
-          : 'Customer',
-      'mobile': remote['customer_mobile']?.toString() ?? '',
-      'version': 1,
-      'sync_status': 'synced',
-      'created_at': DateTime.now().toIso8601String(),
-      'updated_at': DateTime.now().toIso8601String(),
-    });
-
-    final remoteVersion = (remote['version'] as num?)?.toInt() ?? 1;
-
-    final paymentData = <String, dynamic>{
-      'customer_id': localCustomerId,
-      'invoice_id': localInvoiceId,
-      'amount': (remote['amount'] as num?)?.toDouble() ?? 0.0,
-      'payment_date': remote['payment_date']?.toString() ?? '',
-      'payment_mode': remote['payment_mode']?.toString() ?? 'CASH',
-      'notes': remote['notes']?.toString(),
-      'sync_id': syncId,
-      'version': remoteVersion,
-      'sync_status': 'synced',
-      'created_at':
-          remote['created_at']?.toString() ?? DateTime.now().toIso8601String(),
-      'updated_at':
-          remote['updated_at']?.toString() ?? DateTime.now().toIso8601String(),
-      'deleted_at': null,
-    };
-
-    final existing = await db.query(
-      'payments',
-      where: 'sync_id = ?',
-      whereArgs: [syncId],
-      limit: 1,
-    );
-
-    if (existing.isNotEmpty) {
-      final localVersion = (existing.first['version'] as num?)?.toInt() ?? 0;
-      final localStatus = existing.first['sync_status']?.toString() ?? '';
-      if (localStatus == 'pending' && localVersion > remoteVersion) {
         return;
       }
-      await db.update(
-        'payments',
-        paymentData,
-        where: 'sync_id = ?',
-        whereArgs: [syncId],
-      );
-    } else {
-      await db.insert('payments', paymentData);
-    }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = DateTime.now().toIso8601String();
+
+      final customerData = <String, dynamic>{
+        'name': remote['name']?.toString() ?? '',
+        'business_name': remote['business_name']?.toString(),
+        'mobile': remote['mobile']?.toString() ?? '',
+        'email': remote['email']?.toString(),
+        'address': remote['address']?.toString(),
+        'gstin': remote['gstin']?.toString(),
+        'pan': remote['pan']?.toString(),
+        'dsc_expiry_date': _safeIsoString(remote['dsc_expiry_date']),
+        'dob': _safeIsoString(remote['dob']),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'customers',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+
+        if (existing.isNotEmpty) {
+          final localVersion = _safeInt(existing.first['version']);
+          final localStatus = existing.first['sync_status']?.toString() ?? '';
+          if (localStatus == 'pending' && localVersion > remoteVersion) {
+            return;
+          }
+          await txn.update(
+            'customers',
+            customerData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('customers', customerData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteInvoice(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        final existingInv = await db.query(
+          'invoices',
+          columns: ['id'],
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (existingInv.isNotEmpty) {
+          final invId = _safeInt(existingInv.first['id']);
+          await db.transaction((txn) async {
+            await _deleteInvoiceCascade(txn, invId);
+          });
+        }
+        return;
+      }
+
+      final customerSyncId = remote['customer_sync_id']?.toString() ?? '';
+      int? localCustomerId;
+      if (customerSyncId.isNotEmpty) {
+        localCustomerId = await getCustomerIdBySyncId(customerSyncId);
+      }
+
+      if (localCustomerId == null) {
+        final custName = remote['customer_name']?.toString() ??
+            remote['name']?.toString() ??
+            '';
+        final custMobile = remote['customer_mobile']?.toString() ??
+            remote['mobile']?.toString() ??
+            '';
+        if (custMobile.isNotEmpty) {
+          final existingByMobile = await db.query(
+            'customers',
+            where: 'mobile = ?',
+            whereArgs: [custMobile],
+            limit: 1,
+          );
+          if (existingByMobile.isNotEmpty) {
+            localCustomerId = _safeInt(existingByMobile.first['id']);
+          }
+        }
+        if (localCustomerId == null && custName.isNotEmpty) {
+          final existingByName = await db.query(
+            'customers',
+            where: 'name = ?',
+            whereArgs: [custName],
+            limit: 1,
+          );
+          if (existingByName.isNotEmpty) {
+            localCustomerId = _safeInt(existingByName.first['id']);
+          }
+        }
+        final nowIso = DateTime.now().toIso8601String();
+        localCustomerId ??= await db.insert('customers', {
+          'sync_id': customerSyncId.isNotEmpty
+              ? customerSyncId
+              : 'cust_${DateTime.now().microsecondsSinceEpoch}_${++_placeholderSeq}',
+          'name': custName.isNotEmpty ? custName : 'Customer',
+          'mobile': custMobile,
+          'business_name': remote['business_name']?.toString() ?? '',
+          'email': remote['customer_email']?.toString() ??
+              remote['email']?.toString() ??
+              '',
+          'address': remote['customer_address']?.toString() ??
+              remote['address']?.toString() ??
+              '',
+          'gstin': remote['customer_gstin']?.toString() ??
+              remote['gstin']?.toString() ??
+              '',
+          'pan': remote['customer_pan']?.toString() ??
+              remote['pan']?.toString() ??
+              '',
+          'version': 1,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        });
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = DateTime.now().toIso8601String();
+
+      final invoiceData = <String, dynamic>{
+        'invoice_number': remote['invoice_number']?.toString() ?? '',
+        'invoice_date': _safeIsoString(remote['invoice_date']) ?? '',
+        'customer_id': localCustomerId,
+        'service': remote['service']?.toString() ?? '',
+        'quantity': _safeDouble(remote['quantity'], 1.0),
+        'rate': _safeDouble(remote['rate']),
+        'gst_percent': _safeDouble(remote['gst_percent']),
+        'gst_type': remote['gst_type']?.toString() ?? 'LOCAL',
+        'subtotal': _safeDouble(remote['subtotal']),
+        'cgst': _safeDouble(remote['cgst']),
+        'sgst': _safeDouble(remote['sgst']),
+        'igst': _safeDouble(remote['igst']),
+        'gst_amount': _safeDouble(remote['gst_amount']),
+        'total': _safeDouble(remote['total']),
+        'payment_status': remote['payment_status']?.toString() ?? 'PENDING',
+        'paid_amount': _safeDouble(remote['paid_amount']),
+        'payment_date': _safeIsoString(remote['payment_date']),
+        'payment_mode': remote['payment_mode']?.toString(),
+        'prepared_by': remote['prepared_by']?.toString(),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      final itemsRaw = remote['items'] as List?;
+      final items = itemsRaw != null
+          ? itemsRaw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'invoices',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+
+        int invoiceId;
+        if (existing.isNotEmpty) {
+          final localVersion = _safeInt(existing.first['version']);
+          final localStatus = existing.first['sync_status']?.toString() ?? '';
+          if (localStatus == 'pending' && localVersion > remoteVersion) {
+            return;
+          }
+          invoiceId = _safeInt(existing.first['id']);
+          await txn.update(
+            'invoices',
+            invoiceData,
+            where: 'id = ?',
+            whereArgs: [invoiceId],
+          );
+          await txn.delete(
+            'invoice_items',
+            where: 'invoice_id = ?',
+            whereArgs: [invoiceId],
+          );
+        } else {
+          invoiceId = await txn.insert('invoices', invoiceData);
+        }
+
+        for (final item in items) {
+          final service =
+              item['service']?.toString() ??
+              item['description']?.toString() ??
+              '';
+          final desc = item['description']?.toString() ?? service;
+          final totalVal = _safeDouble(item['total']);
+          await txn.insert('invoice_items', {
+            'invoice_id': invoiceId,
+            'description': desc,
+            'service': service,
+            'sac_code': item['sac_code']?.toString() ?? '',
+            'quantity': _safeDouble(item['quantity'], 1.0),
+            'rate': _safeDouble(item['rate']),
+            'gst_percent': _safeDouble(item['gst_percent']),
+            'gst_type': item['gst_type']?.toString() ?? 'LOCAL',
+            'subtotal': _safeDouble(item['subtotal']),
+            'cgst': _safeDouble(item['cgst']),
+            'sgst': _safeDouble(item['sgst']),
+            'igst': _safeDouble(item['igst']),
+            'gst_amount': _safeDouble(item['gst_amount']),
+            'total': totalVal,
+            'amount': _safeDouble(item['amount'], totalVal),
+            'sync_status': 'synced',
+          });
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemotePayment(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existingPay = await txn.query(
+            'payments',
+            columns: ['invoice_id'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          final linkedInvoiceId = existingPay.isNotEmpty
+              ? (existingPay.first['invoice_id'] as num?)?.toInt()
+              : null;
+          await txn.delete('payments', where: 'sync_id = ?', whereArgs: [syncId]);
+          if (linkedInvoiceId != null && linkedInvoiceId > 0) {
+            await _recalculateInvoiceFromPayments(
+              txn,
+              linkedInvoiceId,
+              enqueueSync: false,
+            );
+          }
+        });
+        return;
+      }
+
+      final customerSyncId = remote['customer_sync_id']?.toString() ?? '';
+      int? localCustomerId;
+      if (customerSyncId.isNotEmpty) {
+        localCustomerId = await getCustomerIdBySyncId(customerSyncId);
+      }
+
+      int? localInvoiceId;
+      final invoiceSyncId = remote['invoice_sync_id']?.toString();
+      if (invoiceSyncId != null && invoiceSyncId.isNotEmpty) {
+        localInvoiceId = await getInvoiceIdBySyncId(invoiceSyncId);
+      }
+
+      if (localCustomerId == null && localInvoiceId != null) {
+        final inv = await db.query(
+          'invoices',
+          columns: ['customer_id'],
+          where: 'id = ?',
+          whereArgs: [localInvoiceId],
+          limit: 1,
+        );
+        if (inv.isNotEmpty) {
+          localCustomerId = (inv.first['customer_id'] as num?)?.toInt();
+        }
+      }
+
+      final nowIso = DateTime.now().toIso8601String();
+      localCustomerId ??= await db.insert('customers', {
+        'sync_id': customerSyncId.isNotEmpty
+            ? customerSyncId
+            : 'cust_${DateTime.now().microsecondsSinceEpoch}_${++_placeholderSeq}',
+        'name': remote['customer_name']?.toString().isNotEmpty == true
+            ? remote['customer_name'].toString()
+            : 'Customer',
+        'mobile': remote['customer_mobile']?.toString() ?? '',
+        'version': 1,
+        'sync_status': 'synced',
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+
+      final paymentData = <String, dynamic>{
+        'customer_id': localCustomerId,
+        'invoice_id': localInvoiceId,
+        'amount': _safeDouble(remote['amount']),
+        'payment_date': _safeIsoString(remote['payment_date']) ?? '',
+        'payment_mode': remote['payment_mode']?.toString() ?? 'CASH',
+        'notes': remote['notes']?.toString(),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'payments',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+
+        if (existing.isNotEmpty) {
+          final localVersion = _safeInt(existing.first['version']);
+          final localStatus = existing.first['sync_status']?.toString() ?? '';
+          if (localStatus == 'pending' && localVersion > remoteVersion) {
+            return;
+          }
+          await txn.update(
+            'payments',
+            paymentData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('payments', paymentData);
+        }
+      });
+    });
   }
   // ============================================================
   // REPAIR INVOICE ITEMS TABLE
@@ -1874,6 +1911,32 @@ class DatabaseHelper {
     return await db.transaction<int>((txn) async {
       return await _deleteCustomerCascade(txn, customerId);
     });
+  }
+
+  Future<Map<String, int>> getSyncDiagnosticsCounts() async {
+    final db = await database;
+    final custCount = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM customers'),
+        ) ??
+        0;
+    final invCount = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM invoices'),
+        ) ??
+        0;
+    final payCount = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM payments'),
+        ) ??
+        0;
+    final queueCount = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM sync_queue WHERE attempts < 5'),
+        ) ??
+        0;
+    return {
+      'customers': custCount,
+      'invoices': invCount,
+      'payments': payCount,
+      'pending_queue': queueCount,
+    };
   }
 
   Future<int> getCustomerCount() async {

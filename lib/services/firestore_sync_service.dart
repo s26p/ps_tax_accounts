@@ -27,6 +27,14 @@ class FirestoreSyncService {
       ValueNotifier<DateTime?>(null);
   final ValueNotifier<int> syncEventNotifier = ValueNotifier<int>(0);
   final ValueNotifier<String?> lastErrorNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<Map<String, int>> lastCloudCountsNotifier =
+      ValueNotifier<Map<String, int>>({
+    'customers': 0,
+    'invoices': 0,
+    'payments': 0,
+  });
+  final ValueNotifier<Map<String, String>> lastPullErrorsNotifier =
+      ValueNotifier<Map<String, String>>({});
 
   StreamSubscription? _customerSubscription;
   StreamSubscription? _invoiceSubscription;
@@ -74,20 +82,23 @@ class FirestoreSyncService {
         .snapshots()
         .listen((snapshot) async {
       for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added ||
-            change.type == DocumentChangeType.modified) {
-          final data = change.doc.data();
-          if (data != null) {
-            final syncId = change.doc.id;
-            final map = Map<String, dynamic>.from(data);
-            map['sync_id'] = syncId;
-            await _database.applyRemoteCustomer(map);
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemoteCustomer(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemoteCustomer({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
           }
-        } else if (change.type == DocumentChangeType.removed) {
-          await _database.applyRemoteCustomer({
-            'sync_id': change.doc.id,
-            'deleted_at': DateTime.now().toIso8601String(),
-          });
+        } catch (err) {
+          debugPrint('Customer change apply error (${change.doc.id}): $err');
         }
       }
       syncEventNotifier.value++;
@@ -101,20 +112,23 @@ class FirestoreSyncService {
         .snapshots()
         .listen((snapshot) async {
       for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added ||
-            change.type == DocumentChangeType.modified) {
-          final data = change.doc.data();
-          if (data != null) {
-            final syncId = change.doc.id;
-            final map = Map<String, dynamic>.from(data);
-            map['sync_id'] = syncId;
-            await _database.applyRemoteInvoice(map);
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemoteInvoice(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemoteInvoice({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
           }
-        } else if (change.type == DocumentChangeType.removed) {
-          await _database.applyRemoteInvoice({
-            'sync_id': change.doc.id,
-            'deleted_at': DateTime.now().toIso8601String(),
-          });
+        } catch (err) {
+          debugPrint('Invoice change apply error (${change.doc.id}): $err');
         }
       }
       syncEventNotifier.value++;
@@ -128,20 +142,23 @@ class FirestoreSyncService {
         .snapshots()
         .listen((snapshot) async {
       for (final change in snapshot.docChanges) {
-        if (change.type == DocumentChangeType.added ||
-            change.type == DocumentChangeType.modified) {
-          final data = change.doc.data();
-          if (data != null) {
-            final syncId = change.doc.id;
-            final map = Map<String, dynamic>.from(data);
-            map['sync_id'] = syncId;
-            await _database.applyRemotePayment(map);
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemotePayment(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemotePayment({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
           }
-        } else if (change.type == DocumentChangeType.removed) {
-          await _database.applyRemotePayment({
-            'sync_id': change.doc.id,
-            'deleted_at': DateTime.now().toIso8601String(),
-          });
+        } catch (err) {
+          debugPrint('Payment change apply error (${change.doc.id}): $err');
         }
       }
       syncEventNotifier.value++;
@@ -188,7 +205,12 @@ class FirestoreSyncService {
 
   Future<void> _runSyncCycle() async {
     await _database.queueAllLocalRecordsForSync();
-    await syncPendingQueue();
+    for (int round = 0; round < 10; round++) {
+      final remaining = await _database.getPendingSyncQueue(limit: 1);
+      if (remaining.isEmpty) break;
+      final pushed = await syncPendingQueue();
+      if (pushed == 0) break;
+    }
     await pullFromCloud();
   }
 
@@ -282,51 +304,96 @@ class FirestoreSyncService {
     return syncedCount;
   }
 
-  /// Pull all documents from Firestore collections into local SQLite with safe per-collection timeouts.
-  Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 15)}) async {
-    // 1. Pull Customers
+  Future<QuerySnapshot<Map<String, dynamic>>> _fetchCollectionPreferServer(
+    String collection,
+    Duration timeout,
+  ) async {
     try {
-      final custSnapshot = await _firestore
-          .collection('pstc_customers')
+      return await _firestore
+          .collection(collection)
+          .get(const GetOptions(source: Source.server))
+          .timeout(timeout);
+    } catch (serverErr) {
+      debugPrint('Server fetch notice for $collection ($serverErr); trying cache...');
+      return await _firestore
+          .collection(collection)
           .get(const GetOptions(source: Source.serverAndCache))
           .timeout(timeout);
+    }
+  }
+
+  /// Pull all documents from Firestore collections into local SQLite with safe per-collection timeouts.
+  Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 20)}) async {
+    final pullErrors = <String, String>{};
+    final cloudCounts = <String, int>{
+      'customers': 0,
+      'invoices': 0,
+      'payments': 0,
+    };
+
+    // 1. Pull Customers
+    try {
+      final custSnapshot =
+          await _fetchCollectionPreferServer('pstc_customers', timeout);
+      cloudCounts['customers'] = custSnapshot.docs.length;
       for (final doc in custSnapshot.docs) {
-        final data = doc.data();
-        data['sync_id'] = doc.id;
-        await _database.applyRemoteCustomer(data);
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemoteCustomer(data);
+        } catch (docErr) {
+          debugPrint('Pull customer doc error (${doc.id}): $docErr');
+        }
       }
     } catch (e) {
       debugPrint('Pull customers notice/timeout: $e');
+      pullErrors['customers'] = e.toString();
     }
 
     // 2. Pull Invoices
     try {
-      final invSnapshot = await _firestore
-          .collection('pstc_invoices')
-          .get(const GetOptions(source: Source.serverAndCache))
-          .timeout(timeout);
+      final invSnapshot =
+          await _fetchCollectionPreferServer('pstc_invoices', timeout);
+      cloudCounts['invoices'] = invSnapshot.docs.length;
       for (final doc in invSnapshot.docs) {
-        final data = doc.data();
-        data['sync_id'] = doc.id;
-        await _database.applyRemoteInvoice(data);
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemoteInvoice(data);
+        } catch (docErr) {
+          debugPrint('Pull invoice doc error (${doc.id}): $docErr');
+        }
       }
     } catch (e) {
       debugPrint('Pull invoices notice/timeout: $e');
+      pullErrors['invoices'] = e.toString();
     }
 
     // 3. Pull Payments
     try {
-      final paySnapshot = await _firestore
-          .collection('pstc_payments')
-          .get(const GetOptions(source: Source.serverAndCache))
-          .timeout(timeout);
+      final paySnapshot =
+          await _fetchCollectionPreferServer('pstc_payments', timeout);
+      cloudCounts['payments'] = paySnapshot.docs.length;
       for (final doc in paySnapshot.docs) {
-        final data = doc.data();
-        data['sync_id'] = doc.id;
-        await _database.applyRemotePayment(data);
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemotePayment(data);
+        } catch (docErr) {
+          debugPrint('Pull payment doc error (${doc.id}): $docErr');
+        }
       }
     } catch (e) {
       debugPrint('Pull payments notice/timeout: $e');
+      pullErrors['payments'] = e.toString();
+    }
+
+    lastCloudCountsNotifier.value = cloudCounts;
+    lastPullErrorsNotifier.value = pullErrors;
+    if (pullErrors.isNotEmpty) {
+      throw StateError(
+        'Cloud sync incomplete (${pullErrors.keys.join(', ')}): ${pullErrors.values.first}',
+      );
     }
 
     // 4. Pull Company Profile & Bank Details

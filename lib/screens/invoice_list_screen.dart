@@ -79,7 +79,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Unable to load invoices: $e'),
-          backgroundColor: Colors.red,
+          backgroundColor: const Color(0xFF334155),
         ),
       );
     }

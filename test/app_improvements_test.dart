@@ -383,5 +383,61 @@ void main() {
       expect(fyTotals['paid'], 500.0);
       expect(fyTotals['outstanding'], 1000.0);
     });
+
+    test('concurrent remote sync calls for same customer link invoices and payments without race errors', () async {
+      final helper = DatabaseHelper.instance;
+
+      await Future.wait([
+        helper.applyRemoteCustomer({
+          'sync_id': 'cust_race_1',
+          'name': 'Race Client',
+          'business_name': 'Race Traders',
+          'mobile': '9888877777',
+          'version': 1,
+        }),
+        helper.applyRemoteInvoice({
+          'sync_id': 'inv_race_1',
+          'customer_sync_id': 'cust_race_1',
+          'customer_name': 'Race Client',
+          'invoice_number': 'INV-RACE-01',
+          'invoice_date': '2026-09-15',
+          'service': 'GST Filing',
+          'quantity': '1',
+          'rate': '1500.50',
+          'total': '1500.50',
+          'paid_amount': '500',
+          'payment_status': 'PARTIAL',
+          'version': '1',
+        }),
+        helper.applyRemotePayment({
+          'sync_id': 'pay_race_1',
+          'customer_sync_id': 'cust_race_1',
+          'invoice_sync_id': 'inv_race_1',
+          'amount': '500.0',
+          'payment_date': '2026-09-16',
+          'payment_mode': 'UPI',
+          'version': 1,
+        }),
+      ]);
+
+      final invoices = await helper.getInvoices();
+      final payments = await helper.getAllPayments();
+      final summaries = await helper.getAllCustomerAccountSummaries();
+
+      expect(invoices, hasLength(1));
+      expect(invoices.first['invoice_number'], 'INV-RACE-01');
+      expect((invoices.first['total'] as num).toDouble(), 1500.50);
+      expect(payments, hasLength(1));
+      expect((payments.first['amount'] as num).toDouble(), 500.0);
+
+      final custId = (invoices.first['customer_id'] as num).toInt();
+      expect(summaries[custId]?['invoiced'], 1500.50);
+      expect(summaries[custId]?['paid'], 500.0);
+      expect(summaries[custId]?['outstanding'], 1000.50);
+
+      // Synced records should not bloat sync_queue
+      final queued = await helper.queueAllLocalRecordsForSync();
+      expect(queued, 0);
+    });
   });
 }
