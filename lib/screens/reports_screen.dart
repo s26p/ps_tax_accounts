@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
 import '../services/payment_reminder_service.dart';
+import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
 
 const Color _primaryRed = Color(0xFF0F172A);
@@ -1149,7 +1150,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1B5E20),
+                  backgroundColor: AppColors.obsidian,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
@@ -1165,8 +1166,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  side: const BorderSide(color: Color(0xFF25D366)),
-                  foregroundColor: const Color(0xFF25D366),
+                  side: const BorderSide(color: AppColors.emerald),
+                  foregroundColor: AppColors.emerald,
                 ),
                 onPressed: invoices.isEmpty
                     ? null
@@ -1228,8 +1229,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                   horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
                                 color: isB2B
-                                    ? const Color(0xFFE8F5E9)
-                                    : Colors.grey.shade100,
+                                    ? AppColors.emeraldSoft
+                                    : AppColors.divider,
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -1238,8 +1239,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
                                   color: isB2B
-                                      ? const Color(0xFF2E7D32)
-                                      : Colors.grey.shade700,
+                                      ? AppColors.emerald
+                                      : AppColors.textSecondary,
                                 ),
                               ),
                             ),
@@ -1532,7 +1533,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       tooltip: 'Send Reminder (WhatsApp / SMS)',
                       icon: const Icon(
                         Icons.notifications_active_rounded,
-                        color: Color(0xFF0288D1),
+                        color: AppColors.sapphire,
                       ),
                       onPressed: () {
                         PaymentReminderService.showReminderSheet(
@@ -1610,7 +1611,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           title: 'Total Billing',
                           amount: _totalBilling,
                           icon: Icons.receipt_long_rounded,
-                          accentColor: const Color(0xFF00897B),
+                          accentColor: AppColors.sapphire,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -1619,7 +1620,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           title: 'Collected',
                           amount: _totalCollected,
                           icon: Icons.check_circle_rounded,
-                          accentColor: const Color(0xFF1E293B),
+                          accentColor: AppColors.emerald,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -1628,7 +1629,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           title: 'Outstanding',
                           amount: _totalOutstanding,
                           icon: Icons.pending_actions_rounded,
-                          accentColor: const Color(0xFF475569),
+                          accentColor: _totalOutstanding > 0
+                              ? AppColors.amber
+                              : AppColors.emerald,
                         ),
                       ),
                     ],

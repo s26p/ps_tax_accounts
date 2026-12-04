@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ps_tax_accounts/database/database_helper.dart';
+import 'package:ps_tax_accounts/services/firestore_sync_service.dart';
 import 'package:ps_tax_accounts/services/invoice_pdf_service.dart';
 import 'package:ps_tax_accounts/services/payment_reminder_service.dart';
 import 'package:ps_tax_accounts/utils/financial_year.dart';
@@ -438,6 +439,117 @@ void main() {
       // Synced records should not bloat sync_queue
       final queued = await helper.queueAllLocalRecordsForSync();
       expect(queued, 0);
+    });
+
+    test('sync queue preview, failure reset, and forceQueueAllLocalRecordsForSync work cleanly', () async {
+      final helper = DatabaseHelper.instance;
+      final db = await helper.database;
+
+      final custId = await helper.insertCustomer({
+        'name': 'Preview Client',
+        'mobile': '9333333333',
+      });
+      final invId = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'INV-PREV-01',
+          'invoice_date': '2026-09-01',
+          'customer_id': custId,
+          'service': 'GST Filing',
+          'quantity': 1.0,
+          'rate': 1200.0,
+          'gst_percent': 0.0,
+          'subtotal': 1200.0,
+          'gst_amount': 0.0,
+          'total': 1200.0,
+        },
+        items: const [
+          {'service': 'GST Filing', 'rate': 1200.0, 'total': 1200.0},
+        ],
+      );
+      await helper.recordInvoicePayment(
+        invoiceId: invId,
+        amount: 600.0,
+        paymentMode: 'UPI',
+      );
+
+      final breakdown = await helper.getPendingBreakdownByEntity();
+      expect(breakdown['customers'], 1);
+      expect(breakdown['invoices'], 1);
+      expect(breakdown['payments'], 1);
+      expect(breakdown['failed'], 0);
+
+      final preview = await helper.getSyncQueuePreview();
+      final customerItem = preview.firstWhere((r) => r['entity_type'] == 'customers');
+      final invoiceItem = preview.firstWhere((r) => r['entity_type'] == 'invoices');
+      final paymentItem = preview.firstWhere((r) => r['entity_type'] == 'payments');
+
+      expect(customerItem['display_label'], 'Preview Client');
+      expect(invoiceItem['display_label'], 'INV-PREV-01');
+      expect(invoiceItem['secondary_label'], 'Preview Client');
+      expect(paymentItem['secondary_label'], 'Preview Client');
+
+      final rawQueue = await db.query('sync_queue');
+      final customerQueueRow = rawQueue.firstWhere((r) => r['entity_type'] == 'customers');
+      final customerQueueId = (customerQueueRow['id'] as num).toInt();
+
+      // Simulate 5 sync failures on the customer item
+      for (var i = 0; i < 5; i++) {
+        await helper.recordSyncFailure(
+          queueId: customerQueueId,
+          message: 'Network timeout $i',
+        );
+      }
+
+      final afterFailBreakdown = await helper.getPendingBreakdownByEntity();
+      expect(afterFailBreakdown['failed'], 1);
+
+      final resetCount = await helper.resetFailedSyncQueueItems();
+      expect(resetCount, 1);
+
+      final afterResetBreakdown = await helper.getPendingBreakdownByEntity();
+      expect(afterResetBreakdown['failed'], 0);
+
+      // Acknowledge all items and mark records as synced, then test forceQueueAllLocalRecordsForSync
+      var cloudSeq = 100;
+      for (final row in rawQueue) {
+        await helper.acknowledgeSyncQueueItem(
+          queueId: (row['id'] as num).toInt(),
+          entityType: row['entity_type'] as String,
+          localId: (row['local_id'] as num).toInt(),
+          syncId: row['sync_id'] as String,
+          recordVersion: (row['record_version'] as num?)?.toInt() ?? 1,
+          cloudId: cloudSeq++,
+        );
+      }
+      expect(await db.query('sync_queue'), isEmpty);
+
+      final forceQueued = await helper.forceQueueAllLocalRecordsForSync();
+      expect(forceQueued, greaterThanOrEqualTo(3));
+      final forcedBreakdown = await helper.getPendingBreakdownByEntity();
+      expect(forcedBreakdown['customers'], 1);
+      expect(forcedBreakdown['invoices'], 1);
+      expect(forcedBreakdown['payments'], 1);
+    });
+  });
+
+  group('SyncProgress', () {
+    test('calculates fraction safely for idle and active totals', () {
+      const idle = SyncProgress.idle();
+      expect(idle.isActive, isFalse);
+      expect(idle.fraction, isNull);
+
+      const active = SyncProgress(
+        phase: 'Uploading',
+        completed: 3,
+        total: 6,
+        currentEntity: 'invoices',
+        uploadedCustomers: 1,
+        uploadedInvoices: 2,
+        uploadedPayments: 0,
+        isActive: true,
+      );
+      expect(active.isActive, isTrue);
+      expect(active.fraction, closeTo(0.5, 0.0001));
     });
   });
 }

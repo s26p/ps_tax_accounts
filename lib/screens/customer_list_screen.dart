@@ -3,6 +3,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
 import '../services/payment_reminder_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/executive_ui.dart';
 import 'add_customer_screen.dart';
 import 'create_invoice_screen.dart';
 import 'customer_details_screen.dart';
@@ -417,44 +419,18 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                               spacing: 6,
                               runSpacing: 4,
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: due > 0
-                                        ? const Color(0xFF0F172A)
-                                        : const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: due > 0
-                                          ? const Color(0xFF0F172A)
-                                          : const Color(0xFFE2E8F0),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    due > 0 ? 'Due: ₹${due.toStringAsFixed(2)}' : 'No Dues (Cleared)',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: due > 0 ? Colors.white : const Color(0xFF334155),
-                                    ),
-                                  ),
+                                AppStatusPill(
+                                  label: due > 0
+                                      ? 'Due: ₹${due.toStringAsFixed(2)}'
+                                      : 'No Dues (Cleared)',
+                                  tone: due > 0
+                                      ? SemanticTone.amber
+                                      : SemanticTone.emerald,
                                 ),
                                 if (gstin.isNotEmpty)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                                    ),
-                                    child: Text(
-                                      'GST: $gstin',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF334155),
-                                      ),
-                                    ),
+                                  AppStatusPill(
+                                    label: 'GST: $gstin',
+                                    tone: SemanticTone.sapphire,
                                   ),
                               ],
                             ),
@@ -508,7 +484,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                             Icon(
                               Icons.phone_rounded,
                               size: 20,
-                              color: Color(0xFF0F172A),
+                              color: AppColors.sapphire,
                             ),
                             SizedBox(width: 10),
                             Text('Call Customer'),
@@ -522,7 +498,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                             Icon(
                               Icons.chat_rounded,
                               size: 20,
-                              color: Color(0xFF0F172A),
+                              color: AppColors.emerald,
                             ),
                             SizedBox(width: 10),
                             Text('WhatsApp Customer'),
@@ -537,7 +513,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           Icon(
                             Icons.celebration_rounded,
                             size: 20,
-                            color: Color(0xFF0F172A),
+                            color: AppColors.amber,
                           ),
                           SizedBox(width: 10),
                           Text('Send Greeting'),
@@ -551,7 +527,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           Icon(
                             Icons.notifications_active_outlined,
                             size: 20,
-                            color: Color(0xFF0F172A),
+                            color: AppColors.obsidian,
                           ),
                           SizedBox(width: 10),
                           Text('Payment Reminder'),
@@ -565,7 +541,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           Icon(
                             Icons.edit_outlined,
                             size: 20,
-                            color: Color(0xFF0F172A),
+                            color: AppColors.obsidian,
                           ),
                           SizedBox(width: 10),
                           Text('Edit'),
@@ -579,7 +555,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           Icon(
                             Icons.receipt_long_outlined,
                             size: 20,
-                            color: Color(0xFF0F172A),
+                            color: AppColors.sapphire,
                           ),
                           SizedBox(width: 10),
                           Text('Create Invoice'),
@@ -593,7 +569,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           Icon(
                             Icons.delete_outline,
                             size: 20,
-                            color: Color(0xFF475569),
+                            color: AppColors.crimson,
                           ),
                           SizedBox(width: 10),
                           Text(

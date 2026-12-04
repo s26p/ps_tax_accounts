@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ps_tax_accounts/data/daily_calendar_events.dart';
+import 'package:ps_tax_accounts/screens/festivals_screen.dart';
 import 'package:ps_tax_accounts/screens/greeting_studio_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -189,6 +190,121 @@ void main() {
       expect(find.textContaining('FREEDOM FIGHTER JAYANTI'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Desktop split studio switches Tamil mode and layout compositions cleanly',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GreetingStudioScreen(
+            initialDate: DateTime(2026, 1, 15),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Switch to Tamil language and Full Bleed layout
+      await tester.tap(find.text('தமிழ் (Tamil)'));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.text('Full Bleed'));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.text('Framed'));
+      await tester.pump(const Duration(milliseconds: 150));
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('FestivalsScreen renders cleanly and switches language filter',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FestivalsScreen(
+            initialDate: DateTime(2026, 11, 18),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Greetings & Wishes'), findsOneWidget);
+      await tester.tap(find.text('தமிழ்'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('GreetingPresets logic', () {
+    test('localizedCopy provides English, Tamil, and Bilingual text', () {
+      final pongal = DailyCalendarEvents.getEventsForDate(DateTime(2026, 1, 15))
+          .firstWhere((e) => e.id == 'pongal');
+
+      final en = GreetingPresets.localizedCopy(pongal, GreetingLanguage.english);
+      final ta = GreetingPresets.localizedCopy(pongal, GreetingLanguage.tamil);
+      final both = GreetingPresets.localizedCopy(pongal, GreetingLanguage.bilingual);
+
+      expect(en.title, pongal.titleEnglish);
+      expect(ta.title, pongal.titleTamil);
+      expect(both.title, contains(pongal.titleEnglish));
+      expect(both.title, contains(pongal.titleTamil));
+    });
+
+    test('findUpcomingBirthdays parses formats and sorts nearest birthdays first', () {
+      final anchor = DateTime(2026, 12, 4);
+      final customers = [
+        {'id': 1, 'name': 'Ravi Kumar', 'dob': '1990-12-04'},
+        {'id': 2, 'name': 'Anitha S', 'dob': '10/12/1995'},
+        {'id': 3, 'name': 'Far Client', 'dob': '1988-06-15'},
+        {'id': 4, 'name': 'Invalid DOB', 'dob': 'not-a-date'},
+      ];
+
+      final upcoming = GreetingPresets.findUpcomingBirthdays(
+        customers,
+        anchor,
+        withinDays: 30,
+      );
+
+      expect(upcoming.length, 2);
+      expect(upcoming.first.customer['name'], 'Ravi Kumar');
+      expect(upcoming.first.isToday, isTrue);
+      expect(upcoming[1].customer['name'], 'Anitha S');
+      expect(upcoming[1].daysUntil, 6);
+    });
+
+    test('formatWhatsAppCaption builds clean localized caption', () {
+      final pongal = DailyCalendarEvents.getEventsForDate(DateTime(2026, 1, 15))
+          .firstWhere((e) => e.id == 'pongal');
+      const brand = BusinessBrandProfile(
+        businessName: 'PS TAX CONSULTANCY',
+        ownerName: 'Sanjai',
+        mobile: '9876543210',
+      );
+
+      final caption = GreetingPresets.formatWhatsAppCaption(
+        event: pongal,
+        date: DateTime(2026, 1, 15),
+        title: pongal.titleTamil,
+        message: pongal.messageTamil,
+        recipientName: 'Arun Enterprises',
+        showDateBadge: true,
+        showRecipientBanner: true,
+        profile: brand,
+        language: GreetingLanguage.tamil,
+      );
+
+      expect(caption, contains('15/01/2026'));
+      expect(caption, contains('Arun Enterprises'));
+      expect(caption, contains('PS TAX CONSULTANCY'));
+      expect(caption, contains('9876543210'));
     });
   });
 }

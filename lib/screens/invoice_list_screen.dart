@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../theme/app_theme.dart';
+import '../widgets/executive_ui.dart';
 import 'create_invoice_screen.dart';
 import 'invoice_details_screen.dart';
 import '../services/firestore_sync_service.dart';
@@ -309,7 +311,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
           content: Text(
             'Invoice $invoiceNumber deleted successfully',
           ),
-          backgroundColor: Colors.green,
+          backgroundColor: AppColors.obsidian,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -321,7 +323,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
           content: Text(
             'Unable to delete invoice: $e',
           ),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.crimson,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -383,12 +385,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE8F5E9),
+                      color: AppColors.sapphireSoft,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
                       Icons.visibility_outlined,
-                      color: Colors.green,
+                      color: AppColors.sapphire,
                     ),
                   ),
                   title: const Text(
@@ -414,12 +416,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF3E0),
+                      color: AppColors.amberSoft,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
                       Icons.edit_outlined,
-                      color: Colors.orange,
+                      color: AppColors.amber,
                     ),
                   ),
                   title: const Text(
@@ -445,19 +447,19 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: AppColors.crimsonSoft,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
                       Icons.delete_outline_rounded,
-                      color: Color(0xFF0F172A),
+                      color: AppColors.crimson,
                     ),
                   ),
                   title: const Text(
                     'Delete Invoice',
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F172A),
+                      color: AppColors.crimson,
                     ),
                   ),
                   subtitle: const Text(
@@ -648,34 +650,17 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                 ),
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: isPaid
-                                    ? const Color(0xFF0F172A)
-                                    : const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: isPaid
-                                      ? const Color(0xFF0F172A)
-                                      : const Color(0xFFCBD5E1),
-                                ),
-                              ),
-                              child: Text(
-                                isPaid
-                                    ? 'PAID'
-                                    : isPartial
-                                        ? 'PARTIAL (Due: ₹${due.toStringAsFixed(0)})'
-                                        : 'PENDING',
-                                style: TextStyle(
-                                  color: isPaid
-                                      ? Colors.white
-                                      : const Color(0xFF0F172A),
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 10,
-                                ),
-                              ),
+                            AppStatusPill(
+                              label: isPaid
+                                  ? 'PAID'
+                                  : isPartial
+                                      ? 'PARTIAL (Due: ₹${due.toStringAsFixed(0)})'
+                                      : 'PENDING',
+                              tone: isPaid
+                                  ? SemanticTone.emerald
+                                  : isPartial
+                                      ? SemanticTone.amber
+                                      : SemanticTone.crimson,
                             ),
                           ],
                         ),

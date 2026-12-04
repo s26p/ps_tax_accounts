@@ -16,7 +16,9 @@ import 'greeting_studio_screen.dart';
 import 'festivals_screen.dart';
 import '../data/daily_calendar_events.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
+import '../widgets/executive_ui.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -190,16 +192,16 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: const Color(0xFFFFF3E0),
+          color: AppColors.amberSoft,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFFFB74D), width: 1.2),
+          border: Border.all(color: AppColors.amberBorder, width: 1.2),
         ),
         child: Row(
           children: [
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFFFF9800),
+                color: AppColors.amber,
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Icon(Icons.verified_user_rounded,
@@ -215,7 +217,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
-                      color: Color(0xFFE65100),
+                      color: AppColors.amber,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -1553,8 +1555,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       ? Icons.cloud_off_rounded
                       : Icons.cloud_done_rounded,
                   color: syncState == SyncState.error
-                      ? const Color(0xFF94A3B8)
-                      : Colors.white,
+                      ? AppColors.champagneGold
+                      : AppColors.emeraldBright,
                   size: 24,
                 ),
               );
@@ -1638,37 +1640,17 @@ class _HomeScreenState extends State<HomeScreen> {
               // EXECUTIVE FINANCIAL MATRIX
               // ==================================================
 
-              Row(
-                children: [
-                  Container(
-                    width: 5,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: primaryRed,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+              AppSectionHeader(
+                title: 'Executive Financial Matrix',
+                accentColor: AppColors.sapphire,
+                trailing: IconButton(
+                  tooltip: 'Refresh metrics',
+                  onPressed: _loadDashboardData,
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    color: AppColors.obsidian,
                   ),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Executive Financial Matrix',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
-                        color: darkBlack,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Refresh metrics',
-                    onPressed: _loadDashboardData,
-                    icon: const Icon(
-                      Icons.refresh_rounded,
-                      color: primaryRed,
-                    ),
-                  ),
-                ],
+                ),
               ),
 
               const SizedBox(height: 12),
@@ -1797,7 +1779,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 Text(
                                   _money(thisMonthSales),
                                   style: const TextStyle(
-                                    color: Color(0xFFE2E8F0),
+                                    color: AppColors.sapphireBright,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),
@@ -1822,7 +1804,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 Text(
                                   _money(todayCollected),
                                   style: const TextStyle(
-                                    color: Colors.white,
+                                    color: AppColors.emeraldBright,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
                                   ),
@@ -1855,29 +1837,9 @@ class _HomeScreenState extends State<HomeScreen> {
               // QUICK OPERATIONS
               // ==================================================
 
-              Row(
-                children: [
-                  Container(
-                    width: 5,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: primaryRed,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Quick Operations',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
-                        color: darkBlack,
-                      ),
-                    ),
-                  ),
-                ],
+              const AppSectionHeader(
+                title: 'Quick Operations',
+                accentColor: AppColors.emerald,
               ),
 
               const SizedBox(height: 14),
@@ -1890,6 +1852,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'Client setup & GST auto-fetch',
                       tagText: 'CLIENT KYC',
                       icon: Icons.person_add_alt_1_rounded,
+                      accentColor: AppColors.sapphire,
                       onTap: _addCustomer,
                     ),
                   ),
@@ -1900,6 +1863,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'Custom numbering & MNC billing',
                       tagText: 'GST BILLING',
                       icon: Icons.receipt_long_rounded,
+                      accentColor: AppColors.obsidian,
                       onTap: _quickCreateInvoice,
                     ),
                   ),
@@ -1914,6 +1878,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'Auto-settle pending invoices',
                       tagText: 'AUTO-SETTLE',
                       icon: Icons.payments_rounded,
+                      accentColor: AppColors.emerald,
                       onTap: _openQuickPaymentModal,
                     ),
                   ),
@@ -1924,6 +1889,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'GSTR-1, tax receipts & ledgers',
                       tagText: 'TAX & RECEIPT',
                       icon: Icons.analytics_rounded,
+                      accentColor: const Color(0xFF0F766E),
                       onTap: _openReports,
                     ),
                   ),
@@ -1946,11 +1912,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       }(),
                       tagText: 'HD STUDIO',
                       icon: Icons.celebration_rounded,
+                      accentColor: AppColors.amber,
                       onTap: () {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => const FestivalsScreen(),
+                            builder: (_) => GreetingStudioScreen(
+                              initialDate: DateTime.now(),
+                            ),
                           ),
                         );
                       },
@@ -1963,6 +1932,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       subtitle: 'Backup, cloud sync & security',
                       tagText: 'GOVERNANCE',
                       icon: Icons.settings_rounded,
+                      accentColor: AppColors.slate,
                       onTap: _openSettings,
                     ),
                   ),
@@ -2065,19 +2035,19 @@ class _HomeScreenState extends State<HomeScreen> {
                                 height: 42,
                                 decoration: BoxDecoration(
                                   color: isPaid
-                                      ? const Color(0xFFE2E8F0)
+                                      ? AppColors.emeraldSoft
                                       : isPartial
-                                          ? const Color(0xFFF1F5F9)
-                                          : const Color(0xFF0F172A).withValues(alpha: 0.10),
+                                          ? AppColors.amberSoft
+                                          : AppColors.crimsonSoft,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(
                                   Icons.receipt_rounded,
                                   color: isPaid
-                                      ? const Color(0xFF334155)
+                                      ? AppColors.emerald
                                       : isPartial
-                                          ? const Color(0xFF475569)
-                                          : primaryRed,
+                                          ? AppColors.amber
+                                          : AppColors.crimson,
                                   size: 22,
                                 ),
                               ),
@@ -2132,35 +2102,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                         color: darkBlack),
                                   ),
                                   const SizedBox(height: 3),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 2.5),
-                                    decoration: BoxDecoration(
-                                      color: isPaid
-                                          ? Colors.green
-                                              .withValues(alpha: 0.12)
-                                          : isPartial
-                                              ? Colors.orange
-                                                  .withValues(alpha: 0.12)
-                                              : primaryRed
-                                                  .withValues(alpha: 0.12),
-                                      borderRadius:
-                                          BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      isPartial
-                                          ? 'PARTIAL (Due: ${_money(total - paid)})'
-                                          : status,
-                                      style: TextStyle(
-                                        color: isPaid
-                                            ? Colors.green
-                                            : isPartial
-                                                ? Colors.orange
-                                                : primaryRed,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
+                                  AppStatusPill(
+                                    label: isPartial
+                                        ? 'PARTIAL (Due: ${_money(total - paid)})'
+                                        : status,
+                                    tone: isPaid
+                                        ? SemanticTone.emerald
+                                        : isPartial
+                                            ? SemanticTone.amber
+                                            : SemanticTone.crimson,
                                   ),
                                 ],
                               ),
@@ -2585,7 +2535,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => FestivalsScreen(initialDate: DateTime.now()),
+                        builder: (_) => GreetingStudioScreen(initialDate: DateTime.now()),
                       ),
                     );
                   },
@@ -2928,6 +2878,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 badgeText: '$invoiceCount Bills',
                 icon: Icons.account_balance_wallet_rounded,
                 isDarkCard: true,
+                accentColor: AppColors.sapphireBright,
                 onTap: _openInvoiceList,
               ),
             ),
@@ -2940,6 +2891,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 badgeText: '$collectionPct% Realized',
                 icon: Icons.check_circle_rounded,
                 isDarkCard: true,
+                accentColor: AppColors.emeraldBright,
                 progressValue: isDashboardLoading ? null : collectionRatio,
                 onTap: _openPaymentManagement,
               ),
@@ -2957,6 +2909,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 badgeText: totalOutstanding > 0 ? 'Settle Dues' : 'Zero Due',
                 icon: Icons.pending_actions_rounded,
                 isDarkCard: false,
+                accentColor: totalOutstanding > 0 ? AppColors.amber : AppColors.emerald,
                 onTap: _openQuickPaymentModal,
               ),
             ),
@@ -2969,6 +2922,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 badgeText: 'Directory',
                 icon: Icons.corporate_fare_rounded,
                 isDarkCard: false,
+                accentColor: AppColors.sapphire,
                 onTap: _openCustomerList,
               ),
             ),
@@ -2985,6 +2939,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String badgeText,
     required IconData icon,
     bool isDarkCard = true,
+    Color accentColor = AppColors.obsidian,
     double? progressValue,
     required VoidCallback onTap,
   }) {
@@ -3009,17 +2964,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ? Colors.white.withValues(alpha: 0.62)
         : const Color(0xFF64748B);
     final iconBg = isDarkCard
-        ? Colors.white.withValues(alpha: 0.10)
-        : const Color(0xFF0F172A);
-    final iconFg = Colors.white;
+        ? accentColor.withValues(alpha: 0.16)
+        : accentColor.withValues(alpha: 0.10);
+    final iconFg = isDarkCard ? accentColor : accentColor;
     final pillBg = isDarkCard
-        ? Colors.white.withValues(alpha: 0.10)
-        : const Color(0xFFF1F5F9);
+        ? accentColor.withValues(alpha: 0.14)
+        : accentColor.withValues(alpha: 0.08);
     final pillBorder = isDarkCard
-        ? Colors.white.withValues(alpha: 0.18)
-        : const Color(0xFFE2E8F0);
-    final pillFg =
-        isDarkCard ? const Color(0xFFE2E8F0) : const Color(0xFF334155);
+        ? accentColor.withValues(alpha: 0.35)
+        : accentColor.withValues(alpha: 0.25);
+    final pillFg = isDarkCard ? accentColor : accentColor;
 
     return Container(
       decoration: BoxDecoration(
@@ -3057,8 +3011,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: isDarkCard
-                              ? Colors.white.withValues(alpha: 0.16)
-                              : const Color(0xFF1E293B),
+                              ? accentColor.withValues(alpha: 0.35)
+                              : accentColor.withValues(alpha: 0.20),
                         ),
                       ),
                       child: Icon(icon, color: iconFg, size: 20),
@@ -3131,8 +3085,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       value: progressValue,
                       minHeight: 4,
                       backgroundColor: Colors.white.withValues(alpha: 0.14),
-                      valueColor:
-                          const AlwaysStoppedAnimation<Color>(Colors.white),
+                      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
                     ),
                   ),
                 ],
@@ -3153,6 +3106,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String subtitle,
     required IconData icon,
     required VoidCallback onTap,
+    Color accentColor = AppColors.obsidian,
     String? tagText,
   }) {
     return Container(
@@ -3192,24 +3146,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       width: 44,
                       height: 44,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF0F172A), Color(0xFF334155)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
+                        color: accentColor.withValues(alpha: 0.10),
                         borderRadius: BorderRadius.circular(13),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF0F172A)
-                                .withValues(alpha: 0.18),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
+                        border: Border.all(
+                          color: accentColor.withValues(alpha: 0.22),
+                        ),
                       ),
                       child: Icon(
                         icon,
-                        color: Colors.white,
+                        color: accentColor,
                         size: 21,
                       ),
                     ),
@@ -3222,9 +3167,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         shape: BoxShape.circle,
                         border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.arrow_outward_rounded,
-                        color: Color(0xFF0F172A),
+                        color: accentColor,
                         size: 15,
                       ),
                     ),
@@ -3238,17 +3183,19 @@ class _HomeScreenState extends State<HomeScreen> {
                       vertical: 2.5,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: accentColor.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(
+                        color: accentColor.withValues(alpha: 0.20),
+                      ),
                     ),
                     child: Text(
                       tagText,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.7,
-                        color: Color(0xFF475569),
+                        color: accentColor,
                       ),
                     ),
                   ),
@@ -3369,19 +3316,19 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF1E1B4B), Color(0xFF4338CA)],
+          colors: [AppColors.obsidian, AppColors.charcoal],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF4338CA).withValues(alpha: 0.35),
-            blurRadius: 10,
+            color: AppColors.obsidian.withValues(alpha: 0.22),
+            blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
-        border: Border.all(color: const Color(0xFFFDE047).withValues(alpha: 0.4)),
+        border: Border.all(color: AppColors.champagneGold.withValues(alpha: 0.45)),
       ),
       child: Row(
         children: [
@@ -3424,8 +3371,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFFDE047),
-              foregroundColor: const Color(0xFF1E1B4B),
+              backgroundColor: AppColors.champagneGold,
+              foregroundColor: AppColors.obsidian,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),

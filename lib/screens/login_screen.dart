@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/app_lock_gate.dart';
 import 'home_screen.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -319,21 +320,25 @@ class _LoginScreenState extends State<LoginScreen> {
                   Container(
                     width: 110,
                     height: 110,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E293B),
-                      borderRadius: BorderRadius.circular(26),
-                      border: Border.all(
-                        color: const Color(0xFF475569),
-                        width: 1.5,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.25),
-                          blurRadius: 20,
-                          offset: const Offset(0, 6),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [AppColors.obsidian, AppColors.charcoal],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
-                      ],
-                    ),
+                        borderRadius: BorderRadius.circular(26),
+                        border: Border.all(
+                          color: AppColors.champagneGold.withValues(alpha: 0.55),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.obsidian.withValues(alpha: 0.25),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
                   clipBehavior: Clip.antiAlias,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(24),
@@ -365,13 +370,20 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 const SizedBox(height: 7),
 
-                const Text(
-                  'GST • TAX • ACCOUNTS',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: primaryRed,
-                    letterSpacing: 1.2,
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.obsidian,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'GST • TAX • ACCOUNTS',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.champagneGold,
+                      letterSpacing: 1.2,
+                    ),
                   ),
                 ),
 
@@ -425,16 +437,16 @@ class _LoginScreenState extends State<LoginScreen> {
                             vertical: 8,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
+                            color: AppColors.sapphireSoft,
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFFCBD5E1)),
+                            border: Border.all(color: AppColors.sapphireBorder),
                           ),
                           child: const Row(
                             children: [
                               Icon(
                                 Icons.cloud_off_rounded,
                                 size: 18,
-                                color: Color(0xFF334155),
+                                color: AppColors.sapphire,
                               ),
                               SizedBox(width: 8),
                               Expanded(
@@ -442,8 +454,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                   'Cloud offline • Tap "Continue to Local Accounts" below to work locally.',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: Color(0xFF334155),
-                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.obsidian,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),

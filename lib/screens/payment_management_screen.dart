@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 import 'add_payment_screen.dart';
 
 class PaymentManagementScreen extends StatefulWidget {
@@ -131,18 +132,18 @@ class _PaymentManagementScreenState
 
   Color statusColor(double total, double paid) {
     if (total <= 0) {
-      return const Color(0xFF64748B);
+      return AppColors.textMuted;
     }
 
     if (paid >= total) {
-      return const Color(0xFF0F172A);
+      return AppColors.emerald;
     }
 
     if (paid > 0) {
-      return const Color(0xFF334155);
+      return AppColors.amber;
     }
 
-    return const Color(0xFF0F172A);
+    return AppColors.crimson;
   }
 
   // ============================================================
@@ -296,7 +297,7 @@ class _PaymentManagementScreenState
             child: _bannerStat(
               'REALIZED',
               money(totalPaidAll),
-              const Color(0xFFE2E8F0),
+              AppColors.emeraldBright,
             ),
           ),
           Container(width: 1, height: 30, color: Colors.white24),
@@ -304,7 +305,7 @@ class _PaymentManagementScreenState
             child: _bannerStat(
               'PENDING',
               money(totalPendingAll),
-              const Color(0xFFCBD5E1),
+              totalPendingAll > 0 ? AppColors.champagneGold : AppColors.emeraldBright,
             ),
           ),
         ],
@@ -600,7 +601,7 @@ class _PaymentManagementScreenState
                         title: 'Paid',
                         amount: totalPaid,
                         icon: Icons.check_circle,
-                        accentColor: const Color(0xFF334155),
+                        accentColor: AppColors.emerald,
                       ),
                     ),
 
@@ -612,8 +613,8 @@ class _PaymentManagementScreenState
                         amount: outstanding,
                         icon: Icons.pending,
                         accentColor: outstanding > 0
-                            ? const Color(0xFF1E293B)
-                            : const Color(0xFF475569),
+                            ? AppColors.amber
+                            : AppColors.emerald,
                       ),
                     ),
                   ],
@@ -1006,7 +1007,7 @@ class _PaymentManagementScreenState
       SnackBar(
         content: Text(message),
         backgroundColor:
-            isError ? Colors.red : Colors.green,
+            isError ? AppColors.crimson : AppColors.obsidian,
       ),
     );
   }

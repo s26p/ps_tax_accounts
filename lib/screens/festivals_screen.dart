@@ -1,25 +1,29 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/daily_calendar_events.dart';
+import '../database/database_helper.dart';
+import '../theme/app_theme.dart';
+import '../widgets/greeting_poster_canvas.dart';
 import 'greeting_studio_screen.dart';
 
 class FestivalsScreen extends StatefulWidget {
   final Map<String, dynamic>? initialCustomer;
   final DateTime? initialDate;
+  final GreetingLanguage? initialLanguage;
 
   const FestivalsScreen({
     super.key,
     this.initialCustomer,
     this.initialDate,
+    this.initialLanguage,
   });
 
   @override
@@ -27,25 +31,42 @@ class FestivalsScreen extends StatefulWidget {
 }
 
 class _FestivalsScreenState extends State<FestivalsScreen> {
-  static const Color mncSlate = Color(0xFF0F172A);
-  static const Color mncSlateLight = Color(0xFF1E293B);
-  static const Color accentGold = Color(0xFFFFD700);
-  static const Color emeraldAccent = Color(0xFF00897B);
+  static const Color obsidian = Color(0xFF0F172A);
+  static const Color charcoal = Color(0xFF1E293B);
+  static const Color slateBg = Color(0xFFF8FAFC);
+  static const Color slateBorder = Color(0xFFE2E8F0);
+  static const Color slateText = Color(0xFF475569);
+  static const Color warmGold = Color(0xFFF5C84C);
 
   late DateTime _anchorDate;
-  String _selectedCategory = 'All';
+  late GreetingLanguage _language;
+  String _selectedCategory = 'Upcoming 30d';
   String _searchQuery = '';
   bool _isSearchOpen = false;
   final TextEditingController _searchController = TextEditingController();
 
   late List<MapEntry<String, DailyEventPoster>> _allEvents;
   late List<DailyEventPoster> _todayEvents;
+  List<CustomerBirthdayMatch> _upcomingBirthdays = [];
+
+  static const List<String> _monthNames = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
 
   @override
   void initState() {
     super.initState();
     _anchorDate = widget.initialDate ?? DateTime.now();
+    _language = widget.initialLanguage ?? GreetingLanguage.english;
     _loadEvents();
+    _loadBirthdays();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   void _loadEvents() {
@@ -61,16 +82,18 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
+  Future<void> _loadBirthdays() async {
+    try {
+      final customers = await DatabaseHelper.instance.getCustomers();
+      final matches = GreetingPresets.findUpcomingBirthdays(
+        customers,
+        _anchorDate,
+        withinDays: 30,
+      );
+      if (!mounted) return;
+      setState(() => _upcomingBirthdays = matches);
+    } catch (_) {}
   }
-
-  static const List<String> _monthNames = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-  ];
 
   String _formatMonthDay(String mmdd) {
     final parts = mmdd.split('-');
@@ -81,9 +104,7 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     return '$mStr $d';
   }
 
-  String _monthYearLabel(DateTime dt) {
-    return '${_monthNames[dt.month - 1]} ${dt.year}';
-  }
+  String _monthYearLabel(DateTime dt) => '${_monthNames[dt.month - 1]} ${dt.year}';
 
   DateTime _parseDateObj(String mmdd) {
     final parts = mmdd.split('-');
@@ -92,9 +113,7 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     var yr = _anchorDate.year;
     final candidate = DateTime(yr, m, d);
     final anchorDay = DateTime(_anchorDate.year, _anchorDate.month, _anchorDate.day);
-    if (candidate.isBefore(anchorDay)) {
-      yr += 1;
-    }
+    if (candidate.isBefore(anchorDay)) yr += 1;
     return DateTime(yr, m, d);
   }
 
@@ -129,6 +148,7 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
         final match = evt.titleEnglish.toLowerCase().contains(q) ||
+            evt.titleTamil.toLowerCase().contains(q) ||
             evt.subtitleEnglish.toLowerCase().contains(q) ||
             evt.badgeLabel.toLowerCase().contains(q) ||
             evt.category.toLowerCase().contains(q) ||
@@ -151,10 +171,10 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
       builder: (context, child) => Theme(
         data: Theme.of(context).copyWith(
           colorScheme: const ColorScheme.light(
-            primary: mncSlate,
+            primary: obsidian,
             onPrimary: Colors.white,
             surface: Colors.white,
-            onSurface: mncSlate,
+            onSurface: obsidian,
           ),
         ),
         child: child!,
@@ -164,33 +184,42 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     if (picked != null && mounted) {
       setState(() {
         _anchorDate = picked;
-        _selectedCategory = 'All';
+        _selectedCategory = 'Upcoming 30d';
         _loadEvents();
       });
+      _loadBirthdays();
     }
   }
 
-  void _openBirthdayStudio() {
+  void _openStudio({
+    DateTime? date,
+    DailyEventPoster? event,
+    GreetingOccasion? occasion,
+    Map<String, dynamic>? customer,
+  }) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => GreetingStudioScreen(
-          initialCustomer: widget.initialCustomer,
-          initialOccasion: GreetingOccasion.birthday,
-          initialDate: _anchorDate,
+          initialCustomer: customer ?? widget.initialCustomer,
+          initialOccasion: occasion,
+          initialDate: date ?? _anchorDate,
+          initialEventId: event?.id,
+          initialLanguage: _language,
         ),
       ),
     );
   }
 
-  void _showBrandedPosterDialog(DateTime dateObj, DailyEventPoster evt) {
+  void _showQuickPosterPreview(DateTime dateObj, DailyEventPoster evt) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _BrandedPosterPreviewSheet(
+      builder: (ctx) => _QuickBrandedPosterSheet(
         evt: evt,
         dateObj: dateObj,
+        initialLanguage: _language,
         initialCustomer: widget.initialCustomer,
       ),
     );
@@ -202,9 +231,9 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     final nextMonthDate = DateTime(_anchorDate.year, _anchorDate.month + 1, 1);
 
     final categories = [
-      'All',
-      'Today',
       'Upcoming 30d',
+      'Today',
+      'All',
       _monthYearLabel(_anchorDate),
       _monthYearLabel(nextMonthDate),
       'Festival',
@@ -215,13 +244,18 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
       'Special Day',
     ];
 
-    final showSpotlight =
-        !_isSearchOpen && _selectedCategory == 'All' && _todayEvents.isNotEmpty;
+    final showSpotlight = !_isSearchOpen && _todayEvents.isNotEmpty;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final gridCols = screenWidth >= 1000
+        ? 4
+        : screenWidth >= 680
+            ? 3
+            : 2;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: slateBg,
       appBar: AppBar(
-        backgroundColor: mncSlate,
+        backgroundColor: obsidian,
         foregroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(
@@ -232,9 +266,9 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
             ? TextField(
                 controller: _searchController,
                 autofocus: true,
-                style: const TextStyle(color: Colors.white, fontSize: 15.5),
+                style: const TextStyle(color: Colors.white, fontSize: 15),
                 decoration: const InputDecoration(
-                  hintText: 'Search festivals, tax days, tributes...',
+                  hintText: 'Search festivals, tax days, தமிழ் / English...',
                   hintStyle: TextStyle(color: Colors.white60, fontSize: 13.5),
                   border: InputBorder.none,
                 ),
@@ -248,37 +282,36 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                     style: TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                      letterSpacing: -0.2,
+                      fontSize: 17.5,
                     ),
                   ),
                   Text(
-                    '365-Day Executive Poster Suite',
-                    style: TextStyle(
-                      color: accentGold,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
-                    ),
+                    'Executive Bilingual Posters & 365-Day Calendar',
+                    style: TextStyle(color: Colors.white70, fontSize: 10.5),
                   ),
                 ],
               ),
         actions: [
           IconButton(
+            tooltip: 'Open Full Studio',
+            icon: const Icon(Icons.auto_fix_high_rounded, size: 21),
+            onPressed: () => _openStudio(date: _anchorDate),
+          ),
+          IconButton(
             tooltip: 'Client Birthday Poster',
-            icon: const Icon(Icons.cake_rounded, color: accentGold, size: 22),
-            onPressed: _openBirthdayStudio,
+            icon: const Icon(Icons.cake_rounded, color: warmGold, size: 21),
+            onPressed: () => _openStudio(occasion: GreetingOccasion.birthday),
           ),
           IconButton(
             tooltip: 'Select Calendar Date',
-            icon: const Icon(Icons.calendar_month_rounded, size: 22),
+            icon: const Icon(Icons.calendar_month_rounded, size: 21),
             onPressed: _pickCalendarDate,
           ),
           IconButton(
             tooltip: 'Search Posters',
             icon: Icon(
               _isSearchOpen ? Icons.close_rounded : Icons.search_rounded,
-              size: 22,
+              size: 21,
             ),
             onPressed: () {
               setState(() {
@@ -294,99 +327,52 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Filter Chips Horizontal Bar
-          Container(
-            color: Colors.white,
-            height: 50,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              itemCount: categories.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 7),
-              itemBuilder: (context, index) {
-                final cat = categories[index];
-                final isSelected = _selectedCategory == cat;
-                return ChoiceChip(
-                  label: Text(
-                    cat,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                      color: isSelected ? accentGold : mncSlate,
-                    ),
-                  ),
-                  selected: isSelected,
-                  selectedColor: mncSlate,
-                  backgroundColor: const Color(0xFFF1F5F9),
-                  showCheckmark: false,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                    side: BorderSide(
-                      color: isSelected ? accentGold : const Color(0xFFE2E8F0),
-                      width: isSelected ? 1.1 : 1.0,
-                    ),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (selected) {
-                    if (selected) {
-                      setState(() => _selectedCategory = cat);
-                    }
-                  },
-                );
-              },
-            ),
-          ),
-
-          // Today's Spotlight Strip
-          if (showSpotlight)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [mncSlate, mncSlateLight],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
+      body: CustomScrollView(
+        slivers: [
+          // Filter & Language Bar
+          SliverToBoxAdapter(
+            child: Container(
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.auto_awesome_rounded,
-                          size: 14, color: accentGold),
-                      const SizedBox(width: 6),
-                      Text(
-                        'TODAY\'S SPOTLIGHT • ${_monthNames[_anchorDate.month - 1].toUpperCase()} ${_anchorDate.day}',
-                        style: const TextStyle(
-                          color: accentGold,
-                          fontSize: 10.5,
+                      const Text(
+                        'Language:',
+                        style: TextStyle(
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.9,
+                          color: obsidian,
                         ),
                       ),
-                      const Spacer(),
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => GreetingStudioScreen(
-                                initialCustomer: widget.initialCustomer,
-                                initialDate: _anchorDate,
-                              ),
-                            ),
-                          );
-                        },
-                        child: const Text(
-                          'Open Studio →',
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            _langChip('English', GreetingLanguage.english),
+                            _langChip('தமிழ்', GreetingLanguage.tamil),
+                            _langChip('Both', GreetingLanguage.bilingual),
+                          ],
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => _openStudio(date: _anchorDate),
+                        icon: const Icon(Icons.tune_rounded, size: 15, color: obsidian),
+                        label: const Text(
+                          'Studio',
                           style: TextStyle(
-                            color: Color(0xFF4ADE80),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: obsidian,
                           ),
                         ),
                       ),
@@ -394,83 +380,32 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                   ),
                   const SizedBox(height: 8),
                   SizedBox(
-                    height: 76,
+                    height: 36,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      itemCount: _todayEvents.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (ctx, i) {
-                        final evt = _todayEvents[i];
-                        return InkWell(
-                          onTap: () => _showBrandedPosterDialog(_anchorDate, evt),
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            width: 245,
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: accentGold.withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.asset(
-                                    evt.backgroundAsset,
-                                    width: 58,
-                                    height: 58,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Container(
-                                      width: 58,
-                                      height: 58,
-                                      color: emeraldAccent,
-                                      child: Icon(evt.icon, color: Colors.white),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        evt.category.toUpperCase(),
-                                        style: const TextStyle(
-                                          color: Color(0xFF4ADE80),
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.6,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        evt.titleEnglish,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      const Text(
-                                        'Tap for 1-Tap Branded Share',
-                                        style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 10,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                      itemCount: categories.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (context, index) {
+                        final cat = categories[index];
+                        final isSelected = _selectedCategory == cat;
+                        return ChoiceChip(
+                          label: Text(
+                            cat,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: isSelected ? Colors.white : obsidian,
                             ),
                           ),
+                          selected: isSelected,
+                          selectedColor: obsidian,
+                          backgroundColor: slateBg,
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          side: BorderSide(color: isSelected ? obsidian : slateBorder),
+                          onSelected: (selected) {
+                            if (selected) setState(() => _selectedCategory = cat);
+                          },
                         );
                       },
                     ),
@@ -478,550 +413,603 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                 ],
               ),
             ),
-
-          // Summary Bar
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF1F5F9),
-              border: Border(
-                bottom: BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '${filteredEvents.length} Observances & Posters',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF475569),
-                  ),
-                ),
-                const Text(
-                  'Tap any card to preview & share',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: emeraldAccent,
-                  ),
-                ),
-              ],
-            ),
           ),
 
-          // 3-Column HD Poster Grid
-          Expanded(
-            child: filteredEvents.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.search_off_rounded,
-                            size: 48, color: Colors.grey.shade400),
-                        const SizedBox(height: 12),
-                        Text(
-                          _searchQuery.isNotEmpty
-                              ? 'No observances found for "$_searchQuery"'
-                              : 'No observances in $_selectedCategory',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade600,
-                          ),
+          // Client Birthday Radar & Executive Templates
+          if (!_isSearchOpen)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_upcomingBirthdays.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: AppColors.amberSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.amberBorder),
                         ),
-                      ],
-                    ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.all(10),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 10,
-                      mainAxisSpacing: 12,
-                      childAspectRatio: 0.68,
-                    ),
-                    itemCount: filteredEvents.length,
-                    itemBuilder: (context, index) {
-                      final entry = filteredEvents[index];
-                      final mmdd = entry.key;
-                      final evt = entry.value;
-                      final dateStr = _formatMonthDay(mmdd);
-                      final dateObj = _parseDateObj(mmdd);
-
-                      return GestureDetector(
-                        onTap: () => _showBrandedPosterDialog(dateObj, evt),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
-                            boxShadow: [
-                              BoxShadow(
-                                color: mncSlate.withValues(alpha: 0.05),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: Stack(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: const BorderRadius.vertical(
-                                        top: Radius.circular(13),
-                                      ),
-                                      child: SizedBox(
-                                        width: double.infinity,
-                                        height: double.infinity,
-                                        child: Image.asset(
-                                          evt.backgroundAsset,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (ctx, err, stack) =>
-                                              Container(
-                                            color: mncSlateLight,
-                                            child: Icon(
-                                              evt.icon,
-                                              color: accentGold,
-                                              size: 32,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    // Subtle bottom dark edge for date pill legibility
-                                    Positioned(
-                                      left: 0,
-                                      right: 0,
-                                      bottom: 0,
-                                      height: 36,
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: [
-                                              Colors.transparent,
-                                              Colors.black.withValues(alpha: 0.55),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    // Date Badge
-                                    Positioned(
-                                      bottom: 6,
-                                      left: 6,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2.5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: mncSlate.withValues(alpha: 0.9),
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(
-                                            color: accentGold.withValues(alpha: 0.6),
-                                            width: 0.7,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          dateStr,
-                                          style: const TextStyle(
-                                            color: accentGold,
-                                            fontSize: 9.5,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(6, 6, 6, 7),
-                                child: Text(
-                                  evt.titleEnglish,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: mncSlate,
-                                    height: 1.15,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.cake_outlined, size: 16, color: AppColors.amber),
+                                const SizedBox(width: 6),
+                                const Text(
+                                  'Client Birthdays (Next 30 Days)',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: obsidian,
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
+                                const Spacer(),
+                                Text(
+                                  '${_upcomingBirthdays.length} Found',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.amber,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: _upcomingBirthdays.take(6).map((m) {
+                                final name = (m.customer['name'] ?? 'Client').toString();
+                                final badge = m.isToday
+                                    ? 'TODAY'
+                                    : '${_monthNames[m.nextBirthday.month - 1]} ${m.nextBirthday.day}';
+                                return ActionChip(
+                                  label: Text(
+                                    '$name • $badge',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: obsidian,
+                                    ),
+                                  ),
+                                  backgroundColor: slateBg,
+                                  side: const BorderSide(color: slateBorder),
+                                  onPressed: () => _openStudio(
+                                    occasion: GreetingOccasion.birthday,
+                                    customer: m.customer,
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ],
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// BRANDED POSTER PREVIEW MODAL SHEET (1-TAP WHATSAPP SHARE & HD SAVE)
-// ============================================================================
-
-enum BrandedFrameStyle {
-  mncSlate,
-  royalGold,
-  emeraldEnterprise,
-  corporateWhite,
-}
-
-class _BrandedPosterPreviewSheet extends StatefulWidget {
-  final DailyEventPoster evt;
-  final DateTime dateObj;
-  final Map<String, dynamic>? initialCustomer;
-
-  const _BrandedPosterPreviewSheet({
-    required this.evt,
-    required this.dateObj,
-    this.initialCustomer,
-  });
-
-  @override
-  State<_BrandedPosterPreviewSheet> createState() =>
-      _BrandedPosterPreviewSheetState();
-}
-
-class _BrandedPosterPreviewSheetState
-    extends State<_BrandedPosterPreviewSheet> {
-  final GlobalKey _cardKey = GlobalKey();
-  BrandedFrameStyle _selectedFrame = BrandedFrameStyle.mncSlate;
-  bool _showTitleOverlay = true;
-  bool _isExporting = false;
-
-  String _businessName = 'PS TAX CONSULTANCY';
-  String _tagline = 'Income Tax & GST Consultant • Accounting & Audit';
-  String _mobile = '7339533148';
-  String _address = 'V.V Complex, Udayarpalayam Main Rd, Sendurai - 621714';
-  static const String logoAsset = 'assets/images/ps_tax_consultancy_logo.png';
-
-  @override
-  void initState() {
-    super.initState();
-    _loadBusinessProfile();
-  }
-
-  Future<void> _loadBusinessProfile() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      final bName = (prefs.getString('business_name') ?? '').trim();
-      final owner = (prefs.getString('owner_name') ?? '').trim();
-      final mob = (prefs.getString('business_mobile') ??
-              prefs.getString('business_whatsapp') ??
-              '')
-          .trim();
-      final addr = (prefs.getString('business_address') ?? '').trim();
-
-      setState(() {
-        if (bName.isNotEmpty) _businessName = bName.toUpperCase();
-        if (owner.isNotEmpty && owner != 'Tax Consultant') {
-          _tagline = '$owner • Income Tax & GST Consultant';
-        }
-        if (mob.isNotEmpty) _mobile = mob;
-        if (addr.isNotEmpty) _address = addr;
-      });
-    } catch (_) {}
-  }
-
-  Future<Uint8List?> _captureCardImage() async {
-    try {
-      final boundary =
-          _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-      if (boundary == null) return null;
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData =
-          await image.toByteData(format: ui.ImageByteFormat.png);
-      return byteData?.buffer.asUint8List();
-    } catch (e) {
-      debugPrint('Error capturing branded poster: $e');
-      return null;
-    }
-  }
-
-  Future<void> _shareToWhatsApp() async {
-    if (_isExporting) return;
-    setState(() => _isExporting = true);
-
-    try {
-      final bytes = await _captureCardImage();
-      if (bytes == null) throw Exception('Failed to generate high-res image');
-
-      final tempDir = await getTemporaryDirectory();
-      final fileName =
-          'PS_TAX_${widget.evt.id}_${widget.dateObj.day}_${widget.dateObj.month}.png';
-      final file = File('${tempDir.path}/$fileName');
-      await file.writeAsBytes(bytes, flush: true);
-
-      final caption =
-          '📅 ${_formatDate(widget.dateObj)}\n'
-          '*${widget.evt.titleEnglish}*\n\n'
-          '${widget.evt.messageEnglish}\n\n'
-          'Warm regards,\n'
-          '*$_businessName*\n'
-          '$_tagline\n'
-          '📞 $_mobile\n'
-          '📍 $_address';
-
-      await SharePlus.instance.share(
-        ShareParams(
-          text: caption,
-          subject: widget.evt.titleEnglish,
-          files: [
-            XFile(file.path, name: fileName, mimeType: 'image/png'),
-          ],
-          fileNameOverrides: [fileName],
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to share: $e'),
-            backgroundColor: const Color(0xFFDC2626),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isExporting = false);
-    }
-  }
-
-  Future<void> _saveToDevice() async {
-    if (_isExporting) return;
-    setState(() => _isExporting = true);
-
-    try {
-      final bytes = await _captureCardImage();
-      if (bytes == null) throw Exception('Failed to generate image');
-
-      final fileName =
-          'PS_TAX_${widget.evt.id}_${widget.dateObj.day}_${widget.dateObj.month}.png';
-      final savedUri = await FilePicker.saveFile(
-        dialogTitle: 'Save HD Poster',
-        fileName: fileName,
-        type: FileType.custom,
-        allowedExtensions: ['png'],
-        bytes: bytes,
-      );
-
-      if (mounted && savedUri != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Row(
-              children: [
-                Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                SizedBox(width: 8),
-                Text(
-                  'HD Poster saved successfully!',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-            backgroundColor: const Color(0xFF00897B),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save: $e'),
-            backgroundColor: const Color(0xFFDC2626),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isExporting = false);
-    }
-  }
-
-  void _openGreetingStudio() {
-    Navigator.pop(context);
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => GreetingStudioScreen(
-          initialCustomer: widget.initialCustomer,
-          initialDate: widget.dateObj,
-          initialEventId: widget.evt.id,
-        ),
-      ),
-    );
-  }
-
-  String _formatDate(DateTime dt) {
-    const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ];
-    return '${dt.day} ${months[dt.month - 1]} ${dt.year}';
-  }
-
-  String _shortDatePill(DateTime dt) {
-    const months = [
-      'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-      'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
-    ];
-    return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
-  }
-
-  Widget _buildBrandedFooter() {
-    Color bgColor;
-    Color goldColor;
-    Color subtextColor;
-    Color borderColor;
-
-    switch (_selectedFrame) {
-      case BrandedFrameStyle.mncSlate:
-        bgColor = const Color(0xFF0F172A);
-        goldColor = const Color(0xFFFFD700);
-        subtextColor = Colors.white70;
-        borderColor = const Color(0xFFFFD700);
-        break;
-      case BrandedFrameStyle.royalGold:
-        bgColor = const Color(0xFFFFFBEB);
-        goldColor = const Color(0xFF92400E);
-        subtextColor = const Color(0xFF78350F);
-        borderColor = const Color(0xFFF59E0B);
-        break;
-      case BrandedFrameStyle.emeraldEnterprise:
-        bgColor = const Color(0xFF004D40);
-        goldColor = const Color(0xFF80CBC4);
-        subtextColor = Colors.white70;
-        borderColor = const Color(0xFF26A69A);
-        break;
-      case BrandedFrameStyle.corporateWhite:
-        bgColor = Colors.white;
-        goldColor = const Color(0xFF0F172A);
-        subtextColor = const Color(0xFF64748B);
-        borderColor = const Color(0xFFCBD5E1);
-        break;
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: bgColor,
-        border: Border(
-          top: BorderSide(color: borderColor, width: 1.5),
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: borderColor, width: 1.2),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 4,
-                  offset: const Offset(0, 1.5),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: Image.asset(
-                logoAsset,
-                fit: BoxFit.contain,
-              ),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _businessName,
-                    style: TextStyle(
-                      color: goldColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  _tagline,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: subtextColor,
-                    fontSize: 8.2,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Icon(Icons.phone_rounded, size: 9, color: goldColor),
-                    const SizedBox(width: 3),
-                    Text(
-                      _mobile,
-                      style: TextStyle(
-                        color: goldColor,
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w700,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Icon(Icons.location_on_rounded, size: 9, color: subtextColor),
-                    const SizedBox(width: 2),
-                    Expanded(
-                      child: Text(
-                        _address,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: subtextColor,
-                          fontSize: 8.0,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      const SizedBox(height: 10),
+                    ],
+
+                    // Quick Client Care & Tax Advisory Templates
+                    SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: GreetingPresets.clientCareTemplates.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final tpl = GreetingPresets.clientCareTemplates[idx];
+                          final copy = GreetingPresets.localizedCopy(tpl, _language);
+                          return OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: obsidian,
+                              side: const BorderSide(color: slateBorder),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: Icon(tpl.icon, size: 15),
+                            label: Text(
+                              copy.title.split('\n').first,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: () => _showQuickPosterPreview(_anchorDate, tpl),
+                          );
+                        },
                       ),
                     ),
                   ],
                 ),
-              ],
+              ),
+            ),
+
+          // Today's Spotlight Hero Strip
+          if (showSpotlight)
+            SliverToBoxAdapter(
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [obsidian, charcoal],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFF334155)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.auto_awesome_rounded, size: 14, color: warmGold),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'SPOTLIGHT • ${_monthNames[_anchorDate.month - 1].toUpperCase()} ${_anchorDate.day}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: warmGold,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: () => _openStudio(date: _anchorDate),
+                          child: const Text(
+                            'Open Studio →',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 82,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _todayEvents.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 10),
+                        itemBuilder: (_, i) {
+                          final evt = _todayEvents[i];
+                          final copy = GreetingPresets.localizedCopy(evt, _language);
+                          return InkWell(
+                            onTap: () => _showQuickPosterPreview(_anchorDate, evt),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              width: 250,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.asset(
+                                      evt.backgroundAsset,
+                                      width: 54,
+                                      height: 54,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => Container(
+                                        width: 54,
+                                        height: 54,
+                                        color: charcoal,
+                                        child: Icon(evt.icon, color: Colors.white),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          evt.category.toUpperCase(),
+                                          style: const TextStyle(
+                                            color: warmGold,
+                                            fontSize: 8.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          copy.title.replaceAll('\n', ' • '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const Text(
+                                          'Tap for preview & bilingual share',
+                                          style: TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 9.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          // Count Bar
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${filteredEvents.length} Observances & Posters',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: obsidian,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Tap to preview',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: slateText,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+
+          // Clean Multi-Column Grid
+          if (filteredEvents.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.event_busy_rounded, size: 46, color: Colors.grey.shade400),
+                    const SizedBox(height: 10),
+                    Text(
+                      _searchQuery.isNotEmpty
+                          ? 'No observances found for "$_searchQuery"'
+                          : 'No observances in $_selectedCategory',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: slateText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridCols,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: 0.78,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final entry = filteredEvents[index];
+                    final mmdd = entry.key;
+                    final evt = entry.value;
+                    final dateStr = _formatMonthDay(mmdd);
+                    final dateObj = _parseDateObj(mmdd);
+                    final copy = GreetingPresets.localizedCopy(evt, _language);
+
+                    return InkWell(
+                      onTap: () => _showQuickPosterPreview(dateObj, evt),
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: slateBorder),
+                          boxShadow: [
+                            BoxShadow(
+                              color: obsidian.withValues(alpha: 0.04),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(13),
+                                    ),
+                                    child: SizedBox.expand(
+                                      child: Image.asset(
+                                        evt.backgroundAsset,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) => Container(
+                                          color: charcoal,
+                                          child: Icon(evt.icon, color: Colors.white70),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: 8,
+                                    left: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: obsidian.withValues(alpha: 0.88),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        dateStr,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(9, 8, 9, 9),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    evt.category.toUpperCase(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: slateText,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    copy.title.replaceAll('\n', ' • '),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: obsidian,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                  childCount: filteredEvents.length,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
+  Widget _langChip(String label, GreetingLanguage lang) {
+    final selected = _language == lang;
+    return GestureDetector(
+      onTap: () => setState(() => _language = lang),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? obsidian : slateBg,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: selected ? obsidian : slateBorder),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : obsidian,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickBrandedPosterSheet extends StatefulWidget {
+  final DailyEventPoster evt;
+  final DateTime dateObj;
+  final GreetingLanguage initialLanguage;
+  final Map<String, dynamic>? initialCustomer;
+
+  const _QuickBrandedPosterSheet({
+    required this.evt,
+    required this.dateObj,
+    required this.initialLanguage,
+    this.initialCustomer,
+  });
+
+  @override
+  State<_QuickBrandedPosterSheet> createState() =>
+      _QuickBrandedPosterSheetState();
+}
+
+class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
+  static const Color obsidian = Color(0xFF0F172A);
+  static const Color slateBg = Color(0xFFF8FAFC);
+  static const Color slateBorder = Color(0xFFE2E8F0);
+  static const Color slateText = Color(0xFF475569);
+
+  final GlobalKey _cardKey = GlobalKey();
+  late GreetingLanguage _language;
+  PosterFrameStyle _frameStyle = PosterFrameStyle.festivalPostApp;
+  PosterLayoutMode _layoutMode = PosterLayoutMode.splitEditorial;
+  BusinessBrandProfile _brandProfile = const BusinessBrandProfile();
+  bool _isExporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _language = widget.initialLanguage;
+    BusinessBrandProfile.loadFromPreferences().then((p) {
+      if (mounted) setState(() => _brandProfile = p);
+    });
+  }
+
+  Future<Uint8List?> _capturePng() async {
+    try {
+      final boundary =
+          _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return null;
+      final img = await boundary.toImage(pixelRatio: 3.0);
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _caption(LocalizedPosterCopy copy) {
+    return GreetingPresets.formatWhatsAppCaption(
+      event: widget.evt,
+      date: widget.dateObj,
+      title: copy.title,
+      message: copy.message,
+      recipientName: widget.initialCustomer?['name']?.toString() ?? '',
+      showDateBadge: true,
+      showRecipientBanner: widget.initialCustomer != null,
+      profile: _brandProfile,
+      language: _language,
+    );
+  }
+
+  Future<void> _sharePoster() async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      final bytes = await _capturePng();
+      if (bytes == null) throw Exception('Poster render failed');
+      final dir = await getTemporaryDirectory();
+      final name =
+          'PS_TAX_${widget.evt.id}_${widget.dateObj.day}_${widget.dateObj.month}.png';
+      final file = File('${dir.path}/$name');
+      await file.writeAsBytes(bytes, flush: true);
+
+      final copy = GreetingPresets.localizedCopy(widget.evt, _language);
+      await SharePlus.instance.share(
+        ShareParams(
+          text: _caption(copy),
+          subject: copy.title.replaceAll('\n', ' '),
+          files: [XFile(file.path, name: name, mimeType: 'image/png')],
+          fileNameOverrides: [name],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Share failed: $e'),
+            backgroundColor: const Color(0xFFB91C1C),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
+  Future<void> _savePng() async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      final bytes = await _capturePng();
+      if (bytes == null) throw Exception('Poster render failed');
+      final saved = await FilePicker.saveFile(
+        dialogTitle: 'Save HD Greeting Poster',
+        fileName: 'PS_TAX_${widget.evt.id}.png',
+        type: FileType.custom,
+        allowedExtensions: const ['png'],
+        bytes: bytes,
+      );
+      if (mounted && saved != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('3x HD Poster saved cleanly!'),
+            backgroundColor: obsidian,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Save failed: $e'),
+            backgroundColor: const Color(0xFFB91C1C),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final copy = GreetingPresets.localizedCopy(widget.evt, _language);
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -1040,10 +1028,10 @@ class _BrandedPosterPreviewSheetState
           children: [
             Center(
               child: Container(
-                width: 42,
+                width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFCBD5E1),
+                  color: slateBorder,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -1059,288 +1047,203 @@ class _BrandedPosterPreviewSheetState
                         widget.evt.badgeLabel.toUpperCase(),
                         style: const TextStyle(
                           fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF00897B),
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.evt.titleEnglish,
-                        style: const TextStyle(
-                          fontSize: 17.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
+                          color: slateText,
                         ),
                       ),
                       Text(
-                        _formatDate(widget.dateObj),
+                        copy.title.replaceAll('\n', ' • '),
                         style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF64748B),
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: obsidian,
                         ),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Color(0xFF475569)),
-                  style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xFFF1F5F9),
-                  ),
+                  icon: const Icon(Icons.close_rounded, color: obsidian),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-
-            // Branded HD Poster Canvas
+            const SizedBox(height: 10),
             Center(
-              child: RepaintBoundary(
-                key: _cardKey,
-                child: Container(
-                  width: 320,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.18),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AspectRatio(
-                          aspectRatio: 1.0,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Image.asset(
-                                widget.evt.backgroundAsset,
-                                fit: BoxFit.cover,
-                                errorBuilder: (ctx, err, stack) => Container(
-                                  color: const Color(0xFF1E293B),
-                                  child: Icon(
-                                    widget.evt.icon,
-                                    color: Colors.white,
-                                    size: 54,
-                                  ),
-                                ),
-                              ),
-                              if (_showTitleOverlay) ...[
-                                // Subtle top/bottom editorial gradient only
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Colors.black.withValues(alpha: 0.35),
-                                        Colors.transparent,
-                                        Colors.black.withValues(alpha: 0.45),
-                                        Colors.black.withValues(alpha: 0.88),
-                                      ],
-                                      stops: const [0.0, 0.28, 0.62, 1.0],
-                                    ),
-                                  ),
-                                ),
-                                // Top Date Badge
-                                Positioned(
-                                  top: 10,
-                                  right: 10,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 3.5),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF0F172A).withValues(alpha: 0.85),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: const Color(0xFFFFD700).withValues(alpha: 0.8),
-                                        width: 0.8,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      _shortDatePill(widget.dateObj),
-                                      style: const TextStyle(
-                                        color: Color(0xFFFFD700),
-                                        fontSize: 8.5,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.7,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                // Clean Lower-Third Editorial Headline
-                                Positioned(
-                                  left: 14,
-                                  right: 14,
-                                  bottom: 12,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.center,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        widget.evt.titleEnglish,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w900,
-                                          height: 1.15,
-                                          shadows: [
-                                            Shadow(
-                                              color: Colors.black,
-                                              blurRadius: 10,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        widget.evt.subtitleEnglish.toUpperCase(),
-                                        textAlign: TextAlign.center,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Color(0xFFFFD700),
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 1.1,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        _buildBrandedFooter(),
-                      ],
+              child: LayoutBuilder(
+                builder: (_, c) {
+                  final canvas = RepaintBoundary(
+                    key: _cardKey,
+                    child: GreetingPosterCanvas(
+                      event: widget.evt,
+                      selectedDate: widget.dateObj,
+                      title: copy.title,
+                      subtitle: copy.subtitle,
+                      message: copy.message,
+                      recipientName:
+                          widget.initialCustomer?['name']?.toString() ?? '',
+                      brandProfile: _brandProfile,
+                      frameStyle: _frameStyle,
+                      layoutMode: _layoutMode,
+                      showRecipientBanner: widget.initialCustomer != null,
+                      width: 330,
                     ),
-                  ),
-                ),
+                  );
+                  return c.maxWidth < 330
+                      ? FittedBox(fit: BoxFit.scaleDown, child: canvas)
+                      : canvas;
+                },
               ),
             ),
             const SizedBox(height: 12),
-
-            // Frame Style + Title Overlay Controls
             Wrap(
               alignment: WrapAlignment.center,
               spacing: 6,
               runSpacing: 6,
               children: [
-                _frameChip('MNC Slate', BrandedFrameStyle.mncSlate),
-                _frameChip('Royal Gold', BrandedFrameStyle.royalGold),
-                _frameChip('Emerald', BrandedFrameStyle.emeraldEnterprise),
-                _frameChip('White', BrandedFrameStyle.corporateWhite),
-                FilterChip(
-                  label: const Text('Title Overlay', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                  selected: _showTitleOverlay,
-                  selectedColor: const Color(0xFFECFDF5),
-                  checkmarkColor: const Color(0xFF00897B),
-                  side: BorderSide(
-                    color: _showTitleOverlay ? const Color(0xFF00897B) : const Color(0xFFCBD5E1),
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (v) => setState(() => _showTitleOverlay = v),
+                _chip(
+                  'EN',
+                  _language == GreetingLanguage.english,
+                  () => setState(() => _language = GreetingLanguage.english),
+                ),
+                _chip(
+                  'தமிழ்',
+                  _language == GreetingLanguage.tamil,
+                  () => setState(() => _language = GreetingLanguage.tamil),
+                ),
+                _chip(
+                  'Both',
+                  _language == GreetingLanguage.bilingual,
+                  () => setState(() => _language = GreetingLanguage.bilingual),
+                ),
+                _chip(
+                  'Split',
+                  _layoutMode == PosterLayoutMode.splitEditorial,
+                  () => setState(() => _layoutMode = PosterLayoutMode.splitEditorial),
+                ),
+                _chip(
+                  'Full',
+                  _layoutMode == PosterLayoutMode.fullBleedOverlay,
+                  () => setState(() => _layoutMode = PosterLayoutMode.fullBleedOverlay),
+                ),
+                _chip(
+                  'Obsidian',
+                  _frameStyle == PosterFrameStyle.festivalPostApp,
+                  () => setState(() => _frameStyle = PosterFrameStyle.festivalPostApp),
+                ),
+                _chip(
+                  'Pearl',
+                  _frameStyle == PosterFrameStyle.modernMinimalist,
+                  () => setState(() => _frameStyle = PosterFrameStyle.modernMinimalist),
+                ),
+                _chip(
+                  'Gold',
+                  _frameStyle == PosterFrameStyle.royalGold,
+                  () => setState(() => _frameStyle = PosterFrameStyle.royalGold),
                 ),
               ],
             ),
             const SizedBox(height: 14),
-
-            // 1-Tap Action Buttons
             Row(
               children: [
                 Expanded(
-                  flex: 3,
+                  flex: 2,
                   child: SizedBox(
-                    height: 50,
+                    height: 46,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00897B),
+                        backgroundColor: obsidian,
                         foregroundColor: Colors.white,
-                        elevation: 2,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      icon: _isExporting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.share_rounded, size: 19),
-                      label: Text(
-                        _isExporting ? 'Preparing...' : 'Share WhatsApp',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      onPressed: _isExporting ? null : _shareToWhatsApp,
+                      icon: const Icon(Icons.share_rounded, size: 18),
+                      label: Text(_isExporting ? 'Preparing...' : 'Share Poster'),
+                      onPressed: _isExporting ? null : _sharePoster,
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
-                  flex: 2,
                   child: SizedBox(
-                    height: 50,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
-                        foregroundColor: Colors.white,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: obsidian,
+                        side: const BorderSide(color: obsidian),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: const BorderSide(color: Color(0xFFFFD700), width: 0.9),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      icon: const Icon(Icons.download_rounded, size: 19, color: Color(0xFFFFD700)),
-                      label: const Text(
-                        'Save HD',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      onPressed: _isExporting ? null : _saveToDevice,
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Save PNG'),
+                      onPressed: _isExporting ? null : _savePng,
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-
-            OutlinedButton.icon(
-              icon: const Icon(Icons.auto_fix_high_rounded, size: 17, color: Color(0xFF0F172A)),
-              label: const Text(
-                'Personalize for Client & Edit in Studio',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F172A),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: _caption(copy)));
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Greeting caption copied!'),
+                          backgroundColor: obsidian,
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 16, color: obsidian),
+                    label: const Text(
+                      'Copy Text',
+                      style: TextStyle(color: obsidian, fontWeight: FontWeight.w700),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: slateBorder),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Color(0xFFCBD5E1)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(vertical: 11),
-              ),
-              onPressed: _openGreetingStudio,
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => GreetingStudioScreen(
+                            initialCustomer: widget.initialCustomer,
+                            initialDate: widget.dateObj,
+                            initialEventId: widget.evt.id,
+                            initialLanguage: _language,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 16, color: obsidian),
+                    label: const Text(
+                      'Customize in Full Studio',
+                      style: TextStyle(color: obsidian, fontWeight: FontWeight.w700),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: obsidian),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1348,31 +1251,23 @@ class _BrandedPosterPreviewSheetState
     );
   }
 
-  Widget _frameChip(String label, BrandedFrameStyle style) {
-    final isSelected = _selectedFrame == style;
+  Widget _chip(String label, bool selected, VoidCallback onTap) {
     return ChoiceChip(
       label: Text(
         label,
         style: TextStyle(
-          fontSize: 11,
-          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-          color: isSelected ? const Color(0xFFFFD700) : const Color(0xFF334155),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: selected ? Colors.white : obsidian,
         ),
       ),
-      selected: isSelected,
-      selectedColor: const Color(0xFF0F172A),
-      backgroundColor: const Color(0xFFF1F5F9),
+      selected: selected,
+      selectedColor: obsidian,
+      backgroundColor: slateBg,
       showCheckmark: false,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: isSelected ? const Color(0xFFFFD700) : const Color(0xFFE2E8F0),
-        ),
-      ),
       visualDensity: VisualDensity.compact,
-      onSelected: (val) {
-        if (val) setState(() => _selectedFrame = style);
-      },
+      side: BorderSide(color: selected ? obsidian : slateBorder),
+      onSelected: (_) => onTap(),
     );
   }
 }

@@ -1,54 +1,32 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart' as pw_pdf;
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/daily_calendar_events.dart';
+import '../data/greeting_presets.dart';
 import '../database/database_helper.dart';
+import '../theme/app_theme.dart';
+import '../widgets/greeting_poster_canvas.dart';
 import 'festivals_screen.dart';
 
-enum GreetingOccasion {
-  diwali,
-  pongal,
-  birthday,
-  newYear,
-  tamilNewYear,
-  ayudhaPooja,
-  nationalDay,
-  financialYear,
-}
-
-enum PosterFrameStyle {
-  festivalPostApp,
-  adBanaoWave,
-  corporatePro,
-  royalGold,
-  headerRibbon,
-  frostedGlass,
-  dualToneCrimson,
-  modernMinimalist,
-  festiveMandala,
-  transparentWatermark,
-}
-
-enum PosterAspectMode {
-  square1x1,
-  portrait4x5,
-  story9x16,
-}
+export '../data/greeting_presets.dart';
 
 class GreetingStudioScreen extends StatefulWidget {
   final Map<String, dynamic>? initialCustomer;
   final GreetingOccasion? initialOccasion;
   final DateTime? initialDate;
   final String? initialEventId;
+  final GreetingLanguage? initialLanguage;
 
   const GreetingStudioScreen({
     super.key,
@@ -56,6 +34,7 @@ class GreetingStudioScreen extends StatefulWidget {
     this.initialOccasion,
     this.initialDate,
     this.initialEventId,
+    this.initialLanguage,
   });
 
   @override
@@ -63,68 +42,64 @@ class GreetingStudioScreen extends StatefulWidget {
 }
 
 class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
+  static const Color obsidian = Color(0xFF0F172A);
+  static const Color charcoal = Color(0xFF1E293B);
+  static const Color slateBg = Color(0xFFF8FAFC);
+  static const Color slateBorder = Color(0xFFE2E8F0);
+  static const Color slateText = Color(0xFF475569);
+  static const Color warmGold = Color(0xFFF5C84C);
+
   final GlobalKey _cardKey = GlobalKey();
 
-  static const Color primaryRed = Color(0xFFB91C1C);
-  static const Color darkBlack = Color(0xFF0F172A);
-  static const Color goldAccent = Color(0xFFF5C84C);
-
   List<Map<String, dynamic>> _customers = [];
+  List<CustomerBirthdayMatch> _upcomingBirthdays = [];
   Map<String, dynamic>? _selectedCustomer;
+  String _customerSearch = '';
 
   late DateTime _selectedDate;
   late List<DailyEventPoster> _eventsForDate;
   late DailyEventPoster _currentEvent;
+  late List<Map<String, dynamic>> _upcomingSpecialDays;
   bool _isBirthdayMode = false;
+
+  late GreetingLanguage _language;
+  PosterLayoutMode _layoutMode = PosterLayoutMode.splitEditorial;
+  PosterFrameStyle _frameStyle = PosterFrameStyle.festivalPostApp;
+  PosterAspectMode _aspectMode = PosterAspectMode.square1x1;
+
+  String _activeCategoryFilter = 'Today';
+  String _selectedArtworkOverride = '';
+  Uint8List? _customBackgroundBytes;
+
+  bool _showTextOverlay = true;
+  bool _showDateBadge = true;
+  bool _showRecipientBanner = true;
+  bool _showCompanyLogo = true;
+  bool _showPhone = true;
+  bool _showEmail = true;
+  bool _showAddress = true;
+  bool _showWebsite = false;
+  bool _isExporting = false;
+
+  int _activeEditorTab = 0; // 0: Client & Language, 1: Design & Art, 2: Edit Copy, 3: Brand
+
+  BusinessBrandProfile _brandProfile = const BusinessBrandProfile();
 
   late TextEditingController _titleController;
   late TextEditingController _subtitleController;
   late TextEditingController _recipientNameController;
   late TextEditingController _customMessageController;
 
-  bool _showTextOverlay = true;
-  bool _showDateBadge = true;
-  bool _showRecipientBanner = true;
-  bool _showCompanyLogo = true;
-
-  PosterFrameStyle _frameStyle = PosterFrameStyle.festivalPostApp;
-  PosterAspectMode _aspectMode = PosterAspectMode.square1x1;
-
-  String _selectedArtworkOverride = '';
-  Uint8List? _customBackgroundBytes;
-
-  bool _isExporting = false;
-
-  // Company profile details for business frame
-  String _businessName = 'PS TAX CONSULTANCY';
-  String _ownerName = 'Tax Consultant';
-  String _businessMobile = '';
-  String _businessEmail = '';
-  String _businessAddress = '';
-  String _businessWebsite = '';
-
-  String get _effectiveMobile =>
-      _businessMobile.trim().isNotEmpty ? _businessMobile.trim() : '7339533148';
-  String get _effectiveWebsite =>
-      _businessWebsite.trim().isNotEmpty ? _businessWebsite.trim() : 'www.pstaxconsultancy.org';
-  String get _effectiveEmail =>
-      _businessEmail.trim().isNotEmpty ? _businessEmail.trim() : 'pstaxconsultancyoffice@gmail.com';
-  String get _effectiveAddress =>
-      _businessAddress.trim().isNotEmpty
-          ? _businessAddress.trim()
-          : 'V.V complex udayarpalayam main road, Sendurai 621714';
-
-  late List<Map<String, dynamic>> _upcomingSpecialDays;
-
   @override
   void initState() {
     super.initState();
-
     _selectedCustomer = widget.initialCustomer;
     _selectedDate = widget.initialDate ?? DateTime.now();
+    _language = widget.initialLanguage ?? GreetingLanguage.english;
 
     if (widget.initialOccasion == GreetingOccasion.birthday) {
       _isBirthdayMode = true;
+      _activeCategoryFilter = 'Templates';
       _eventsForDate = DailyCalendarEvents.getEventsForDate(_selectedDate);
       _currentEvent = DailyCalendarEvents.birthdayPoster;
     } else if (widget.initialOccasion != null) {
@@ -134,8 +109,8 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     } else {
       _eventsForDate = DailyCalendarEvents.getEventsForDate(_selectedDate);
       if (widget.initialEventId != null) {
-        final matches = _eventsForDate.where((e) => e.id == widget.initialEventId);
-        _currentEvent = matches.isNotEmpty ? matches.first : _eventsForDate.first;
+        final match = _eventsForDate.where((e) => e.id == widget.initialEventId);
+        _currentEvent = match.isNotEmpty ? match.first : _eventsForDate.first;
       } else {
         _currentEvent = _eventsForDate.first;
       }
@@ -143,21 +118,25 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
 
     _upcomingSpecialDays =
         DailyCalendarEvents.getUpcomingSpecialDates(DateTime.now(), count: 24);
-
     _showRecipientBanner = _selectedCustomer != null || _isBirthdayMode;
-    _recipientNameController =
-        TextEditingController(text: _getInitialRecipientName());
-    _titleController = TextEditingController(
-      text: _currentEvent.titleEnglish,
-    );
-    _subtitleController = TextEditingController(
-      text: _currentEvent.subtitleEnglish,
-    );
-    _customMessageController = TextEditingController(
-      text: _currentEvent.messageEnglish,
-    );
 
-    _loadData();
+    final copy = GreetingPresets.localizedCopy(_currentEvent, _language);
+    _recipientNameController =
+        TextEditingController(text: _formatCustomerLabel(_selectedCustomer));
+    _titleController = TextEditingController(text: copy.title);
+    _subtitleController = TextEditingController(text: copy.subtitle);
+    _customMessageController = TextEditingController(text: copy.message);
+
+    _loadInitialData();
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _subtitleController.dispose();
+    _recipientNameController.dispose();
+    _customMessageController.dispose();
+    super.dispose();
   }
 
   DateTime _dateForOccasion(GreetingOccasion occ) {
@@ -182,103 +161,57 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    _titleController.dispose();
-    _subtitleController.dispose();
-    _recipientNameController.dispose();
-    _customMessageController.dispose();
-    super.dispose();
-  }
-
-  String _formatDateSlash(DateTime d) {
-    final dd = d.day.toString().padLeft(2, '0');
-    final mm = d.month.toString().padLeft(2, '0');
-    return '$dd/$mm/${d.year}';
-  }
-
-  String _formatPosterDate(DateTime d) {
-    const months = [
-      'JAN',
-      'FEB',
-      'MAR',
-      'APR',
-      'MAY',
-      'JUN',
-      'JUL',
-      'AUG',
-      'SEP',
-      'OCT',
-      'NOV',
-      'DEC',
-    ];
-    return '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]} ${d.year}';
-  }
-
-  String _formatShortDate(DateTime d) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]}';
-  }
-
-  String _getInitialRecipientName() {
-    if (_selectedCustomer != null) {
-      final name = (_selectedCustomer!['name'] ??
-              _selectedCustomer!['customer_name'] ??
-              '')
-          .toString()
-          .trim();
-      final business =
-          (_selectedCustomer!['business_name'] ?? '').toString().trim();
-      if (business.isNotEmpty && name.isNotEmpty) {
-        return '$name ($business)';
-      }
-      return name.isNotEmpty ? name : business;
-    }
-    return 'Valued Clients & Friends';
-  }
-
-  Future<void> _loadData() async {
+  Future<void> _loadInitialData() async {
     try {
-      final custs = await DatabaseHelper.instance.getCustomers();
-      final prefs = await SharedPreferences.getInstance();
+      final profile = await BusinessBrandProfile.loadFromPreferences();
+      final customers = await DatabaseHelper.instance.getCustomers();
+      final birthdays = GreetingPresets.findUpcomingBirthdays(
+        customers,
+        DateTime.now(),
+        withinDays: 45,
+      );
 
       if (!mounted) return;
       setState(() {
-        _customers = custs;
-        _businessName = prefs.getString('business_name') ?? 'PS TAX CONSULTANCY';
-        _ownerName = prefs.getString('owner_name') ?? 'Tax Consultant';
-        _businessMobile = prefs.getString('business_mobile') ??
-            prefs.getString('business_whatsapp') ??
-            '';
-        _businessEmail = prefs.getString('business_email') ?? '';
-        _businessAddress = prefs.getString('business_address') ?? '';
-        _businessWebsite = prefs.getString('business_website') ?? '';
+        _brandProfile = profile;
+        _customers = customers;
+        _upcomingBirthdays = birthdays;
       });
-    } catch (_) {}
+    } catch (_) {
+      // Safe fallback when running headless tests without SQLite database
+      try {
+        final profile = await BusinessBrandProfile.loadFromPreferences();
+        if (!mounted) return;
+        setState(() => _brandProfile = profile);
+      } catch (_) {}
+    }
   }
 
-  void _syncControllersForEvent(DailyEventPoster evt) {
-    _titleController.text = evt.titleEnglish;
-    _subtitleController.text = evt.subtitleEnglish;
-    _customMessageController.text = evt.messageEnglish;
+  String _formatCustomerLabel(Map<String, dynamic>? cust) {
+    if (cust == null) return 'Valued Clients & Friends';
+    final name = (cust['name'] ?? cust['customer_name'] ?? '').toString().trim();
+    final biz = (cust['business_name'] ?? '').toString().trim();
+    if (name.isNotEmpty && biz.isNotEmpty) return '$name ($biz)';
+    return name.isNotEmpty ? name : (biz.isNotEmpty ? biz : 'Valued Client');
+  }
+
+  void _syncLocalizedControllers(DailyEventPoster evt) {
+    final copy = GreetingPresets.localizedCopy(evt, _language);
+    _titleController.text = copy.title;
+    _subtitleController.text = copy.subtitle;
+    _customMessageController.text = copy.message;
+  }
+
+  void _applyLanguage(GreetingLanguage lang) {
+    setState(() {
+      _language = lang;
+      _syncLocalizedControllers(_currentEvent);
+    });
   }
 
   void _applyDate(DateTime newDate, {DailyEventPoster? specificEvent}) {
     final events = DailyCalendarEvents.getEventsForDate(newDate);
-    DailyEventPoster chosen = events.first;
+    var chosen = events.first;
     if (specificEvent != null) {
       final idx = events.indexWhere((e) => e.id == specificEvent.id);
       chosen = idx >= 0 ? events[idx] : specificEvent;
@@ -291,51 +224,86 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       _currentEvent = chosen;
       _selectedArtworkOverride = '';
       _customBackgroundBytes = null;
-      _syncControllersForEvent(chosen);
+      _syncLocalizedControllers(chosen);
     });
   }
 
-  void _selectEventPoster(DailyEventPoster evt) {
+  void _selectEventPoster(DailyEventPoster evt, {bool isBirthday = false}) {
     setState(() {
-      _isBirthdayMode = false;
+      _isBirthdayMode = isBirthday || evt.id == 'birthday_poster';
+      if (_isBirthdayMode) {
+        _showRecipientBanner = true;
+      }
       _currentEvent = evt;
       _selectedArtworkOverride = '';
       _customBackgroundBytes = null;
-      _syncControllersForEvent(evt);
+      _syncLocalizedControllers(evt);
     });
   }
 
-  void _activateBirthdayMode() {
-    setState(() {
-      _isBirthdayMode = true;
-      _showRecipientBanner = true;
-      _currentEvent = DailyCalendarEvents.birthdayPoster;
-      _selectedArtworkOverride = '';
-      _customBackgroundBytes = null;
-      _syncControllersForEvent(_currentEvent);
-    });
-  }
-
-  void _selectCustomer(Map<String, dynamic>? cust) {
+  void _selectCustomer(Map<String, dynamic>? cust, {bool birthdayWish = false}) {
     setState(() {
       _selectedCustomer = cust;
       if (cust != null) {
         _showRecipientBanner = true;
-        final name =
-            (cust['name'] ?? cust['customer_name'] ?? '').toString().trim();
-        final business = (cust['business_name'] ?? '').toString().trim();
-        if (business.isNotEmpty && name.isNotEmpty) {
-          _recipientNameController.text = '$name ($business)';
-        } else if (name.isNotEmpty) {
-          _recipientNameController.text = name;
-        } else {
-          _recipientNameController.text = business;
-        }
+        _recipientNameController.text = _formatCustomerLabel(cust);
       } else {
-        _showRecipientBanner = false;
+        _showRecipientBanner = birthdayWish;
         _recipientNameController.text = 'Valued Clients & Friends';
       }
+      if (birthdayWish) {
+        _isBirthdayMode = true;
+        _currentEvent = DailyCalendarEvents.birthdayPoster;
+        _selectedArtworkOverride = '';
+        _customBackgroundBytes = null;
+        _syncLocalizedControllers(_currentEvent);
+      }
     });
+  }
+
+  List<Map<String, dynamic>> _getActiveCarouselItems() {
+    if (_activeCategoryFilter == 'Templates') {
+      return GreetingPresets.clientCareTemplates
+          .map((e) => {'date': _selectedDate, 'event': e})
+          .toList();
+    }
+    if (_activeCategoryFilter == 'Today') {
+      return _eventsForDate
+          .map((e) => {'date': _selectedDate, 'event': e})
+          .toList();
+    }
+    if (_activeCategoryFilter == 'Upcoming') {
+      return _upcomingSpecialDays;
+    }
+
+    final all = DailyCalendarEvents.getAllAnnualSpecialDays(
+      year: _selectedDate.year,
+      fromDate: _selectedDate,
+    );
+    final filtered = <Map<String, dynamic>>[];
+    for (final entry in all) {
+      final evt = entry.value;
+      final matches = switch (_activeCategoryFilter) {
+        'Festivals' => evt.category == 'Festival',
+        'National' => evt.category == 'National',
+        'Tax & Finance' => evt.category == 'Tax & Finance',
+        'Health' => evt.category == 'Health' || evt.category == 'Awareness',
+        _ => false,
+      };
+      if (!matches) continue;
+
+      final parts = entry.key.split('-');
+      final m = parts.length >= 2 ? (int.tryParse(parts[0]) ?? 1) : 1;
+      final d = parts.length >= 2 ? (int.tryParse(parts[1]) ?? 1) : 1;
+      var yr = _selectedDate.year;
+      final candidate = DateTime(yr, m, d);
+      final anchor = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
+      if (candidate.isBefore(anchor)) yr += 1;
+      filtered.add({'date': DateTime(yr, m, d), 'event': evt});
+    }
+    return filtered.isNotEmpty
+        ? filtered
+        : _eventsForDate.map((e) => {'date': _selectedDate, 'event': e}).toList();
   }
 
   Future<void> _pickAnyCalendarDate() async {
@@ -344,9 +312,21 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       initialDate: _selectedDate,
       firstDate: DateTime(2024, 1, 1),
       lastDate: DateTime(2030, 12, 31),
-      helpText: 'Select Any Date (365-Day Observances)',
+      helpText: 'Select Date (365-Day Observances)',
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: obsidian,
+            onPrimary: Colors.white,
+            surface: Colors.white,
+            onSurface: obsidian,
+          ),
+        ),
+        child: child!,
+      ),
     );
     if (picked != null && mounted) {
+      setState(() => _activeCategoryFilter = 'Today');
       _applyDate(picked);
     }
   }
@@ -362,1017 +342,1100 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         _selectedArtworkOverride = '__custom__';
       });
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not load custom image: $e'),
-            backgroundColor: primaryRed,
-          ),
-        );
-      }
+      _showToast('Could not load image: $e', isError: true);
     }
   }
 
-  void _openFestivalsGallery() {
-    Navigator.push(
+  Future<void> _openFestivalsExplorer() async {
+    final selection = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
         builder: (_) => FestivalsScreen(
           initialCustomer: _selectedCustomer,
           initialDate: _selectedDate,
+          initialLanguage: _language,
         ),
       ),
     );
+    if (selection != null && mounted) {
+      final dt = selection['date'] as DateTime? ?? _selectedDate;
+      final evt = selection['event'] as DailyEventPoster?;
+      final lang = selection['language'] as GreetingLanguage?;
+      if (lang != null) _language = lang;
+      if (evt != null) {
+        _applyDate(dt, specificEvent: evt);
+      }
+    }
   }
 
-  // ============================================================
-  // CAPTURE WIDGET TO ULTRA-SHARP 3x HD PNG (1080px+)
-  // ============================================================
-
-  Future<Uint8List?> _captureCardImage() async {
+  Future<Uint8List?> _capturePosterPng() async {
     try {
       final boundary =
           _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) return null;
-
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData =
-          await image.toByteData(format: ui.ImageByteFormat.png);
+      final image = await boundary.toImage(pixelRatio: 3.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       return byteData?.buffer.asUint8List();
     } catch (e) {
-      debugPrint('Error capturing festival poster: $e');
+      debugPrint('Poster capture error: $e');
       return null;
     }
   }
 
-  String _makePosterFileName() {
-    final dateTag =
+  String _makePosterFileName({String ext = 'png'}) {
+    final tag =
         '${_selectedDate.day.toString().padLeft(2, '0')}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.year}';
     final cleanId = _currentEvent.id.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
-    return 'PS_TAX_POSTER_${dateTag}_$cleanId.png';
+    return 'PS_TAX_GREETING_${tag}_$cleanId.$ext';
   }
 
-  // ============================================================
-  // SHARE VIA WHATSAPP / SHARE SHEET
-  // ============================================================
+  String _buildCurrentCaption() {
+    return GreetingPresets.formatWhatsAppCaption(
+      event: _currentEvent,
+      date: _selectedDate,
+      title: _titleController.text,
+      message: _customMessageController.text,
+      recipientName: _recipientNameController.text,
+      showDateBadge: _showDateBadge && !_isBirthdayMode,
+      showRecipientBanner: _showRecipientBanner,
+      profile: _brandProfile,
+      language: _language,
+    );
+  }
+
+  Future<void> _copyCaptionToClipboard() async {
+    final caption = _buildCurrentCaption();
+    await Clipboard.setData(ClipboardData(text: caption));
+    if (!mounted) return;
+    _showToast('Greeting caption copied! Paste directly in WhatsApp.');
+  }
 
   Future<void> _shareGreeting({bool directWhatsApp = false}) async {
     if (_isExporting) return;
     setState(() => _isExporting = true);
-
     try {
-      final bytes = await _captureCardImage();
-      if (bytes == null) {
-        throw Exception('Could not generate poster image');
-      }
+      final bytes = await _capturePosterPng();
+      if (bytes == null) throw Exception('Could not render HD poster');
 
       final fileName = _makePosterFileName();
       final tempDir = await getTemporaryDirectory();
       final file = File('${tempDir.path}/$fileName');
       await file.writeAsBytes(bytes, flush: true);
 
-      final title = _titleController.text.trim();
-      final recipient = _recipientNameController.text.trim();
-      final message = _customMessageController.text.trim();
-      final dateHeader =
-          _showDateBadge ? '📅 ${_formatDateSlash(_selectedDate)}\n' : '';
-
-      final caption = '$dateHeader*${_currentEvent.emoji} $title*\n\n'
-          '${_showRecipientBanner && recipient.isNotEmpty ? 'Warm Wishes to *$recipient*,\n\n' : ''}'
-          '$message\n\n'
-          'With warm regards:\n'
-          '*$_businessName*\n'
-          '${_ownerName.isNotEmpty ? '$_ownerName\n' : ''}'
-          '${_businessMobile.isNotEmpty ? '📞 $_businessMobile\n' : ''}'
-          '${_businessEmail.isNotEmpty ? '✉️ $_businessEmail' : ''}';
-
-      final recipientPhone =
-          _selectedCustomer?['mobile']?.toString().trim() ?? '';
+      final caption = _buildCurrentCaption();
+      final recipientPhone = _selectedCustomer?['mobile']?.toString().trim() ?? '';
 
       if (directWhatsApp && recipientPhone.isNotEmpty) {
-        String cleanPhone = recipientPhone.replaceAll(RegExp(r'[^0-9]'), '');
-        if (cleanPhone.length == 10) {
-          cleanPhone = '91$cleanPhone';
-        }
-        final whatsappUri = Uri.parse(
+        var cleanPhone = recipientPhone.replaceAll(RegExp(r'[^0-9]'), '');
+        if (cleanPhone.length == 10) cleanPhone = '91$cleanPhone';
+        final waUri = Uri.parse(
           'https://wa.me/$cleanPhone?text=${Uri.encodeComponent(caption)}',
         );
-
-        if (await canLaunchUrl(whatsappUri)) {
-          await launchUrl(whatsappUri, mode: LaunchMode.externalApplication);
+        if (await canLaunchUrl(waUri)) {
+          await launchUrl(waUri, mode: LaunchMode.externalApplication);
         }
       }
 
       await SharePlus.instance.share(
         ShareParams(
           text: caption,
-          subject: title,
-          files: [
-            XFile(file.path, name: fileName, mimeType: 'image/png'),
-          ],
+          subject: _titleController.text.replaceAll('\n', ' '),
+          files: [XFile(file.path, name: fileName, mimeType: 'image/png')],
           fileNameOverrides: [fileName],
         ),
       );
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to share poster: $e'),
-            backgroundColor: primaryRed,
-          ),
-        );
-      }
+      if (mounted) _showToast('Share failed: $e', isError: true);
     } finally {
-      if (mounted) {
-        setState(() => _isExporting = false);
-      }
+      if (mounted) setState(() => _isExporting = false);
     }
   }
 
-  // ============================================================
-  // SAVE POSTER TO DEVICE STORAGE / GALLERY
-  // ============================================================
-
-  Future<void> _savePosterToDevice() async {
+  Future<void> _savePosterPng() async {
     if (_isExporting) return;
     setState(() => _isExporting = true);
-
     try {
-      final bytes = await _captureCardImage();
-      if (bytes == null) {
-        throw Exception('Could not generate poster image');
-      }
+      final bytes = await _capturePosterPng();
+      if (bytes == null) throw Exception('Could not render HD poster');
 
-      final fileName = _makePosterFileName();
       final savedUri = await FilePicker.saveFile(
-        dialogTitle: 'Save HD Festival Poster',
-        fileName: fileName,
+        dialogTitle: 'Save 3x HD Greeting Poster',
+        fileName: _makePosterFileName(),
         type: FileType.custom,
-        allowedExtensions: ['png'],
+        allowedExtensions: const ['png'],
         bytes: bytes,
       );
-
       if (!mounted) return;
       if (savedUri != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('HD Festival Poster saved successfully!'),
-            backgroundColor: Colors.green,
-          ),
-        );
+        _showToast('3x HD Poster saved cleanly!');
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Unable to save poster: $e'),
-            backgroundColor: primaryRed,
-          ),
-        );
-      }
+      if (mounted) _showToast('Save failed: $e', isError: true);
     } finally {
-      if (mounted) {
-        setState(() => _isExporting = false);
-      }
+      if (mounted) setState(() => _isExporting = false);
     }
   }
 
-  // ============================================================
-  // ARTWORK & THEME HELPERS
-  // ============================================================
+  Future<void> _exportPosterPdf() async {
+    if (_isExporting) return;
+    setState(() => _isExporting = true);
+    try {
+      final pngBytes = await _capturePosterPng();
+      if (pngBytes == null) throw Exception('Could not render poster image');
 
-  String _activeArtworkAsset() {
-    if (_selectedArtworkOverride.isNotEmpty &&
-        _selectedArtworkOverride != '__custom__') {
-      return _selectedArtworkOverride;
-    }
-    return _currentEvent.backgroundAsset;
-  }
-
-  bool get _isActiveArtworkLight {
-    if (_customBackgroundBytes != null) return false;
-    final asset = _activeArtworkAsset();
-    final lightAssets = {
-      PosterAssets.bsfSoldier,
-      PosterAssets.karthigaiDeepam,
-      PosterAssets.milkDay,
-      PosterAssets.christmas,
-      PosterAssets.pongal,
-      PosterAssets.farmersDay,
-      PosterAssets.vinayagar,
-      PosterAssets.ayudhaPooja,
-      PosterAssets.yogaDay,
-      PosterAssets.teachersDay,
-      PosterAssets.tamilNewYear,
-      PosterAssets.patrioticIndia,
-      PosterAssets.heritage,
-    };
-    if (_selectedArtworkOverride.isNotEmpty) {
-      return lightAssets.contains(asset);
-    }
-    return _currentEvent.isLightArtwork || lightAssets.contains(asset);
-  }
-
-  double _heroTopSpacing() {
-    if (_aspectMode == PosterAspectMode.square1x1) return 46;
-    if (_aspectMode == PosterAspectMode.story9x16) return 140;
-    if (_customBackgroundBytes != null) return 86;
-    final asset = _activeArtworkAsset();
-    switch (asset) {
-      case PosterAssets.copdHealth:
-      case PosterAssets.marathaHeritage:
-      case PosterAssets.freedomTribute:
-      case PosterAssets.birthdayLuxury:
-        return 118;
-      case PosterAssets.heritage:
-      case PosterAssets.natureWellness:
-      case PosterAssets.festival:
-      case PosterAssets.karthigaiDeepam:
-      case PosterAssets.milkDay:
-      case PosterAssets.christmas:
-      case PosterAssets.pongal:
-      case PosterAssets.farmersDay:
-      case PosterAssets.vinayagar:
-      case PosterAssets.ayudhaPooja:
-      case PosterAssets.yogaDay:
-      case PosterAssets.teachersDay:
-      case PosterAssets.tamilNewYear:
-      case PosterAssets.patrioticIndia:
-        return 100;
-      default:
-        return 74;
-    }
-  }
-
-  Color _activeAccentColor() {
-    if (_frameStyle == PosterFrameStyle.royalGold) {
-      return const Color(0xFFFFD700);
-    }
-    if (_isActiveArtworkLight) {
-      return const Color(0xFF9A3412);
-    }
-    return _currentEvent.accentGold;
-  }
-
-  Color _categoryColor(String category) {
-    switch (category) {
-      case 'Health':
-        return const Color(0xFF0E7490);
-      case 'Tribute':
-        return const Color(0xFF9A3412);
-      case 'Festival':
-        return const Color(0xFFB91C1C);
-      case 'National':
-        return const Color(0xFF15803D);
-      case 'Tax & Finance':
-        return const Color(0xFF1D4ED8);
-      case 'Birthday':
-        return const Color(0xFFBE185D);
-      default:
-        return const Color(0xFF334155);
-    }
-  }
-
-  // ============================================================
-  // FESTIVAL POST APP DYNAMIC CATEGORIES & CAROUSEL ENGINE
-  // ============================================================
-
-  String _activeCategoryFilter = 'Today';
-
-  List<Map<String, dynamic>> _getActivePosterItems() {
-    if (_activeCategoryFilter == 'Birthdays') {
-      return [
-        {
-          'date': _selectedDate,
-          'event': DailyCalendarEvents.birthdayPoster,
-        }
-      ];
-    }
-    if (_activeCategoryFilter == 'Today') {
-      return _eventsForDate.map((e) => {
-        'date': _selectedDate,
-        'event': e,
-      }).toList();
-    }
-    if (_activeCategoryFilter == 'Upcoming') {
-      return _upcomingSpecialDays;
-    }
-
-    // Filter all annual days by category (ordered starting from selected date onwards)
-    final all = DailyCalendarEvents.getAllAnnualSpecialDays(
-      year: _selectedDate.year,
-      fromDate: _selectedDate,
-    );
-    final List<Map<String, dynamic>> filtered = [];
-    for (final entry in all) {
-      final evt = entry.value;
-      bool matches = false;
-      if (_activeCategoryFilter == 'Festivals' && evt.category == 'Festival') {
-        matches = true;
-      } else if (_activeCategoryFilter == 'National' && evt.category == 'National') {
-        matches = true;
-      } else if (_activeCategoryFilter == 'Tax & Finance' && evt.category == 'Tax & Finance') {
-        matches = true;
-      } else if (_activeCategoryFilter == 'Health' &&
-          (evt.category == 'Health' || evt.category == 'Awareness')) {
-        matches = true;
-      }
-      if (matches) {
-        final parts = entry.key.split('-');
-        final m = parts.length >= 2 ? (int.tryParse(parts[0]) ?? 1) : 1;
-        final d = parts.length >= 2 ? (int.tryParse(parts[1]) ?? 1) : 1;
-        var yr = _selectedDate.year;
-        final candidate = DateTime(yr, m, d);
-        if (candidate.isBefore(DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day))) {
-          yr += 1;
-        }
-        filtered.add({
-          'date': DateTime(yr, m, d),
-          'event': evt,
-        });
-      }
-    }
-    return filtered.isNotEmpty
-        ? filtered
-        : _eventsForDate.map((e) => {'date': _selectedDate, 'event': e}).toList();
-  }
-
-  void _selectCarouselItem(Map<String, dynamic> item) {
-    final DateTime itemDate = item['date'] as DateTime? ?? _selectedDate;
-    final DailyEventPoster evt = item['event'] as DailyEventPoster;
-
-    if (evt.id == 'birthday_poster') {
-      _activateBirthdayMode();
-      return;
-    }
-
-    if (itemDate.year == _selectedDate.year &&
-        itemDate.month == _selectedDate.month &&
-        itemDate.day == _selectedDate.day) {
-      _selectEventPoster(evt);
-    } else {
-      _applyDate(itemDate, specificEvent: evt);
-    }
-  }
-
-  Widget _studioCategoryChip(String id, IconData icon, String label) {
-    final isSelected = _activeCategoryFilter == id;
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _activeCategoryFilter = id;
-          if (id == 'Birthdays') {
-            _activateBirthdayMode();
-          }
-        });
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6.5),
-        decoration: BoxDecoration(
-          color: isSelected ? primaryRed : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? primaryRed : const Color(0xFFCBD5E1),
-            width: isSelected ? 1.5 : 1.0,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: (isSelected ? primaryRed : Colors.black)
-                  .withValues(alpha: isSelected ? 0.22 : 0.04),
-              blurRadius: isSelected ? 6 : 3,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 13.5,
-              color: isSelected ? Colors.white : darkBlack,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? Colors.white : darkBlack,
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+      final doc = pw.Document();
+      final pwImage = pw.MemoryImage(pngBytes);
+      doc.addPage(
+        pw.Page(
+          pageFormat: pw_pdf.PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(32),
+          build: (ctx) => pw.Column(
+            mainAxisAlignment: pw.MainAxisAlignment.center,
+            children: [
+              pw.Container(
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(
+                    color: pw_pdf.PdfColors.grey300,
+                    width: 1,
+                  ),
+                ),
+                child: pw.Image(pwImage, width: 420),
               ),
-            ),
-          ],
+              pw.SizedBox(height: 16),
+              pw.Text(
+                _brandProfile.businessName,
+                style: pw.TextStyle(
+                  fontSize: 12,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+              if (_brandProfile.displayDesignation.isNotEmpty)
+                pw.Text(
+                  _brandProfile.displayDesignation,
+                  style: const pw.TextStyle(
+                    fontSize: 9,
+                    color: pw_pdf.PdfColors.grey700,
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+
+      final pdfBytes = await doc.save();
+      await Printing.layoutPdf(
+        name: _makePosterFileName(ext: 'pdf'),
+        onLayout: (_) async => pdfBytes,
+      );
+    } catch (e) {
+      if (mounted) _showToast('PDF export failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
   }
 
-  // ============================================================
-  // BUILD SCREEN
-  // ============================================================
+  void _showToast(String msg, {bool isError = false}) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            msg,
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: isError ? const Color(0xFFB91C1C) : obsidian,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+  }
+
+  String _formatPosterDate(DateTime d) {
+    const months = [
+      'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+      'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+    ];
+    return '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]} ${d.year}';
+  }
+
+  String _formatShortDate(DateTime d) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${d.day.toString().padLeft(2, '0')} ${months[d.month - 1]}';
+  }
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWideDesktop = screenWidth >= 900;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: slateBg,
       appBar: AppBar(
-        backgroundColor: darkBlack,
+        backgroundColor: obsidian,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Festival & Daily Post Studio',
-              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
+            const Text(
+              'Greetings & Wishes Studio',
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
             ),
             Text(
-              'Festival, Memorial & Business Poster App • PS Tax Consultancy',
-              style: TextStyle(fontSize: 10, color: Colors.white70),
+              '${_brandProfile.businessName} • Executive & Bilingual Posters',
+              style: const TextStyle(fontSize: 10.5, color: Colors.white70),
             ),
           ],
         ),
         actions: [
           IconButton(
-            tooltip: 'Festivals Gallery (All Days)',
+            tooltip: '365-Day Calendar Explorer',
             icon: const Icon(Icons.grid_view_rounded),
-            onPressed: _openFestivalsGallery,
+            onPressed: _openFestivalsExplorer,
           ),
           IconButton(
-            tooltip: 'Pick Any Date',
+            tooltip: 'Pick Date',
             icon: const Icon(Icons.calendar_month_rounded),
             onPressed: _pickAnyCalendarDate,
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // =====================================================
-            // 1. DATE PICKER & CALENDAR SELECTOR
-            // =====================================================
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: darkBlack.withValues(alpha: 0.16),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
+      body: isWideDesktop ? _buildDesktopWorkspace() : _buildMobileWorkspace(),
+    );
+  }
+
+  // ===========================================================================
+  // DESKTOP SPLIT WORKSPACE (>= 900px)
+  // ===========================================================================
+  Widget _buildDesktopWorkspace() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Left Stage: Poster Preview + Aspect/Layout Bar + Actions
+        Expanded(
+          flex: 5,
+          child: Container(
+            color: const Color(0xFFF1F5F9),
+            padding: const EdgeInsets.all(20),
+            child: SingleChildScrollView(
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Previous Day',
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white.withValues(alpha: 0.1),
-                          foregroundColor: Colors.white,
+                  _buildDateNavigatorHero(),
+                  const SizedBox(height: 14),
+                  _buildStageControlBar(),
+                  const SizedBox(height: 14),
+                  _buildPosterPreviewContainer(),
+                  const SizedBox(height: 16),
+                  _buildExportActionBar(),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const VerticalDivider(width: 1, color: slateBorder),
+        // Right Workbench: Occasions + Tabbed Inspector
+        Expanded(
+          flex: 6,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_upcomingBirthdays.isNotEmpty) ...[
+                  _buildBirthdayRadarStrip(),
+                  const SizedBox(height: 14),
+                ],
+                _buildCategoryFilterWrap(),
+                const SizedBox(height: 12),
+                _buildObservancesCarousel(),
+                const SizedBox(height: 18),
+                _buildTabbedEditorCard(),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // MOBILE WORKSPACE (< 900px)
+  // Note: Category strip uses Wrap (non-scrolling) so Scrollable.at(1) stays
+  // directly on the horizontal Observances carousel.
+  // ===========================================================================
+  Widget _buildMobileWorkspace() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildDateNavigatorHero(),
+          const SizedBox(height: 12),
+          if (_upcomingBirthdays.isNotEmpty) ...[
+            _buildBirthdayRadarStrip(),
+            const SizedBox(height: 12),
+          ],
+          _buildCategoryFilterWrap(),
+          const SizedBox(height: 10),
+          _buildObservancesCarousel(),
+          const SizedBox(height: 16),
+          _buildStageControlBar(),
+          const SizedBox(height: 10),
+          _buildPosterPreviewContainer(),
+          const SizedBox(height: 14),
+          _buildExportActionBar(),
+          const SizedBox(height: 16),
+          _buildTabbedEditorCard(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDateNavigatorHero() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [obsidian, charcoal],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF334155)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous Day',
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.white.withValues(alpha: 0.10),
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.chevron_left_rounded),
+                onPressed: () =>
+                    _applyDate(_selectedDate.subtract(const Duration(days: 1))),
+              ),
+              Expanded(
+                child: InkWell(
+                  onTap: _pickAnyCalendarDate,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.calendar_today_rounded,
+                              size: 13.5,
+                              color: warmGold,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _isBirthdayMode
+                                  ? 'Birthday Special'
+                                  : _formatPosterDate(_selectedDate),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ],
                         ),
-                        icon: const Icon(Icons.chevron_left_rounded),
-                        onPressed: () => _applyDate(
-                          _selectedDate.subtract(const Duration(days: 1)),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${_eventsForDate.length} Observance${_eventsForDate.length > 1 ? 's' : ''} • Tap to jump date',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next Day',
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.white.withValues(alpha: 0.10),
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.chevron_right_rounded),
+                onPressed: () =>
+                    _applyDate(_selectedDate.add(const Duration(days: 1))),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                  ),
+                  icon: const Icon(Icons.today_rounded, size: 14),
+                  label: const Text('Today', style: TextStyle(fontSize: 11.5)),
+                  onPressed: () {
+                    setState(() => _activeCategoryFilter = 'Today');
+                    _applyDate(DateTime.now());
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                  ),
+                  icon: const Icon(Icons.grid_view_rounded, size: 14),
+                  label: const Text('365 Explorer', style: TextStyle(fontSize: 11.5)),
+                  onPressed: _openFestivalsExplorer,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: _isBirthdayMode
+                        ? Colors.white.withValues(alpha: 0.16)
+                        : Colors.transparent,
+                    foregroundColor: warmGold,
+                    side: const BorderSide(color: warmGold),
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                  ),
+                  icon: const Icon(Icons.cake_rounded, size: 14),
+                  label: const Text('Birthday', style: TextStyle(fontSize: 11.5)),
+                  onPressed: () {
+                    setState(() => _activeCategoryFilter = 'Templates');
+                    _selectEventPoster(
+                      DailyCalendarEvents.birthdayPoster,
+                      isBirthday: true,
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBirthdayRadarStrip() {
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: AppColors.amberSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.amberBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.cake_outlined, size: 16, color: AppColors.amber),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'Client Birthday Radar',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: obsidian,
+                  ),
+                ),
+              ),
+              Text(
+                '${_upcomingBirthdays.length} upcoming',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.amber,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: _upcomingBirthdays.take(6).map((match) {
+              final cName = _formatCustomerLabel(match.customer);
+              final dayTag = match.isToday
+                  ? 'TODAY'
+                  : match.daysUntil == 1
+                      ? 'Tomorrow'
+                      : _formatShortDate(match.nextBirthday);
+              final isSelected = _isBirthdayMode &&
+                  _selectedCustomer?['id'] == match.customer['id'];
+              return ActionChip(
+                avatar: Icon(
+                  Icons.celebration_outlined,
+                  size: 14,
+                  color: isSelected ? Colors.white : obsidian,
+                ),
+                label: Text(
+                  '$cName • $dayTag',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: isSelected ? Colors.white : obsidian,
+                  ),
+                ),
+                backgroundColor: isSelected ? obsidian : slateBg,
+                side: BorderSide(color: isSelected ? obsidian : slateBorder),
+                onPressed: () =>
+                    _selectCustomer(match.customer, birthdayWish: true),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCategoryFilterWrap() {
+    const categories = [
+      ('Today', Icons.today_rounded, 'Today'),
+      ('Templates', Icons.workspace_premium_rounded, 'Client & Tax'),
+      ('Upcoming', Icons.auto_awesome_rounded, 'Upcoming'),
+      ('Festivals', Icons.celebration_rounded, 'Festivals'),
+      ('National', Icons.flag_rounded, 'National'),
+      ('Tax & Finance', Icons.account_balance_rounded, 'Tax & Finance'),
+      ('Health', Icons.favorite_border_rounded, 'Health'),
+    ];
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: categories.map((entry) {
+        final (id, icon, label) = entry;
+        final isSelected = _activeCategoryFilter == id;
+        return ChoiceChip(
+          avatar: Icon(
+            icon,
+            size: 13.5,
+            color: isSelected ? Colors.white : slateText,
+          ),
+          label: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: isSelected ? Colors.white : obsidian,
+            ),
+          ),
+          selected: isSelected,
+          selectedColor: obsidian,
+          backgroundColor: Colors.white,
+          showCheckmark: false,
+          visualDensity: VisualDensity.compact,
+          side: BorderSide(color: isSelected ? obsidian : slateBorder),
+          onSelected: (selected) {
+            if (!selected) return;
+            setState(() {
+              _activeCategoryFilter = id;
+              if (id == 'Templates') {
+                _selectEventPoster(
+                  GreetingPresets.clientCareTemplates.first,
+                  isBirthday: true,
+                );
+              }
+            });
+          },
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildObservancesCarousel() {
+    final activeItems = _getActiveCarouselItems();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _activeCategoryFilter == 'Today'
+                    ? 'Observances for ${_formatShortDate(_selectedDate)}'
+                    : '$_activeCategoryFilter Collection',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: obsidian,
+                ),
+              ),
+            ),
+            Text(
+              '${activeItems.length} Posters',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: slateText,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 120,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: activeItems.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (ctx, idx) {
+              final item = activeItems[idx];
+              final evt = item['event'] as DailyEventPoster;
+              final itemDate = item['date'] as DateTime? ?? _selectedDate;
+              final isSelected = _currentEvent.id == evt.id;
+              final previewCopy = GreetingPresets.localizedCopy(evt, _language);
+
+              return GestureDetector(
+                onTap: () {
+                  if (evt.id.startsWith('template_') || evt.id == 'birthday_poster') {
+                    _selectEventPoster(evt, isBirthday: evt.id == 'birthday_poster');
+                  } else if (itemDate.year == _selectedDate.year &&
+                      itemDate.month == _selectedDate.month &&
+                      itemDate.day == _selectedDate.day) {
+                    _selectEventPoster(evt);
+                  } else {
+                    _applyDate(itemDate, specificEvent: evt);
+                  }
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 168,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected ? obsidian : slateBorder,
+                      width: isSelected ? 2.4 : 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: obsidian.withValues(alpha: isSelected ? 0.16 : 0.05),
+                        blurRadius: isSelected ? 8 : 4,
+                        offset: const Offset(0, 2),
                       ),
-                      Expanded(
-                        child: InkWell(
-                          onTap: _pickAnyCalendarDate,
-                          borderRadius: BorderRadius.circular(12),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.asset(
+                          evt.backgroundAsset,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(color: charcoal),
+                        ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.2),
+                                Colors.black.withValues(alpha: 0.88),
+                              ],
+                              stops: const [0.15, 0.92],
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(8),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Icon(
-                                    Icons.calendar_today_rounded,
-                                    size: 14,
-                                    color: goldAccent,
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: obsidian.withValues(alpha: 0.85),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: Colors.white24,
+                                        width: 0.7,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      evt.category.toUpperCase(),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 8,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
                                   ),
-                                  const SizedBox(width: 6),
+                                  if (isSelected)
+                                    const CircleAvatar(
+                                      radius: 9,
+                                      backgroundColor: Colors.white,
+                                      child: Icon(
+                                        Icons.check_rounded,
+                                        size: 12,
+                                        color: obsidian,
+                                      ),
+                                    )
+                                  else if (_activeCategoryFilter != 'Today')
+                                    Text(
+                                      _formatShortDate(itemDate),
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
                                   Text(
-                                    _isBirthdayMode
-                                        ? 'Birthday Special Poster 🎂'
-                                        : _formatPosterDate(_selectedDate),
+                                    previewCopy.title.replaceAll('\n', ' • '),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 0.4,
+                                      fontSize: 11.2,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.18,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    evt.subtitleEnglish,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: warmGold,
+                                      fontSize: 8.8,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${_eventsForDate.length} Observance${_eventsForDate.length > 1 ? 's' : ''} on this date',
-                                style: const TextStyle(
-                                  color: Color(0xFFFDE047),
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
                             ],
                           ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: 'Next Day',
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white.withValues(alpha: 0.1),
-                          foregroundColor: Colors.white,
-                        ),
-                        icon: const Icon(Icons.chevron_right_rounded),
-                        onPressed: () => _applyDate(
-                          _selectedDate.add(const Duration(days: 1)),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: BorderSide(
-                              color: Colors.white.withValues(alpha: 0.3),
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                          ),
-                          icon: const Icon(Icons.today_rounded, size: 14),
-                          label: const Text(
-                            'Today',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
-                          onPressed: () => _applyDate(DateTime.now()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: goldAccent,
-                            side: const BorderSide(color: goldAccent),
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                          ),
-                          icon: const Icon(Icons.grid_view_rounded, size: 14),
-                          label: const Text(
-                            'Festivals Gallery',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          onPressed: _openFestivalsGallery,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: _isBirthdayMode
-                                ? Colors.pink.shade700
-                                : Colors.transparent,
-                            foregroundColor: Colors.white,
-                            side: BorderSide(
-                              color: _isBirthdayMode
-                                  ? Colors.pink.shade300
-                                  : Colors.white.withValues(alpha: 0.3),
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                          ),
-                          icon: const Icon(Icons.cake_rounded, size: 14),
-                          label: const Text(
-                            'Birthday',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
-                          onPressed: _activateBirthdayMode,
-                        ),
-                      ),
-                    ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStageControlBar() {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: slateBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Composition:',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: obsidian,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _segmentedPill(
+                label: 'Clean Split',
+                selected: _layoutMode == PosterLayoutMode.splitEditorial,
+                onTap: () => setState(
+                  () => _layoutMode = PosterLayoutMode.splitEditorial,
+                ),
+              ),
+              const SizedBox(width: 6),
+              _segmentedPill(
+                label: 'Full Bleed',
+                selected: _layoutMode == PosterLayoutMode.fullBleedOverlay,
+                onTap: () => setState(
+                  () => _layoutMode = PosterLayoutMode.fullBleedOverlay,
+                ),
+              ),
+              const SizedBox(width: 6),
+              _segmentedPill(
+                label: 'Framed',
+                selected: _layoutMode == PosterLayoutMode.framedExecutive,
+                onTap: () => setState(
+                  () => _layoutMode = PosterLayoutMode.framedExecutive,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              const Text(
+                'Format:',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: obsidian,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _segmentedPill(
+                label: '1:1 Square',
+                selected: _aspectMode == PosterAspectMode.square1x1,
+                onTap: () => setState(() => _aspectMode = PosterAspectMode.square1x1),
+              ),
+              const SizedBox(width: 6),
+              _segmentedPill(
+                label: '4:5 Post',
+                selected: _aspectMode == PosterAspectMode.portrait4x5,
+                onTap: () =>
+                    setState(() => _aspectMode = PosterAspectMode.portrait4x5),
+              ),
+              const SizedBox(width: 6),
+              _segmentedPill(
+                label: '9:16 Story',
+                selected: _aspectMode == PosterAspectMode.story9x16,
+                onTap: () => setState(() => _aspectMode = PosterAspectMode.story9x16),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _segmentedPill({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? obsidian : slateBg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: selected ? obsidian : slateBorder),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10.8,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : obsidian,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPosterPreviewContainer() {
+    return Center(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final poster = RepaintBoundary(
+            key: _cardKey,
+            child: GreetingPosterCanvas(
+              event: _currentEvent,
+              selectedDate: _selectedDate,
+              title: _titleController.text,
+              subtitle: _subtitleController.text,
+              message: _customMessageController.text,
+              recipientName: _recipientNameController.text,
+              brandProfile: _brandProfile,
+              aspectMode: _aspectMode,
+              layoutMode: _layoutMode,
+              frameStyle: _frameStyle,
+              artworkOverride: _selectedArtworkOverride,
+              customBackgroundBytes: _customBackgroundBytes,
+              isBirthdayMode: _isBirthdayMode,
+              showTextOverlay: _showTextOverlay,
+              showDateBadge: _showDateBadge,
+              showRecipientBanner: _showRecipientBanner,
+              showCompanyLogo: _showCompanyLogo,
+              showPhone: _showPhone,
+              showEmail: _showEmail,
+              showAddress: _showAddress,
+              showWebsite: _showWebsite,
+            ),
+          );
+          if (constraints.maxWidth < 360) {
+            return FittedBox(fit: BoxFit.scaleDown, child: poster);
+          }
+          return poster;
+        },
+      ),
+    );
+  }
+
+  Widget _buildExportActionBar() {
+    final hasMobile = _selectedCustomer?['mobile'] != null &&
+        _selectedCustomer!['mobile'].toString().trim().isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: obsidian,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // =====================================================
-            // 2. FESTIVAL POST APP CATEGORY FILTERS & CAROUSEL
-            // =====================================================
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _studioCategoryChip('Today', Icons.today_rounded, 'Today\'s Observances'),
-                  const SizedBox(width: 7),
-                  _studioCategoryChip('Upcoming', Icons.auto_awesome_rounded, 'Upcoming Special Days'),
-                  const SizedBox(width: 7),
-                  _studioCategoryChip('Festivals', Icons.celebration_rounded, 'Indian Festivals'),
-                  const SizedBox(width: 7),
-                  _studioCategoryChip('National', Icons.flag_rounded, 'National Days'),
-                  const SizedBox(width: 7),
-                  _studioCategoryChip('Tax & Finance', Icons.account_balance_wallet_rounded, 'Tax & Accounts'),
-                  const SizedBox(width: 7),
-                  _studioCategoryChip('Health', Icons.favorite_rounded, 'Health & Awareness'),
-                  const SizedBox(width: 7),
-                  _studioCategoryChip('Birthdays', Icons.cake_rounded, 'Client Birthdays'),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _activeCategoryFilter == 'Today'
-                        ? 'Today\'s Observances (${_formatShortDate(_selectedDate)}):'
-                        : '$_activeCategoryFilter Posters:',
+                  icon: _isExporting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.share_rounded, size: 18),
+                  label: Text(
+                    _isExporting ? 'Preparing HD...' : 'Share Poster',
                     style: const TextStyle(
                       fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: darkBlack,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                  onPressed:
+                      _isExporting ? null : () => _shareGreeting(directWhatsApp: false),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  '${_getActivePosterItems().length} Posters',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: primaryRed,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 126,
-              child: Builder(
-                builder: (context) {
-                  final activeItems = _getActivePosterItems();
-                  return ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: activeItems.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 10),
-                    itemBuilder: (ctx, idx) {
-                      final item = activeItems[idx];
-                      final evt = item['event'] as DailyEventPoster;
-                      final itemDate = item['date'] as DateTime? ?? _selectedDate;
-                      final isSelected =
-                          !_isBirthdayMode && _currentEvent.id == evt.id;
-                      final catColor = _categoryColor(evt.category);
-
-                      return GestureDetector(
-                        onTap: () => _selectCarouselItem(item),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: 164,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isSelected ? primaryRed : Colors.grey.shade300,
-                              width: isSelected ? 2.5 : 1.0,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: (isSelected ? primaryRed : Colors.black)
-                                    .withValues(alpha: isSelected ? 0.22 : 0.06),
-                                blurRadius: isSelected ? 10 : 5,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.asset(
-                                  evt.backgroundAsset,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.center,
-                                ),
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Colors.black.withValues(alpha: 0.15),
-                                        Colors.black.withValues(alpha: 0.88),
-                                      ],
-                                      stops: const [0.15, 0.92],
-                                    ),
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: catColor.withValues(
-                                                alpha: 0.95,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              evt.category.toUpperCase(),
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 8.5,
-                                                fontWeight: FontWeight.w800,
-                                                letterSpacing: 0.5,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isSelected)
-                                            Container(
-                                              padding: const EdgeInsets.all(2),
-                                              decoration: const BoxDecoration(
-                                                color: goldAccent,
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: const Icon(
-                                                Icons.check_rounded,
-                                                size: 13,
-                                                color: darkBlack,
-                                              ),
-                                            )
-                                          else if (_activeCategoryFilter != 'Today')
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 5,
-                                                vertical: 2,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(alpha: 0.65),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(
-                                                  color: Colors.white24,
-                                                  width: 0.6,
-                                                ),
-                                              ),
-                                              child: Text(
-                                                _formatShortDate(itemDate),
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 8.5,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                      Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            evt.titleEnglish,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
-                                              height: 1.2,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            evt.subtitleEnglish,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: goldAccent.withValues(
-                                                alpha: 0.95,
-                                              ),
-                                              fontSize: 9.0,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
               ),
             ),
-
-            const SizedBox(height: 16),
-
-            // =====================================================
-            // 3. LIVE FESTIVAL POST PREVIEW (WITH CONTROLS)
-            // =====================================================
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Festival Post Preview:',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: darkBlack,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFFFFD700).withValues(alpha: 0.6),
-                      width: 1.0,
-                    ),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.hd_rounded,
-                        size: 13,
-                        color: Color(0xFFFFD700),
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        '3x HD Studio',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                _aspectChip(PosterAspectMode.square1x1, '1:1 Square'),
-                const SizedBox(width: 8),
-                _aspectChip(PosterAspectMode.portrait4x5, '4:5 Portrait'),
-                const SizedBox(width: 8),
-                _aspectChip(PosterAspectMode.story9x16, '9:16 Story'),
-              ],
-            ),
-
-            const SizedBox(height: 10),
-
-            Center(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final poster = RepaintBoundary(
-                    key: _cardKey,
-                    child: _buildPosterCanvasWidget(),
-                  );
-                  if (constraints.maxWidth < 360) {
-                    return FittedBox(fit: BoxFit.scaleDown, child: poster);
-                  }
-                  return poster;
-                },
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // =====================================================
-            // 4. ACTION BUTTONS (SHARE WHATSAPP & SAVE 3x HD PNG)
-            // =====================================================
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: SizedBox(
-                    height: 52,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF25D366),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        elevation: 2,
-                      ),
-                      icon: _isExporting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.share_rounded, size: 20),
-                      label: Text(
-                        _isExporting ? 'Creating HD...' : 'Share to WhatsApp',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      onPressed: _isExporting
-                          ? null
-                          : () => _shareGreeting(directWhatsApp: false),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 1,
-                  child: SizedBox(
-                    height: 52,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: darkBlack,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        elevation: 2,
-                      ),
-                      icon: const Icon(Icons.download_rounded, size: 20),
-                      label: const Text(
-                        'Save HD',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      onPressed: _isExporting ? null : _savePosterToDevice,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-
-            if (_selectedCustomer?['mobile'] != null &&
-                _selectedCustomer!['mobile'].toString().trim().isNotEmpty) ...[
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
+            const SizedBox(width: 8),
+            Expanded(
+              child: SizedBox(
+                height: 48,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(
-                      color: Color(0xFF25D366),
-                      width: 1.5,
-                    ),
-                    foregroundColor: const Color(0xFF1E7E34),
+                    foregroundColor: obsidian,
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: obsidian, width: 1.2),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                  label: Text(
-                    'Direct WhatsApp to ${_selectedCustomer!['name']}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text(
+                    'Save PNG',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: _isExporting ? null : _savePosterPng,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: obsidian,
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: slateBorder),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text(
+                  'Copy Caption',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                onPressed: _copyCaptionToClipboard,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: obsidian,
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: slateBorder),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                label: const Text(
+                  'PDF / Print',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                onPressed: _isExporting ? null : _exportPosterPdf,
+              ),
+            ),
+            if (hasMobile) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF047857),
+                    backgroundColor: const Color(0xFFECFDF5),
+                    side: const BorderSide(color: Color(0xFF10B981)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
                     ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  icon: const Icon(Icons.chat_rounded, size: 16),
+                  label: const Text(
+                    'WhatsApp',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                   onPressed: _isExporting
                       ? null
@@ -1380,2416 +1443,553 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                 ),
               ),
             ],
+          ],
+        ),
+      ],
+    );
+  }
 
-            const SizedBox(height: 18),
+  // ===========================================================================
+  // TABBED EDITOR WORKBENCH
+  // ===========================================================================
+  Widget _buildTabbedEditorCard() {
+    const tabs = [
+      (0, Icons.translate_rounded, 'Client & தமிழ்'),
+      (1, Icons.palette_outlined, 'Frame & Art'),
+      (2, Icons.edit_note_rounded, 'Edit Text'),
+      (3, Icons.business_center_outlined, 'Brand'),
+    ];
 
-            // =====================================================
-            // 5. FESTIVAL POST BUSINESS FRAMES (5 PROFESSIONAL FRAMES)
-            // =====================================================
-            const Text(
-              'Business Frame Styles:',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800,
-                color: darkBlack,
-              ),
-            ),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.festivalPostApp,
-                    title: 'Brand365 Classic',
-                    subtitle: 'Full Festive Visual & Brand Card',
-                    badgeColor: const Color(0xFF0F172A),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.adBanaoWave,
-                    title: 'AdBanao Wave',
-                    subtitle: 'Dual Crimson & Navy Wave',
-                    badgeColor: const Color(0xFFB91C1C),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.royalGold,
-                    title: 'Royal Gold',
-                    subtitle: 'Ornate Gold Double Border',
-                    badgeColor: const Color(0xFFD97706),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.frostedGlass,
-                    title: 'Floating Glass',
-                    subtitle: 'Translucent iOS Frosted Pill',
-                    badgeColor: const Color(0xFF047857),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.modernMinimalist,
-                    title: 'Minimal White',
-                    subtitle: 'Clean Card & WhatsApp Button',
-                    badgeColor: const Color(0xFF2563EB),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.headerRibbon,
-                    title: 'Dual Header/Footer',
-                    subtitle: 'Top Brand Strip + Bottom Bar',
-                    badgeColor: const Color(0xFF1E3A8A),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.dualToneCrimson,
-                    title: 'Split Crimson',
-                    subtitle: 'Two-Tone Brand Bar',
-                    badgeColor: const Color(0xFFB91C1C),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.festiveMandala,
-                    title: 'Festive Arch',
-                    subtitle: 'Traditional Diya & Rangoli Arch',
-                    badgeColor: const Color(0xFF991B1B),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.transparentWatermark,
-                    title: 'Consultant Seal',
-                    subtitle: 'Photo Overlay with Circular Stamp',
-                    badgeColor: const Color(0xFF334155),
-                  ),
-                  const SizedBox(width: 8),
-                  _frameSelectorCard(
-                    style: PosterFrameStyle.corporatePro,
-                    title: 'Corporate Pro',
-                    subtitle: 'Full Bottom Executive Card',
-                    badgeColor: const Color(0xFF0A0F1D),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // =====================================================
-            // 6. BACKGROUND ARTWORK GALLERY
-            // =====================================================
-            const Text(
-              'Poster Artwork Theme:',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800,
-                color: darkBlack,
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 88,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: PosterAssets.gallery.length + 1,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (ctx, i) {
-                  if (i == PosterAssets.gallery.length) {
-                    final isCustom = _selectedArtworkOverride == '__custom__' &&
-                        _customBackgroundBytes != null;
-                    return GestureDetector(
-                      onTap: _pickCustomBackgroundPhoto,
-                      child: Container(
-                        width: 76,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isCustom ? primaryRed : Colors.grey.shade300,
-                            width: isCustom ? 2.2 : 1.0,
-                          ),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.add_photo_alternate_rounded,
-                              color: isCustom ? primaryRed : darkBlack,
-                              size: 24,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Custom\nPhoto',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.bold,
-                                color: isCustom ? primaryRed : darkBlack,
-                                height: 1.15,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-
-                  final item = PosterAssets.gallery[i];
-                  final label = item['label']!;
-                  final asset = item['asset']!;
-                  final previewAsset =
-                      asset.isEmpty ? _currentEvent.backgroundAsset : asset;
-                  final isSelected = _selectedArtworkOverride == asset;
-
-                  return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        _selectedArtworkOverride = asset;
-                        _customBackgroundBytes = null;
-                      });
-                    },
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: slateBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: tabs.map((tab) {
+                final (index, icon, label) = tab;
+                final selected = _activeEditorTab == index;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _activeEditorTab = index),
                     child: Container(
-                      width: 76,
+                      margin: EdgeInsets.only(right: index < 3 ? 6 : 0),
+                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isSelected ? primaryRed : Colors.grey.shade300,
-                          width: isSelected ? 2.5 : 1.0,
-                        ),
-                      ),
-                      child: ClipRRect(
+                        color: selected ? obsidian : slateBg,
                         borderRadius: BorderRadius.circular(10),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.asset(
-                              previewAsset,
-                              fit: BoxFit.cover,
-                              alignment: Alignment.center,
-                            ),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.8),
-                                  ],
-                                  stops: const [0.4, 1.0],
-                                ),
-                              ),
-                            ),
-                            if (isSelected)
-                              const Positioned(
-                                top: 4,
-                                right: 4,
-                                child: CircleAvatar(
-                                  radius: 8,
-                                  backgroundColor: goldAccent,
-                                  child: Icon(
-                                    Icons.check,
-                                    size: 11,
-                                    color: darkBlack,
-                                  ),
-                                ),
-                              ),
-                            Positioned(
-                              left: 4,
-                              right: 4,
-                              bottom: 5,
-                              child: Text(
-                                label,
-                                maxLines: 2,
-                                textAlign: TextAlign.center,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.1,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            const SizedBox(height: 18),
-
-            // =====================================================
-            // 7. UPCOMING SPECIAL DAYS
-            // =====================================================
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Upcoming Festivals & Days:',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: darkBlack,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: _openFestivalsGallery,
-                  child: const Text(
-                    'View All',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: primaryRed,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 64,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _upcomingSpecialDays.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (ctx, i) {
-                  final item = _upcomingSpecialDays[i];
-                  final dt = item['date'] as DateTime;
-                  final evt = item['event'] as DailyEventPoster;
-                  final isSelected = !_isBirthdayMode &&
-                      _selectedDate.month == dt.month &&
-                      _selectedDate.day == dt.day &&
-                      _currentEvent.id == evt.id;
-
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => _applyDate(dt, specificEvent: evt),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isSelected ? primaryRed : Colors.white,
-                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: isSelected ? primaryRed : Colors.grey.shade300,
+                          color: selected ? obsidian : slateBorder,
                         ),
                       ),
-                      child: Row(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: SizedBox(
-                              width: 32,
-                              height: 38,
-                              child: Image.asset(
-                                evt.backgroundAsset,
-                                fit: BoxFit.cover,
-                                alignment: Alignment.center,
-                              ),
-                            ),
+                          Icon(
+                            icon,
+                            size: 16,
+                            color: selected ? Colors.white : slateText,
                           ),
-                          const SizedBox(width: 8),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 165),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${_formatShortDate(dt)} • ${evt.category}',
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.bold,
-                                    color: isSelected
-                                        ? Colors.white70
-                                        : primaryRed,
-                                  ),
-                                ),
-                                Text(
-                                  evt.titleEnglish.split('!').first,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color:
-                                        isSelected ? Colors.white : darkBlack,
-                                  ),
-                                ),
-                              ],
+                          const SizedBox(height: 3),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: selected ? Colors.white : obsidian,
                             ),
                           ),
                         ],
                       ),
                     ),
-                  );
-                },
-              ),
-            ),
-
-            const SizedBox(height: 18),
-
-            // =====================================================
-            // 8. CUSTOMIZE POSTER CONTENT PANEL
-            // =====================================================
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.grey.shade200),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Customize Poster Details:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      FilterChip(
-                        avatar: _showTextOverlay
-                            ? const Icon(
-                                Icons.check_circle_rounded,
-                                size: 15,
-                                color: Color(0xFF047857),
-                              )
-                            : const Icon(
-                                Icons.title_rounded,
-                                size: 14,
-                                color: Color(0xFF64748B),
-                              ),
-                        label: const Text(
-                          'Poster Text',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        selected: _showTextOverlay,
-                        backgroundColor: const Color(0xFFF8FAFC),
-                        selectedColor: const Color(0xFFECFDF5),
-                        side: BorderSide(
-                          color: _showTextOverlay
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFE2E8F0),
-                          width: 1.2,
-                        ),
-                        showCheckmark: false,
-                        labelStyle: TextStyle(
-                          color: _showTextOverlay
-                              ? const Color(0xFF047857)
-                              : const Color(0xFF475569),
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (v) => setState(() => _showTextOverlay = v),
-                      ),
-                      FilterChip(
-                        avatar: _showDateBadge
-                            ? const Icon(
-                                Icons.check_circle_rounded,
-                                size: 15,
-                                color: Color(0xFF047857),
-                              )
-                            : const Icon(
-                                Icons.calendar_today_outlined,
-                                size: 14,
-                                color: Color(0xFF64748B),
-                              ),
-                        label: const Text(
-                          'Date Badge',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        selected: _showDateBadge,
-                        backgroundColor: const Color(0xFFF8FAFC),
-                        selectedColor: const Color(0xFFECFDF5),
-                        side: BorderSide(
-                          color: _showDateBadge
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFE2E8F0),
-                          width: 1.2,
-                        ),
-                        showCheckmark: false,
-                        labelStyle: TextStyle(
-                          color: _showDateBadge
-                              ? const Color(0xFF047857)
-                              : const Color(0xFF475569),
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (v) => setState(() => _showDateBadge = v),
-                      ),
-                      FilterChip(
-                        avatar: _showRecipientBanner
-                            ? const Icon(
-                                Icons.check_circle_rounded,
-                                size: 15,
-                                color: Color(0xFF047857),
-                              )
-                            : const Icon(
-                                Icons.person_outline_rounded,
-                                size: 14,
-                                color: Color(0xFF64748B),
-                              ),
-                        label: const Text(
-                          'Client Name',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        selected: _showRecipientBanner,
-                        backgroundColor: const Color(0xFFF8FAFC),
-                        selectedColor: const Color(0xFFECFDF5),
-                        side: BorderSide(
-                          color: _showRecipientBanner
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFE2E8F0),
-                          width: 1.2,
-                        ),
-                        showCheckmark: false,
-                        labelStyle: TextStyle(
-                          color: _showRecipientBanner
-                              ? const Color(0xFF047857)
-                              : const Color(0xFF475569),
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (v) =>
-                            setState(() => _showRecipientBanner = v),
-                      ),
-                      FilterChip(
-                        avatar: _showCompanyLogo
-                            ? const Icon(
-                                Icons.check_circle_rounded,
-                                size: 15,
-                                color: Color(0xFF047857),
-                              )
-                            : const Icon(
-                                Icons.business_outlined,
-                                size: 14,
-                                color: Color(0xFF64748B),
-                              ),
-                        label: const Text(
-                          'Company Logo',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        selected: _showCompanyLogo,
-                        backgroundColor: const Color(0xFFF8FAFC),
-                        selectedColor: const Color(0xFFECFDF5),
-                        side: BorderSide(
-                          color: _showCompanyLogo
-                              ? const Color(0xFF10B981)
-                              : const Color(0xFFE2E8F0),
-                          width: 1.2,
-                        ),
-                        showCheckmark: false,
-                        labelStyle: TextStyle(
-                          color: _showCompanyLogo
-                              ? const Color(0xFF047857)
-                              : const Color(0xFF475569),
-                          fontWeight: FontWeight.w700,
-                        ),
-                        onSelected: (v) => setState(() => _showCompanyLogo = v),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<Map<String, dynamic>?>(
-                    key: ValueKey(_selectedCustomer?['id'] ?? 'none'),
-                    initialValue: _selectedCustomer,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Select Customer (or General Status Poster)',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    items: [
-                      const DropdownMenuItem<Map<String, dynamic>?>(
-                        value: null,
-                        child: Text(
-                          'General Broadcast / WhatsApp Status',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      ..._customers.map((c) {
-                        final name = c['name']?.toString() ?? 'Client';
-                        final biz = c['business_name']?.toString() ?? '';
-                        return DropdownMenuItem<Map<String, dynamic>?>(
-                          value: c,
-                          child: Text(
-                            biz.isNotEmpty ? '$name ($biz)' : name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      }),
-                    ],
-                    onChanged: (val) => _selectCustomer(val),
-                  ),
-                  if (_showRecipientBanner) ...[
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _recipientNameController,
-                      decoration: InputDecoration(
-                        labelText: 'Client Name on Poster',
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        prefixIcon: const Icon(Icons.person_outline, size: 20),
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _titleController,
-                    decoration: InputDecoration(
-                      labelText: 'Poster Headline',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      prefixIcon: const Icon(Icons.title_rounded, size: 20),
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _subtitleController,
-                    decoration: InputDecoration(
-                      labelText: 'Editorial Subtitle',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      prefixIcon: const Icon(Icons.subtitles_outlined, size: 20),
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _customMessageController,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      labelText: 'Wishes Message',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.all(12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 30),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _aspectChip(PosterAspectMode mode, String label) {
-    final isSelected = _aspectMode == mode;
-    return Expanded(
-      child: InkWell(
-        onTap: () => setState(() => _aspectMode = mode),
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          decoration: BoxDecoration(
-            color: isSelected ? primaryRed : Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isSelected ? primaryRed : Colors.grey.shade300,
+                );
+              }).toList(),
             ),
           ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.bold,
-              color: isSelected ? Colors.white : darkBlack,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _frameSelectorCard({
-    required PosterFrameStyle style,
-    required String title,
-    required String subtitle,
-    required Color badgeColor,
-  }) {
-    final selected = _frameStyle == style;
-    return GestureDetector(
-      onTap: () => setState(() => _frameStyle = style),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        width: 130,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? darkBlack : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? primaryRed : Colors.grey.shade300,
-            width: selected ? 2.2 : 1.0,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: selected ? 0.18 : 0.04),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                CircleAvatar(backgroundColor: badgeColor, radius: 5),
-                if (selected)
-                  const Icon(
-                    Icons.check_circle_rounded,
-                    size: 14,
-                    color: goldAccent,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: selected ? Colors.white : darkBlack,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 9.5,
-                color: selected ? Colors.white70 : Colors.grey.shade600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // FESTIVAL POST CANVAS ENGINE (3x HD 1080px+)
-  // ============================================================
-
-  Widget _buildPosterCanvasWidget() {
-    return _buildFestivalPostAppCanvas();
-  }
-
-  Widget _buildTopHeaderRibbon(Color accent) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFF0F172A), Color(0xFF1E3A8A)],
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                if (_showCompanyLogo) ...[
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Image.asset('assets/images/ps_tax_consultancy_logo.png'),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _businessName.toUpperCase(),
-                      style: const TextStyle(
-                        color: goldAccent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_showDateBadge && !_isBirthdayMode) ...[
-            const SizedBox(width: 8),
-            Text(
-              _formatPosterDate(_selectedDate),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9.5,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  // ============================================================
-  // BRANDED BUSINESS FRAMES (10 COMMERCIAL APP STYLES)
-  // ============================================================
-
-  Widget _buildSelectedBusinessFrame(Color accent) {
-    switch (_frameStyle) {
-      case PosterFrameStyle.festivalPostApp:
-        return _buildFestivalAppBusinessFooter();
-      case PosterFrameStyle.adBanaoWave:
-        return _buildAdbanaoWaveFrame(accent);
-      case PosterFrameStyle.corporatePro:
-        return _buildCorporateProFrame(accent);
-      case PosterFrameStyle.royalGold:
-        return _buildRoyalGoldFrame(accent);
-      case PosterFrameStyle.headerRibbon:
-        return _buildHeaderRibbonBottomStrip(accent);
-      case PosterFrameStyle.frostedGlass:
-        return _buildFrostedGlassFrame(accent);
-      case PosterFrameStyle.dualToneCrimson:
-        return _buildDualToneCrimsonFrame(accent);
-      case PosterFrameStyle.modernMinimalist:
-        return _buildModernMinimalistFrame(accent);
-      case PosterFrameStyle.festiveMandala:
-        return _buildFestiveMandalaFrame(accent);
-      case PosterFrameStyle.transparentWatermark:
-        return _buildTransparentWatermarkFrame(accent);
-    }
-  }
-
-  // 1. ADBANAO WAVE (DUAL CRIMSON & NAVY WAVE)
-  Widget _buildAdbanaoWaveFrame(Color accent) {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF991B1B),
-            Color(0xFF0F172A),
-          ],
-        ),
-        border: Border(
-          top: BorderSide(color: Color(0xFFFFD700), width: 2.0),
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
-      child: Row(
-        children: [
-          if (_showCompanyLogo) ...[
-            Container(
-              width: 44,
-              height: 44,
-              padding: const EdgeInsets.all(2.5),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFFFD700), width: 1.8),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.4),
-                    blurRadius: 5,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/ps_tax_consultancy_logo.png',
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            const SizedBox(width: 9),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _businessName.toUpperCase(),
-                    style: const TextStyle(
-                      color: Color(0xFFFFD700),
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  _ownerName.isNotEmpty && _ownerName != 'Tax Consultant'
-                      ? '$_ownerName • Govt. Approved Tax & Accounts Consultant'
-                      : 'Govt. Approved Tax & Accounts Consultant',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 2,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.call_rounded, size: 9, color: Color(0xFF4ADE80)),
-                        const SizedBox(width: 2.5),
-                        Text(
-                          _effectiveMobile,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 8.2,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.public_rounded, size: 9, color: Color(0xFF60A5FA)),
-                        const SizedBox(width: 2.5),
-                        Text(
-                          _effectiveWebsite.replaceFirst('https://', '').replaceFirst('http://', ''),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 8.2,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.place_rounded, size: 9, color: Color(0xFFF87171)),
-                        const SizedBox(width: 2.5),
-                        Text(
-                          _effectiveAddress.split(',').last.trim(),
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 8.0,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ],
-            ),
+          const Divider(height: 1, color: slateBorder),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: switch (_activeEditorTab) {
+              0 => _buildClientAndLanguageTab(),
+              1 => _buildDesignAndArtworkTab(),
+              2 => _buildEditCopyTab(),
+              _ => _buildBrandIdentityTab(),
+            },
           ),
         ],
       ),
     );
   }
 
-  // 2. CORPORATE PRO
-  Widget _buildCorporateProFrame(Color accent) {
+  Widget _buildClientAndLanguageTab() {
+    final q = _customerSearch.trim().toLowerCase();
+    final filteredCustomers = q.isEmpty
+        ? _customers
+        : _customers.where((c) {
+            final name = (c['name'] ?? '').toString().toLowerCase();
+            final biz = (c['business_name'] ?? '').toString().toLowerCase();
+            final mob = (c['mobile'] ?? '').toString().toLowerCase();
+            return name.contains(q) || biz.contains(q) || mob.contains(q);
+          }).toList();
+
     return Column(
-      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          height: 2.2,
-          width: double.infinity,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Color(0xFFB91C1C),
-                Color(0xFFFFD700),
-                Color(0xFFB91C1C),
-              ],
-            ),
-          ),
+        const Text(
+          'Poster Language Mode',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
         ),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 11),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0A0F1D).withValues(alpha: 0.95),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            _segmentedPill(
+              label: 'English',
+              selected: _language == GreetingLanguage.english,
+              onTap: () => _applyLanguage(GreetingLanguage.english),
+            ),
+            const SizedBox(width: 8),
+            _segmentedPill(
+              label: 'தமிழ் (Tamil)',
+              selected: _language == GreetingLanguage.tamil,
+              onTap: () => _applyLanguage(GreetingLanguage.tamil),
+            ),
+            const SizedBox(width: 8),
+            _segmentedPill(
+              label: 'Both (EN + தமிழ்)',
+              selected: _language == GreetingLanguage.bilingual,
+              onTap: () => _applyLanguage(GreetingLanguage.bilingual),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        const Text(
+          'Recipient / Client Personalization',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          decoration: InputDecoration(
+            hintText: 'Search client by name, business, or mobile...',
+            prefixIcon: const Icon(Icons.search_rounded, size: 19),
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              if (_showCompanyLogo) ...[
-                Container(
-                  width: 44,
-                  height: 44,
-                  padding: const EdgeInsets.all(2.5),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: goldAccent, width: 1.3),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Image.asset(
-                      'assets/images/ps_tax_consultancy_logo.png',
-                      fit: BoxFit.contain,
-                    ),
-                  ),
+          onChanged: (v) => setState(() => _customerSearch = v),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<Map<String, dynamic>?>(
+          key: ValueKey('${_selectedCustomer?['id'] ?? 'none'}_${filteredCustomers.length}'),
+          initialValue: _selectedCustomer != null &&
+                  filteredCustomers.any((c) => c['id'] == _selectedCustomer!['id'])
+              ? filteredCustomers.firstWhere((c) => c['id'] == _selectedCustomer!['id'])
+              : (_selectedCustomer == null ? null : null),
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: 'Target Recipient',
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          items: [
+            const DropdownMenuItem<Map<String, dynamic>?>(
+              value: null,
+              child: Text('General Broadcast / WhatsApp Status'),
+            ),
+            ...filteredCustomers.map((c) {
+              return DropdownMenuItem<Map<String, dynamic>?>(
+                value: c,
+                child: Text(
+                  _formatCustomerLabel(c),
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(width: 11),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        _businessName.toUpperCase(),
-                        style: const TextStyle(
-                          color: Color(0xFFFFD700),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.9,
-                        ),
-                      ),
+              );
+            }),
+          ],
+          onChanged: (val) => _selectCustomer(val),
+        ),
+        const SizedBox(height: 10),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text(
+            'Show Recipient Name Ribbon on Poster',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          ),
+          value: _showRecipientBanner,
+          activeTrackColor: obsidian,
+          onChanged: (v) => setState(() => _showRecipientBanner = v),
+        ),
+        if (_showRecipientBanner) ...[
+          const SizedBox(height: 6),
+          TextField(
+            controller: _recipientNameController,
+            decoration: InputDecoration(
+              labelText: 'Custom Recipient Display Name',
+              isDense: true,
+              prefixIcon: const Icon(Icons.person_outline_rounded, size: 19),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDesignAndArtworkTab() {
+    const frames = [
+      (PosterFrameStyle.festivalPostApp, 'Executive Obsidian', 'Deep Slate & Platinum', Color(0xFF0F172A)),
+      (PosterFrameStyle.modernMinimalist, 'Platinum Pearl', 'Clean White Editorial', Color(0xFFF1F5F9)),
+      (PosterFrameStyle.royalGold, 'Royal Gold', 'Ornate Gold Double Trim', Color(0xFFD97706)),
+      (PosterFrameStyle.corporatePro, 'Corporate Slate', 'Charcoal MNC Banner', Color(0xFF1E293B)),
+      (PosterFrameStyle.headerRibbon, 'Dual Header Bar', 'Top & Bottom Brand Strips', Color(0xFF334155)),
+      (PosterFrameStyle.frostedGlass, 'Smoked Slate', 'Refined Frosted Strip', Color(0xFF475569)),
+      (PosterFrameStyle.adBanaoWave, 'Crimson Wave', 'Festive Crimson & Slate', Color(0xFF991B1B)),
+      (PosterFrameStyle.festiveMandala, 'Festive Arch', 'Warm Festive Celebration', Color(0xFF7C2D12)),
+      (PosterFrameStyle.transparentWatermark, 'Certified Seal', 'Advisor Stamp Badge', Color(0xFF0F172A)),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Frame & Brand Styling',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 82,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: frames.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (ctx, i) {
+              final (style, title, sub, swatch) = frames[i];
+              final selected = _frameStyle == style;
+              return GestureDetector(
+                onTap: () => setState(() => _frameStyle = style),
+                child: Container(
+                  width: 142,
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: selected ? obsidian : slateBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected ? obsidian : slateBorder,
+                      width: selected ? 2 : 1,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _ownerName.isNotEmpty && _ownerName != 'Tax Consultant'
-                          ? '$_ownerName • GST | Income Tax | Accounting'
-                          : 'GST • Income Tax • Audit • Accounting',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9.2,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 2,
-                      children: [
-                        Text(
-                          '📞 $_effectiveMobile',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 9.0,
-                            fontWeight: FontWeight.w600,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: swatch,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white54),
+                            ),
                           ),
-                        ),
-                        Text(
-                          '✉️ $_effectiveEmail',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 8.8,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_effectiveAddress.isNotEmpty) ...[
-                      const SizedBox(height: 2),
+                          if (selected)
+                            const Icon(Icons.check_circle, size: 15, color: warmGold),
+                        ],
+                      ),
+                      const Spacer(),
                       Text(
-                        _effectiveAddress,
+                        title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white54,
-                          fontSize: 8.2,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: selected ? Colors.white : obsidian,
+                        ),
+                      ),
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: selected ? Colors.white70 : slateText,
                         ),
                       ),
                     ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // 3. ROYAL GOLD FRAME
-  Widget _buildRoyalGoldFrame(Color accent) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFF59E0B), Color(0xFFFBBF24), Color(0xFFD97706)],
-        ),
-      ),
-      child: Row(
-        children: [
-          if (_showCompanyLogo) ...[
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF78350F), width: 1.5),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Image.asset(
-                  'assets/images/ps_tax_consultancy_logo.png',
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _businessName.toUpperCase(),
-                    style: const TextStyle(
-                      color: Color(0xFF451A03),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.8,
-                    ),
                   ),
                 ),
-                Text(
-                  _ownerName.isNotEmpty && _ownerName != 'Tax Consultant'
-                      ? '$_ownerName • GST & Tax Consultant'
-                      : 'GST & Tax Consultant • Accounting',
-                  style: const TextStyle(
-                    color: Color(0xFF78350F),
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  '📞 $_effectiveMobile • ✉️ $_effectiveEmail',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF451A03),
-                    fontSize: 9.0,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // 4. HEADER RIBBON BOTTOM STRIP
-  Widget _buildHeaderRibbonBottomStrip(Color accent) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      color: Colors.black.withValues(alpha: 0.88),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.verified_rounded, size: 14, color: goldAccent),
-              const SizedBox(width: 5),
-              Text(
-                _ownerName.isNotEmpty && _ownerName != 'Tax Consultant'
-                    ? _ownerName
-                    : 'PS Tax Consultancy',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xFF25D366),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              '📞 $_effectiveMobile',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9.5,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // 5. FROSTED GLASS FRAME
-  Widget _buildFrostedGlassFrame(Color accent) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(9),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.28),
-            width: 1.0,
+              );
+            },
           ),
         ),
-        child: Row(
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            if (_showCompanyLogo) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+            const Text(
+              'Poster Artwork Theme',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+            ),
+            TextButton.icon(
+              onPressed: _pickCustomBackgroundPhoto,
+              icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+              label: const Text('Custom Photo', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 84,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: PosterAssets.gallery.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (ctx, i) {
+              final item = PosterAssets.gallery[i];
+              final label = item['label']!;
+              final asset = item['asset']!;
+              final previewAsset = asset.isEmpty ? _currentEvent.backgroundAsset : asset;
+              final selected = _selectedArtworkOverride == asset;
+              return GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _selectedArtworkOverride = asset;
+                    _customBackgroundBytes = null;
+                  });
+                },
                 child: Container(
-                  color: Colors.white,
-                  padding: const EdgeInsets.all(2),
-                  width: 38,
-                  height: 38,
-                  child: Image.asset(
-                    'assets/images/ps_tax_consultancy_logo.png',
-                    fit: BoxFit.contain,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _businessName.toUpperCase(),
-                      style: const TextStyle(
-                        color: goldAccent,
-                        fontSize: 12.0,
-                        fontWeight: FontWeight.w900,
-                      ),
+                  width: 76,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: selected ? obsidian : slateBorder,
+                      width: selected ? 2.4 : 1,
                     ),
                   ),
-                  Text(
-                    '📞 $_effectiveMobile  •  ✉️ $_effectiveEmail',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 8.8,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // 6. DUAL TONE CRIMSON & SLATE
-  Widget _buildDualToneCrimsonFrame(Color accent) {
-    return Container(
-      width: double.infinity,
-      color: const Color(0xFF0F172A),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            color: primaryRed,
-            child: Row(
-              children: [
-                if (_showCompanyLogo) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      color: Colors.white,
-                      width: 28,
-                      height: 28,
-                      child: Image.asset(
-                        'assets/images/ps_tax_consultancy_logo.png',
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                const Text(
-                  'PS TAX',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _businessName.toUpperCase(),
-                      style: const TextStyle(
-                        color: Color(0xFFFFD700),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '📞 $_effectiveMobile  •  ${_effectiveWebsite.replaceFirst("https://", "").replaceFirst("http://", "")}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 8.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // 7. MODERN MINIMALIST (EXECUTIVE CLEAN WHITE CARD)
-  Widget _buildModernMinimalistFrame(Color accent) {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(
-          top: BorderSide(color: Color(0xFFE2E8F0), width: 1.0),
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          if (_showCompanyLogo) ...[
-            Container(
-              width: 42,
-              height: 42,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.grey.shade300, width: 1.0),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Image.asset(
-                  'assets/images/ps_tax_consultancy_logo.png',
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            const SizedBox(width: 9),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _businessName.toUpperCase(),
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontSize: 13.0,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                const Text(
-                  'Income Tax • GST • Accounting • Sendurai 621714',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xFFB91C1C),
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2.5),
-                Text(
-                  _effectiveWebsite.replaceFirst('https://', '').replaceFirst('http://', ''),
-                  maxLines: 1,
-                  style: const TextStyle(
-                    color: Color(0xFF475569),
-                    fontSize: 8.0,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFF10B981),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.call_rounded, size: 10, color: Colors.white),
-                const SizedBox(width: 3),
-                Text(
-                  _effectiveMobile,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 9.0,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // 8. FESTIVE MANDALA (TRADITIONAL DIYA & ARCH)
-  Widget _buildFestiveMandalaFrame(Color accent) {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF7F1D1D),
-            Color(0xFF450A0A),
-          ],
-        ),
-        border: Border(
-          top: BorderSide(color: Color(0xFFFFD700), width: 1.8),
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          if (_showCompanyLogo) ...[
-            Container(
-              width: 44,
-              height: 44,
-              padding: const EdgeInsets.all(2.5),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFFD700), width: 1.5),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
-                child: Image.asset(
-                  'assets/images/ps_tax_consultancy_logo.png',
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            const SizedBox(width: 9),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.flare_rounded, size: 12, color: Color(0xFFFFD700)),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _businessName.toUpperCase(),
-                          style: const TextStyle(
-                            color: Color(0xFFFFD700),
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.8,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 1.5),
-                const Text(
-                  'Trusted Tax, GST & Accounting Advisor • Sendurai 621714',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xFFFDE68A),
-                    fontSize: 8.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Row(
-                  children: [
-                    Text(
-                      '📞 $_effectiveMobile',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 8.2,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '🌐 ${_effectiveWebsite.replaceFirst("https://", "").replaceFirst("http://", "")}',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 8.0,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // 9. TRANSPARENT WATERMARK (PHOTO OVERLAY WITH CIRCULAR STAMP)
-  Widget _buildTransparentWatermarkFrame(Color accent) {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.black.withValues(alpha: 0.1),
-            Colors.black.withValues(alpha: 0.75),
-            Colors.black.withValues(alpha: 0.95),
-          ],
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _businessName.toUpperCase(),
-                    style: const TextStyle(
-                      color: Color(0xFFFFD700),
-                      fontSize: 13.0,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.9,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  'Tax & Financial Consultant • Sendurai 621714',
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.85),
-                    fontSize: 8.2,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2.5),
-                Row(
-                  children: [
-                    Text(
-                      '📞 $_effectiveMobile',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 8.2,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '🌐 ${_effectiveWebsite.replaceFirst("https://", "").replaceFirst("http://", "")}',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 8.0,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            decoration: BoxDecoration(
-              border: Border.all(color: const Color(0xFFFFD700), width: 1.2),
-              borderRadius: BorderRadius.circular(20),
-              color: Colors.black.withValues(alpha: 0.4),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: const [
-                Icon(Icons.verified_rounded, size: 12, color: Color(0xFFFFD700)),
-                SizedBox(width: 4),
-                Text(
-                  'CERTIFIED ADVISOR',
-                  style: TextStyle(
-                    color: Color(0xFFFFD700),
-                    fontSize: 7.8,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  LinearGradient _buildStudioScrimGradient(bool isLight) {
-    if (isLight) {
-      return LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Colors.transparent,
-          const Color(0xFFFFF7E6).withValues(alpha: 0.08),
-          const Color(0xFFFFF3D6).withValues(alpha: 0.35),
-        ],
-        stops: const [0.0, 0.60, 0.95],
-      );
-    }
-
-    return LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        Colors.black.withValues(alpha: 0.25),
-        Colors.transparent,
-        const Color(0xFF050A14).withValues(alpha: 0.45),
-        const Color(0xFF050A14).withValues(alpha: 0.88),
-      ],
-      stops: const [0.0, 0.28, 0.62, 1.0],
-    );
-  }
-
-  // ============================================================
-  // FESTIVAL POST APP (MODERN FULL-BLEED POSTER + BRAND FOOTER)
-  // ============================================================
-
-  Widget _buildFestivalPostAppCanvas() {
-    double minHeight;
-    switch (_aspectMode) {
-      case PosterAspectMode.square1x1:
-        minHeight = 360.0;
-        break;
-      case PosterAspectMode.portrait4x5:
-        minHeight = 450.0;
-        break;
-      case PosterAspectMode.story9x16:
-        minHeight = 580.0;
-        break;
-    }
-
-    final asset = _activeArtworkAsset();
-    final accent = _activeAccentColor();
-    final title = _titleController.text.trim();
-    final subtitle = _subtitleController.text.trim();
-    final message = _customMessageController.text.trim();
-    final recipient = _recipientNameController.text.trim();
-    final highlightPill = _currentEvent.displayHighlightPill;
-
-    return Container(
-      width: 360,
-      constraints: BoxConstraints(minHeight: minHeight),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Stack(
-          children: [
-            // 1. FULL-BLEED HIGH RESOLUTION FESTIVE ARTWORK
-            Positioned.fill(
-              child: _customBackgroundBytes != null
-                  ? Image.memory(
-                      _customBackgroundBytes!,
-                      fit: BoxFit.cover,
-                      alignment: Alignment.center,
-                    )
-                  : Image.asset(
-                      asset,
-                      fit: BoxFit.cover,
-                      alignment: Alignment.center,
-                    ),
-            ),
-
-            // 2. PROFESSIONAL FESTIVAL POST SCRIM GRADIENT
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: _buildStudioScrimGradient(_isActiveArtworkLight),
-                ),
-              ),
-            ),
-
-            // 3. ROYAL GOLD ORNATE OUTER FILIGREE BORDER
-            if (_frameStyle == PosterFrameStyle.royalGold)
-              Positioned(
-                top: 8,
-                left: 8,
-                right: 8,
-                bottom: 8,
-                child: IgnorePointer(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: const Color(0xFFFFD700).withValues(alpha: 0.85),
-                        width: 1.6,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-            // 4. EDITORIAL FESTIVAL CONTENT + BOTTOM BUSINESS FRAME
-            ConstrainedBox(
-              constraints: BoxConstraints(minHeight: minHeight),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // TOP BAR: Dual Header Ribbon OR Floating Date & Category Badges
-                  if (_frameStyle == PosterFrameStyle.headerRibbon)
-                    _buildTopHeaderRibbon(accent)
-                  else
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
-                      child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        // Festival / Special Day Badge
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: const Color(0xFFFFD700).withValues(alpha: 0.7),
-                                width: 1.0,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _currentEvent.icon,
-                                  size: 12,
-                                  color: const Color(0xFFFFD700),
-                                ),
-                                const SizedBox(width: 5),
-                                Flexible(
-                                  child: Text(
-                                    _currentEvent.badgeLabel.toUpperCase(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFFFFD700),
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.1,
-                                    ),
-                                  ),
-                                ),
+                        Image.asset(previewAsset, fit: BoxFit.cover),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.8),
                               ],
                             ),
                           ),
                         ),
-
-                        // Date Pill
-                        if (_showDateBadge && !_isBirthdayMode) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4.5,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFFB91C1C), Color(0xFFDC2626)],
-                              ),
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.3),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: Text(
-                              _formatPosterDate(_selectedDate),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 0.8,
-                              ),
+                        Positioned(
+                          left: 4,
+                          right: 4,
+                          bottom: 4,
+                          child: Text(
+                            label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  SizedBox(height: _heroTopSpacing() * 0.65),
-
-                  // LOWER-THIRD EDITORIAL TYPOGRAPHY BLOCK + BRAND FOOTER
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_showTextOverlay)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Decorative Gold Diamond Divider
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    width: 32,
-                                    height: 1.2,
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [Colors.transparent, Color(0xFFFFD700)],
-                                      ),
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                                    child: Transform.rotate(
-                                      angle: 0.785398,
-                                      child: Container(
-                                        width: 5,
-                                        height: 5,
-                                        color: const Color(0xFFFFD700),
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    width: 32,
-                                    height: 1.2,
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [Color(0xFFFFD700), Colors.transparent],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-
-                              // FESTIVAL HEADLINE
-                              Text(
-                                title,
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 19.5,
-                                  fontWeight: FontWeight.w900,
-                                  height: 1.18,
-                                  letterSpacing: 0.2,
-                                  shadows: [
-                                    Shadow(
-                                      color: Colors.black,
-                                      blurRadius: 12,
-                                      offset: Offset(0, 2),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
-                              // SUBTITLE
-                              if (subtitle.isNotEmpty) ...[
-                                const SizedBox(height: 3),
-                                Text(
-                                  subtitle.toUpperCase(),
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Color(0xFFFFD700),
-                                    fontSize: 9.0,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.3,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black,
-                                        blurRadius: 8,
-                                        offset: Offset(0, 1),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-
-                              // HIGHLIGHT CAPSULE
-                              if (highlightPill.isNotEmpty &&
-                                  !title.contains(highlightPill)) ...[
-                                const SizedBox(height: 5),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0F172A).withValues(alpha: 0.65),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: const Color(0xFFFFD700).withValues(alpha: 0.75),
-                                      width: 0.8,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    highlightPill,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFFFFE082),
-                                      fontSize: 9.8,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-
-                              // CONCISE WISHES MESSAGE
-                              if (message.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  message,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Color(0xFFF1F5F9),
-                                    fontSize: 10.8,
-                                    height: 1.38,
-                                    fontWeight: FontWeight.w500,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black,
-                                        blurRadius: 8,
-                                        offset: Offset(0, 1),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-
-                              // PERSONALIZED RECIPIENT RIBBON
-                              if (_showRecipientBanner && recipient.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 3.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0F172A).withValues(alpha: 0.72),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: const Color(0xFFFFD700).withValues(alpha: 0.65),
-                                      width: 0.8,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.card_giftcard_rounded,
-                                        size: 12,
-                                        color: Color(0xFFFFD700),
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Flexible(
-                                        child: Text(
-                                          'Warm wishes to: $recipient',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-
-                      // DEDICATED BUSINESS FOOTER BAR
-                      _buildSelectedBusinessFrame(accent),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFestivalAppBusinessFooter() {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF0F172A),
-            Color(0xFF030712),
-          ],
-        ),
-        border: Border(
-          top: BorderSide(color: Color(0xFFFFD700), width: 1.8),
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Logo Tile
-          if (_showCompanyLogo) ...[
-            Container(
-              width: 44,
-              height: 44,
-              padding: const EdgeInsets.all(2.5),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: const Color(0xFFFFD700), width: 1.3),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1.5),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Image.asset(
-                  'assets/images/ps_tax_consultancy_logo.png',
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            const SizedBox(width: 9),
-          ],
-
-          // Company Information
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // BRAND NAME: FittedBox guarantees zero truncation!
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _businessName.toUpperCase(),
-                    style: const TextStyle(
-                      color: Color(0xFFFFD700),
-                      fontSize: 14.0,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.9,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black,
-                          blurRadius: 4,
-                          offset: Offset(0, 1),
                         ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 1.5),
-
-                // Designation
-                Text(
-                  _ownerName.isNotEmpty && _ownerName != 'Tax Consultant'
-                      ? '$_ownerName • Income Tax & GST Consultant'
-                      : 'Income Tax & GST Consultant • Accounting & Audit',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 8.8,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
-                  ),
-                ),
-                const SizedBox(height: 3.5),
-
-                // Contact Details Wrap
-                Wrap(
-                  spacing: 9,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (_effectiveMobile.isNotEmpty)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.phone_rounded,
-                              size: 9.5, color: Color(0xFF4ADE80)),
-                          const SizedBox(width: 3),
-                          Text(
-                            _effectiveMobile,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 8.2,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (_effectiveWebsite.isNotEmpty)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.language_rounded,
-                              size: 9.5, color: Color(0xFF60A5FA)),
-                          const SizedBox(width: 3),
-                          Text(
-                            _effectiveWebsite
-                                .replaceFirst('https://', '')
-                                .replaceFirst('http://', ''),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 8.2,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (_effectiveEmail.isNotEmpty)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.email_rounded,
-                              size: 9.5, color: Color(0xFFFBBF24)),
-                          const SizedBox(width: 3),
-                          Text(
-                            _effectiveEmail,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 7.8,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (_effectiveAddress.isNotEmpty)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 260),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.location_on_rounded,
-                                size: 9.5, color: Color(0xFFF87171)),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                _effectiveAddress,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white60,
-                                  fontSize: 7.6,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class FestivalRibbonBanner extends StatelessWidget {
-  final String text;
-  final Color ribbonColor;
-
-  const FestivalRibbonBanner({
-    super.key,
-    required this.text,
-    this.ribbonColor = const Color(0xFF3E5421),
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 3),
-      child: CustomPaint(
-        painter: RibbonPainter(
-          ribbonColor: ribbonColor,
-          shadowColor: const Color(0xFF202C12),
-        ),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(26, 4.0, 26, 6.5),
-          child: Text(
-            text,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14.5,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.6,
-              shadows: [
-                Shadow(
-                  color: Colors.black45,
-                  blurRadius: 3,
-                  offset: Offset(0, 1),
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ),
-      ),
+      ],
     );
   }
-}
 
-class RibbonPainter extends CustomPainter {
-  final Color ribbonColor;
-  final Color shadowColor;
-
-  RibbonPainter({
-    required this.ribbonColor,
-    required this.shadowColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    const tailW = 20.0;
-    const notchDepth = 7.0;
-    const foldH = 4.5;
-
-    final paintMain = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          ribbonColor.withValues(alpha: 0.95),
-          ribbonColor,
-          shadowColor,
-        ],
-        stops: const [0.0, 0.6, 1.0],
-      ).createShader(Rect.fromLTWH(0, 0, w, h));
-
-    final paintTail = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          ribbonColor.withValues(alpha: 0.85),
-          shadowColor,
-        ],
-      ).createShader(Rect.fromLTWH(0, 0, w, h));
-
-    final paintShadow = Paint()..color = shadowColor;
-
-    // Left tail
-    final pathLeftTail = Path()
-      ..moveTo(0, foldH)
-      ..lineTo(tailW, foldH)
-      ..lineTo(tailW, h)
-      ..lineTo(0, h)
-      ..lineTo(notchDepth, (h + foldH) / 2)
-      ..close();
-    canvas.drawPath(pathLeftTail, paintTail);
-
-    // Right tail
-    final pathRightTail = Path()
-      ..moveTo(w, foldH)
-      ..lineTo(w - tailW, foldH)
-      ..lineTo(w - tailW, h)
-      ..lineTo(w, h)
-      ..lineTo(w - notchDepth, (h + foldH) / 2)
-      ..close();
-    canvas.drawPath(pathRightTail, paintTail);
-
-    // Left 3D fold shadow
-    final pathLeftShadow = Path()
-      ..moveTo(tailW, h - foldH)
-      ..lineTo(tailW + 5, h)
-      ..lineTo(tailW, h)
-      ..close();
-    canvas.drawPath(pathLeftShadow, paintShadow);
-
-    // Right 3D fold shadow
-    final pathRightShadow = Path()
-      ..moveTo(w - tailW, h - foldH)
-      ..lineTo(w - tailW - 5, h)
-      ..lineTo(w - tailW, h)
-      ..close();
-    canvas.drawPath(pathRightShadow, paintShadow);
-
-    // Main Center Banner
-    final pathCenter = Path()
-      ..moveTo(tailW, 0)
-      ..lineTo(w - tailW, 0)
-      ..lineTo(w - tailW + 3, h - foldH)
-      ..lineTo(tailW - 3, h - foldH)
-      ..close();
-    canvas.drawPath(pathCenter, paintMain);
+  Widget _buildEditCopyTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            FilterChip(
+              label: const Text('Poster Text'),
+              selected: _showTextOverlay,
+              selectedColor: obsidian,
+              labelStyle: TextStyle(
+                color: _showTextOverlay ? Colors.white : obsidian,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+              checkmarkColor: Colors.white,
+              onSelected: (v) => setState(() => _showTextOverlay = v),
+            ),
+            FilterChip(
+              label: const Text('Date Pill'),
+              selected: _showDateBadge,
+              selectedColor: obsidian,
+              labelStyle: TextStyle(
+                color: _showDateBadge ? Colors.white : obsidian,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+              checkmarkColor: Colors.white,
+              onSelected: (v) => setState(() => _showDateBadge = v),
+            ),
+            FilterChip(
+              label: const Text('Client Banner'),
+              selected: _showRecipientBanner,
+              selectedColor: obsidian,
+              labelStyle: TextStyle(
+                color: _showRecipientBanner ? Colors.white : obsidian,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+              checkmarkColor: Colors.white,
+              onSelected: (v) => setState(() => _showRecipientBanner = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _titleController,
+          maxLines: 2,
+          decoration: InputDecoration(
+            labelText: 'Poster Headline',
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _subtitleController,
+          decoration: InputDecoration(
+            labelText: 'Subtitle / Tagline',
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _customMessageController,
+          maxLines: 3,
+          decoration: InputDecoration(
+            labelText: 'Greeting Message (Tamil / English)',
+            isDense: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _syncLocalizedControllers(_currentEvent)),
+            icon: const Icon(Icons.restart_alt_rounded, size: 16),
+            label: const Text('Reset Default Copy', style: TextStyle(fontSize: 12)),
+          ),
+        ),
+      ],
+    );
   }
 
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget _buildBrandIdentityTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: slateBg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: slateBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _brandProfile.businessName,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: obsidian,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                _brandProfile.displayDesignation,
+                style: const TextStyle(fontSize: 11.5, color: slateText),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Synced automatically from Business Profile Settings.',
+                style: TextStyle(fontSize: 10.5, color: slateText),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'Footer Fields Visibility',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            _toggleChip('Logo', _showCompanyLogo, (v) => _showCompanyLogo = v),
+            _toggleChip('Phone', _showPhone, (v) => _showPhone = v),
+            _toggleChip('Email', _showEmail, (v) => _showEmail = v),
+            _toggleChip('Address', _showAddress, (v) => _showAddress = v),
+            _toggleChip('Website', _showWebsite, (v) => _showWebsite = v),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _toggleChip(
+    String label,
+    bool value,
+    void Function(bool) updater,
+  ) {
+    return FilterChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: value ? Colors.white : obsidian,
+        ),
+      ),
+      selected: value,
+      selectedColor: obsidian,
+      backgroundColor: slateBg,
+      checkmarkColor: Colors.white,
+      onSelected: (v) => setState(() => updater(v)),
+    );
+  }
 }

@@ -17,6 +17,7 @@ import 'security_settings_screen.dart';
 import 'service_settings_screen.dart';
 import 'terms_conditions_settings_screen.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -31,7 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   static const Color darkSlate = Color(0xFF0F172A); // Midnight Slate
   static const Color background = Color(0xFFF8FAFC); // Clean Canvas
   static const Color cardBorder = Color(0xFFE2E8F0); // Subtle Micro-border
-  static const Color goldAccent = Color(0xFFE2E8F0); // Platinum Silver Accent
+  static const Color goldAccent = AppColors.champagneGold; // Champagne Gold Accent
 
   String businessName = 'PS Tax Consultancy';
   String ownerName = '';
@@ -743,21 +744,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF0F172A), Color(0xFF334155)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+                  color: iconColor.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: darkSlate.withValues(alpha: 0.14),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+                  border: Border.all(
+                    color: iconColor.withValues(alpha: 0.22),
+                  ),
                 ),
-                child: Icon(icon, color: Colors.white, size: 20),
+                child: Icon(icon, color: iconColor, size: 20),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -872,28 +865,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.business_rounded,
-                    iconColor: const Color(0xFF0F172A),
+                    iconColor: AppColors.obsidian,
                     title: 'Business Profile & Tax Registration',
                     subtitle: 'Legal entity name, GSTIN, PAN, and office address',
                     onTap: _openBusinessProfile,
                   ),
                   _corporateTile(
                     icon: Icons.account_balance_rounded,
-                    iconColor: const Color(0xFF1E293B),
+                    iconColor: AppColors.sapphire,
                     title: 'Bank Accounts & Settlement Details',
                     subtitle: 'IFSC, account numbers, and customer payout QR codes',
                     onTap: _openBankDetails,
                   ),
                   _corporateTile(
                     icon: Icons.receipt_long_rounded,
-                    iconColor: const Color(0xFF334155),
+                    iconColor: AppColors.emerald,
                     title: 'Service Catalogue & Tariff Pricing',
                     subtitle: 'Consultancy fees, GST filing packages, and custom tariffs',
                     onTap: _openServices,
                   ),
                   _corporateTile(
                     icon: Icons.payments_rounded,
-                    iconColor: const Color(0xFF475569),
+                    iconColor: AppColors.amber,
                     title: 'Payment Modes & Collection Rules',
                     subtitle: 'UPI, bank transfer, cash settlement, and receipt defaults',
                     onTap: _openPaymentSettings,
@@ -910,21 +903,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.confirmation_number_outlined,
-                    iconColor: const Color(0xFF1E293B),
+                    iconColor: AppColors.sapphire,
                     title: 'Invoice Numbering & Defaults',
                     subtitle: 'Custom prefix (PSTAX/24-25/001), terms, and auto-increment',
                     onTap: _openInvoiceSettings,
                   ),
                   _corporateTile(
                     icon: Icons.picture_as_pdf_rounded,
-                    iconColor: primaryRed, // Crimson
+                    iconColor: AppColors.crimson,
                     title: 'PDF Letterhead & Invoice Studio',
                     subtitle: 'Corporate header styles, official logo, and print layouts',
                     onTap: _openPdfInvoiceDesignSettings,
                   ),
                   _corporateTile(
                     icon: Icons.article_outlined,
-                    iconColor: const Color(0xFF4B5563), // Slate
+                    iconColor: AppColors.slate,
                     title: 'Terms, Conditions & Disclaimers',
                     subtitle: 'Statutory declarations, payment terms, and notes',
                     onTap: _openTermsConditionsSettings,
@@ -941,28 +934,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.cloud_sync_rounded,
-                    iconColor: const Color(0xFF0F172A),
+                    iconColor: AppColors.emerald,
                     title: 'Real-Time Cloud Synchronization',
                     subtitle: 'Firestore live link, offline queues, and instant sync',
                     onTap: _openCloudSyncSettings,
                   ),
                   _corporateTile(
                     icon: Icons.lock_outline_rounded,
-                    iconColor: const Color(0xFF1E293B),
+                    iconColor: AppColors.sapphire,
                     title: 'Security & Biometric Access Control',
                     subtitle: 'Passcode protection, biometric login, and security policies',
                     onTap: _openSecuritySettings,
                   ),
                   _corporateTile(
                     icon: Icons.cloud_download_outlined,
-                    iconColor: const Color(0xFF334155),
+                    iconColor: AppColors.obsidian,
                     title: 'Backup, Snapshot & Migration',
                     subtitle: 'Full encrypted SQLite backup and instant restore',
                     onTap: _openBackupRestore,
                   ),
                   _corporateTile(
                     icon: Icons.manage_accounts_rounded,
-                    iconColor: const Color(0xFF475569),
+                    iconColor: AppColors.slate,
                     title: 'User Account Credentials',
                     subtitle: 'Manage administrative login, username, and password',
                     onTap: _openAccountSettings,
@@ -979,7 +972,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: [
                   _corporateTile(
                     icon: Icons.notifications_active_outlined,
-                    iconColor: const Color(0xFF1E293B),
+                    iconColor: AppColors.amber,
                     title: 'Compliance Notifications & Alerts',
                     subtitle: 'GST filing reminders, DSC renewals, and client wishes',
                     onTap: () {
@@ -993,21 +986,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _corporateTile(
                     icon: Icons.inventory_2_outlined,
-                    iconColor: const Color(0xFF475569), // Slate
+                    iconColor: AppColors.slate,
                     title: 'Data Management & Records Maintenance',
                     subtitle: 'Customer database pruning, invoice archiving, and wipe',
                     onTap: _openDataManagement,
                   ),
                   _corporateTile(
                     icon: Icons.info_outline_rounded,
-                    iconColor: const Color(0xFF334155),
+                    iconColor: AppColors.sapphire,
                     title: 'About PS Tax Enterprise Platform',
                     subtitle: 'System version 1.0.0, architecture, and developer support',
                     onTap: _showAbout,
                   ),
                   _corporateTile(
                     icon: Icons.power_settings_new_rounded,
-                    iconColor: primaryRed,
+                    iconColor: AppColors.crimson,
                     title: 'Sign Out Session',
                     subtitle: 'Safely disconnect this device from active session',
                     onTap: _logout,

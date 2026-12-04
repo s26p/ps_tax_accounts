@@ -13,6 +13,56 @@ enum SyncState {
   error,
 }
 
+/// Live progress snapshot for Cloud Upload & Sync visibility.
+class SyncProgress {
+  const SyncProgress({
+    this.phase = 'Idle',
+    this.completed = 0,
+    this.total = 0,
+    this.currentEntity = '',
+    this.uploadedCustomers = 0,
+    this.uploadedInvoices = 0,
+    this.uploadedPayments = 0,
+    this.isActive = false,
+  });
+
+  const SyncProgress.idle() : this();
+
+  final String phase;
+  final int completed;
+  final int total;
+  final String currentEntity;
+  final int uploadedCustomers;
+  final int uploadedInvoices;
+  final int uploadedPayments;
+  final bool isActive;
+
+  double? get fraction =>
+      total > 0 ? (completed / total).clamp(0.0, 1.0) : null;
+
+  SyncProgress copyWith({
+    String? phase,
+    int? completed,
+    int? total,
+    String? currentEntity,
+    int? uploadedCustomers,
+    int? uploadedInvoices,
+    int? uploadedPayments,
+    bool? isActive,
+  }) {
+    return SyncProgress(
+      phase: phase ?? this.phase,
+      completed: completed ?? this.completed,
+      total: total ?? this.total,
+      currentEntity: currentEntity ?? this.currentEntity,
+      uploadedCustomers: uploadedCustomers ?? this.uploadedCustomers,
+      uploadedInvoices: uploadedInvoices ?? this.uploadedInvoices,
+      uploadedPayments: uploadedPayments ?? this.uploadedPayments,
+      isActive: isActive ?? this.isActive,
+    );
+  }
+}
+
 class FirestoreSyncService {
   FirestoreSyncService._internal();
   static final FirestoreSyncService instance = FirestoreSyncService._internal();
@@ -35,6 +85,23 @@ class FirestoreSyncService {
   });
   final ValueNotifier<Map<String, String>> lastPullErrorsNotifier =
       ValueNotifier<Map<String, String>>({});
+  final ValueNotifier<SyncProgress> progressNotifier =
+      ValueNotifier<SyncProgress>(const SyncProgress.idle());
+  final ValueNotifier<List<String>> activityLogNotifier =
+      ValueNotifier<List<String>>(<String>[]);
+
+  void _appendActivityLog(String message) {
+    final now = DateTime.now();
+    final timeStr =
+        '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}:'
+        '${now.second.toString().padLeft(2, '0')}';
+    final updated = <String>['$timeStr • $message', ...activityLogNotifier.value];
+    if (updated.length > 25) {
+      updated.removeRange(25, updated.length);
+    }
+    activityLogNotifier.value = updated;
+  }
 
   StreamSubscription? _customerSubscription;
   StreamSubscription? _invoiceSubscription;
@@ -180,37 +247,109 @@ class FirestoreSyncService {
   }
 
   /// Complete 2-way sync: push pending local changes, then pull remote changes.
-  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 45)}) async {
+  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 60)}) async {
     if (_isSyncing) return;
     _isSyncing = true;
     stateNotifier.value = SyncState.syncing;
     lastErrorNotifier.value = null;
+    progressNotifier.value = const SyncProgress(
+      phase: 'Preparing Upload Queue',
+      isActive: true,
+    );
+    _appendActivityLog('Started two-way Cloud Sync');
 
     try {
       await _runSyncCycle().timeout(overallTimeout);
       stateNotifier.value = SyncState.success;
       lastSyncTimeNotifier.value = DateTime.now();
+      final current = progressNotifier.value;
+      progressNotifier.value = current.copyWith(
+        phase: 'Cloud Sync Complete',
+        isActive: false,
+      );
+      _appendActivityLog(
+        'Sync completed (Uploaded C:${current.uploadedCustomers} I:${current.uploadedInvoices} P:${current.uploadedPayments})',
+      );
       syncEventNotifier.value++;
     } catch (e) {
       debugPrint('SyncAll finished with notice or timeout: $e');
       lastErrorNotifier.value = e.toString();
       stateNotifier.value = SyncState.error;
+      progressNotifier.value = progressNotifier.value.copyWith(
+        phase: 'Sync Interrupted',
+        isActive: false,
+      );
+      _appendActivityLog('Sync issue: $e');
     } finally {
       _isSyncing = false;
       if (stateNotifier.value == SyncState.syncing) {
         stateNotifier.value = SyncState.idle;
       }
+      if (progressNotifier.value.isActive) {
+        progressNotifier.value = progressNotifier.value.copyWith(isActive: false);
+      }
     }
+  }
+
+  /// Marks all local records pending and triggers a full Cloud upload + pull.
+  Future<int> forceFullUploadAndSync() async {
+    final queued = await _database.forceQueueAllLocalRecordsForSync();
+    _appendActivityLog('Queued $queued local record(s) for full Cloud re-upload');
+    await syncAll(overallTimeout: const Duration(seconds: 120));
+    return queued;
+  }
+
+  /// Resets failed upload items and runs sync immediately.
+  Future<int> retryFailedUploads() async {
+    final resetCount = await _database.resetFailedSyncQueueItems();
+    if (resetCount > 0) {
+      _appendActivityLog('Retrying $resetCount failed upload(s)');
+    }
+    await syncAll();
+    return resetCount;
   }
 
   Future<void> _runSyncCycle() async {
     await _database.queueAllLocalRecordsForSync();
+    int totalCompleted = 0;
+    int custUp = 0;
+    int invUp = 0;
+    int payUp = 0;
+
+    final initialBreakdown = await _database.getPendingBreakdownByEntity();
+    final initialTotal = (initialBreakdown['customers'] ?? 0) +
+        (initialBreakdown['invoices'] ?? 0) +
+        (initialBreakdown['payments'] ?? 0);
+
     for (int round = 0; round < 10; round++) {
       final remaining = await _database.getPendingSyncQueue(limit: 1);
       if (remaining.isEmpty) break;
-      final pushed = await syncPendingQueue();
+      final pushed = await syncPendingQueue(
+        onProgress: (entityType, label) {
+          totalCompleted++;
+          if (entityType == 'customers') custUp++;
+          if (entityType == 'invoices') invUp++;
+          if (entityType == 'payments') payUp++;
+          progressNotifier.value = SyncProgress(
+            phase: 'Uploading to Cloud',
+            completed: totalCompleted,
+            total: initialTotal > totalCompleted ? initialTotal : totalCompleted,
+            currentEntity: label,
+            uploadedCustomers: custUp,
+            uploadedInvoices: invUp,
+            uploadedPayments: payUp,
+            isActive: true,
+          );
+        },
+      );
       if (pushed == 0) break;
     }
+
+    progressNotifier.value = progressNotifier.value.copyWith(
+      phase: 'Pulling Cloud Updates',
+      currentEntity: 'Firestore collections',
+      isActive: true,
+    );
     await pullFromCloud();
   }
 
@@ -218,6 +357,7 @@ class FirestoreSyncService {
   Future<int> syncPendingQueue({
     int batchLimit = 300,
     Duration itemTimeout = const Duration(seconds: 5),
+    void Function(String entityType, String label)? onProgress,
   }) async {
     final queue = await _database.getPendingSyncQueue(limit: batchLimit);
     if (queue.isEmpty) return 0;
@@ -264,6 +404,7 @@ class FirestoreSyncService {
 
         final collectionName = _getCollectionName(entityType);
         final docRef = _firestore.collection(collectionName).doc(syncId);
+        String label = '$entityType #$localId';
 
         if (operation == 'delete') {
           await docRef.set({
@@ -272,6 +413,7 @@ class FirestoreSyncService {
             'updated_by': updatedBy,
             'version': recordVersion,
           }, SetOptions(merge: true)).timeout(itemTimeout);
+          label = 'Deleted $entityType #$localId';
         } else {
           final data = Map<String, dynamic>.from(payload?['data'] as Map? ?? {});
           data['sync_id'] = syncId;
@@ -279,6 +421,18 @@ class FirestoreSyncService {
           data['updated_by'] = updatedBy;
           data['updated_at'] = DateTime.now().toIso8601String();
           data['deleted_at'] = null;
+
+          if (entityType == 'customers') {
+            label = (data['business_name']?.toString().isNotEmpty == true
+                    ? data['business_name']
+                    : data['name'])
+                ?.toString() ??
+                label;
+          } else if (entityType == 'invoices') {
+            label = data['invoice_number']?.toString() ?? label;
+          } else if (entityType == 'payments') {
+            label = 'Payment ₹${data['amount'] ?? 0}';
+          }
 
           await docRef.set(data, SetOptions(merge: true)).timeout(itemTimeout);
         }
@@ -292,12 +446,15 @@ class FirestoreSyncService {
           cloudId: 1,
         );
         syncedCount++;
+        onProgress?.call(entityType, label);
+        _appendActivityLog('Uploaded $entityType: $label');
       } catch (err) {
         debugPrint('Error syncing queue item $queueId ($entityType $syncId): $err');
         await _database.recordSyncFailure(
           queueId: queueId,
           message: err.toString(),
         );
+        _appendActivityLog('Upload failed ($entityType #$localId): $err');
       }
     }
 
@@ -390,6 +547,9 @@ class FirestoreSyncService {
 
     lastCloudCountsNotifier.value = cloudCounts;
     lastPullErrorsNotifier.value = pullErrors;
+    _appendActivityLog(
+      'Pulled from Cloud — C:${cloudCounts['customers']} I:${cloudCounts['invoices']} P:${cloudCounts['payments']}',
+    );
     if (pullErrors.isNotEmpty) {
       throw StateError(
         'Cloud sync incomplete (${pullErrors.keys.join(', ')}): ${pullErrors.values.first}',

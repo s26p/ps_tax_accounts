@@ -441,10 +441,24 @@ class DatabaseHelper {
     return payload;
   }
 
-  /// Ensures all local records across customers, invoices, and payments are
+  /// Ensures local records across customers, invoices, and payments are
   /// assigned a valid sync_id and enqueued into sync_queue so they are pushed to Firestore.
   Future<int> queueAllLocalRecordsForSync() async {
     final db = await database;
+    return _enqueueTablesForSync(db, forceAll: false);
+  }
+
+  /// Marks all local records across customers, invoices, and payments as pending
+  /// and enqueues them into sync_queue for a complete Cloud re-upload.
+  Future<int> forceQueueAllLocalRecordsForSync() async {
+    final db = await database;
+    return _enqueueTablesForSync(db, forceAll: true);
+  }
+
+  Future<int> _enqueueTablesForSync(
+    Database db, {
+    required bool forceAll,
+  }) async {
     int queued = 0;
     const tables = ['customers', 'invoices', 'payments'];
 
@@ -457,7 +471,7 @@ class DatabaseHelper {
               updated_at = COALESCE(updated_at, created_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
               sync_status = 'pending',
               version = CASE WHEN version IS NULL OR version < 1 THEN 1 ELSE version END
-          WHERE sync_id IS NULL OR sync_id = '' OR sync_status <> 'synced';
+          ${forceAll ? '' : "WHERE sync_id IS NULL OR sync_id = '' OR sync_status <> 'synced'"}
         ''');
 
         // Reset previous failed attempts in sync_queue so retry works
@@ -468,23 +482,115 @@ class DatabaseHelper {
         ''');
 
         final int inserted = await db.rawInsert('''
-          INSERT OR IGNORE INTO sync_queue (
+          INSERT ${forceAll ? 'OR REPLACE' : 'OR IGNORE'} INTO sync_queue (
             entity_type, local_id, sync_id, operation,
-            record_version, created_at, attempts
+            record_version, created_at, attempts, last_error
           )
           SELECT '$table', id, sync_id,
                  CASE WHEN deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,
                  version,
                  COALESCE(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-                 0
+                 0,
+                 NULL
           FROM $table
           WHERE sync_id IS NOT NULL AND sync_id <> ''
-            AND COALESCE(sync_status, 'pending') <> 'synced';
+            ${forceAll ? '' : "AND COALESCE(sync_status, 'pending') <> 'synced'"}
         ''');
         queued += inserted;
       } catch (_) {}
     }
     return queued;
+  }
+
+  /// Resets failed sync_queue items (attempts >= 5) so they can be retried.
+  Future<int> resetFailedSyncQueueItems() async {
+    final db = await database;
+    return db.rawUpdate(
+      'UPDATE sync_queue SET attempts = 0, last_error = NULL WHERE attempts >= 5',
+    );
+  }
+
+  /// Returns per-entity pending upload counts and failed item count from sync_queue.
+  Future<Map<String, int>> getPendingBreakdownByEntity() async {
+    final db = await database;
+    final counts = <String, int>{
+      'customers': 0,
+      'invoices': 0,
+      'payments': 0,
+      'failed': 0,
+    };
+
+    final pendingRows = await db.rawQuery('''
+      SELECT entity_type, COUNT(*) AS cnt
+      FROM sync_queue
+      WHERE attempts < 5 AND entity_type IN ('customers', 'invoices', 'payments')
+      GROUP BY entity_type
+    ''');
+    for (final row in pendingRows) {
+      final type = row['entity_type']?.toString() ?? '';
+      if (counts.containsKey(type)) {
+        counts[type] = (row['cnt'] as num?)?.toInt() ?? 0;
+      }
+    }
+
+    counts['failed'] = Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN ('customers', 'invoices', 'payments')",
+          ),
+        ) ??
+        0;
+    return counts;
+  }
+
+  /// Returns human-readable pending and failed sync_queue entries for inspection.
+  Future<List<Map<String, dynamic>>> getSyncQueuePreview({
+    int limit = 40,
+  }) async {
+    final db = await database;
+    final safeLimit = limit < 1 ? 1 : (limit > 200 ? 200 : limit);
+    final rows = await db.rawQuery(
+      '''
+      SELECT sq.id,
+             sq.entity_type,
+             sq.local_id,
+             sq.sync_id,
+             sq.operation,
+             sq.record_version,
+             sq.attempts,
+             sq.last_error,
+             sq.created_at,
+             CASE sq.entity_type
+               WHEN 'customers' THEN COALESCE(
+                 NULLIF(c.business_name, ''),
+                 NULLIF(c.name, ''),
+                 'Client #' || sq.local_id
+               )
+               WHEN 'invoices' THEN COALESCE(
+                 NULLIF(i.invoice_number, ''),
+                 'Invoice #' || sq.local_id
+               )
+               WHEN 'payments' THEN 'Payment ₹' || printf('%.2f', COALESCE(p.amount, 0)) || ' (' || COALESCE(NULLIF(p.payment_mode, ''), 'CASH') || ')'
+               ELSE sq.entity_type || ' #' || sq.local_id
+             END AS display_label,
+             CASE sq.entity_type
+               WHEN 'customers' THEN COALESCE(c.mobile, '')
+               WHEN 'invoices' THEN COALESCE(NULLIF(ic.business_name, ''), NULLIF(ic.name, ''), '')
+               WHEN 'payments' THEN COALESCE(NULLIF(pc.business_name, ''), NULLIF(pc.name, ''), '')
+               ELSE ''
+             END AS secondary_label
+      FROM sync_queue sq
+      LEFT JOIN customers c ON sq.entity_type = 'customers' AND c.id = sq.local_id
+      LEFT JOIN invoices i ON sq.entity_type = 'invoices' AND i.id = sq.local_id
+      LEFT JOIN customers ic ON sq.entity_type = 'invoices' AND ic.id = i.customer_id
+      LEFT JOIN payments p ON sq.entity_type = 'payments' AND p.id = sq.local_id
+      LEFT JOIN customers pc ON sq.entity_type = 'payments' AND pc.id = p.customer_id
+      WHERE sq.entity_type IN ('customers', 'invoices', 'payments')
+      ORDER BY sq.attempts DESC, sq.id ASC
+      LIMIT ?
+      ''',
+      [safeLimit],
+    );
+    return rows;
   }
 
   // Return a bounded, oldest-first batch for the CloudSyncService.
