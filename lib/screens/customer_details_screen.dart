@@ -1263,9 +1263,12 @@ class _CustomerDetailsScreenState
                                   constraints: const BoxConstraints(),
                                   padding: const EdgeInsets.all(6),
                                   onPressed: () async {
-                                    final phoneDigits = mobile.replaceAll(RegExp(r'\D'), '');
-                                    final waUrl = Uri.parse('https://wa.me/91$phoneDigits');
-                                    await launchUrl(waUrl, mode: LaunchMode.externalApplication);
+                                    final phoneDigits = PaymentReminderService.formatPhoneForWhatsApp(mobile);
+                                    if (phoneDigits.isEmpty) return;
+                                    final waUrl = Uri.parse('https://wa.me/$phoneDigits');
+                                    if (await canLaunchUrl(waUrl)) {
+                                      await launchUrl(waUrl, mode: LaunchMode.externalApplication);
+                                    }
                                   },
                                 ),
                               ],

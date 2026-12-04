@@ -1122,6 +1122,11 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                   () => setState(() => _layoutMode = PosterLayoutMode.splitEditorial),
                 ),
                 _chip(
+                  'Canva',
+                  _layoutMode == PosterLayoutMode.canvaShowcase,
+                  () => setState(() => _layoutMode = PosterLayoutMode.canvaShowcase),
+                ),
+                _chip(
                   'Full',
                   _layoutMode == PosterLayoutMode.fullBleedOverlay,
                   () => setState(() => _layoutMode = PosterLayoutMode.fullBleedOverlay),

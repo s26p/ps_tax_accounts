@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/daily_calendar_events.dart';
 import '../data/greeting_presets.dart';
 import '../database/database_helper.dart';
+import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/greeting_poster_canvas.dart';
 import 'festivals_screen.dart';
@@ -80,6 +81,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   bool _showAddress = true;
   bool _showWebsite = false;
   bool _isExporting = false;
+  double _posterFontScale = 1.0;
 
   int _activeEditorTab = 0; // 0: Client & Language, 1: Design & Art, 2: Edit Copy, 3: Brand
 
@@ -426,13 +428,14 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       final recipientPhone = _selectedCustomer?['mobile']?.toString().trim() ?? '';
 
       if (directWhatsApp && recipientPhone.isNotEmpty) {
-        var cleanPhone = recipientPhone.replaceAll(RegExp(r'[^0-9]'), '');
-        if (cleanPhone.length == 10) cleanPhone = '91$cleanPhone';
-        final waUri = Uri.parse(
-          'https://wa.me/$cleanPhone?text=${Uri.encodeComponent(caption)}',
-        );
-        if (await canLaunchUrl(waUri)) {
-          await launchUrl(waUri, mode: LaunchMode.externalApplication);
+        final cleanPhone = PaymentReminderService.formatPhoneForWhatsApp(recipientPhone);
+        if (cleanPhone.isNotEmpty) {
+          final waUri = Uri.parse(
+            'https://wa.me/$cleanPhone?text=${Uri.encodeComponent(caption)}',
+          );
+          if (await canLaunchUrl(waUri)) {
+            await launchUrl(waUri, mode: LaunchMode.externalApplication);
+          }
         }
       }
 
@@ -1168,22 +1171,30 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           Row(
             children: [
               const Text(
-                'Composition:',
+                'Style:',
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11.2,
                   fontWeight: FontWeight.w800,
                   color: obsidian,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               _segmentedPill(
-                label: 'Clean Split',
+                label: 'Split',
                 selected: _layoutMode == PosterLayoutMode.splitEditorial,
                 onTap: () => setState(
                   () => _layoutMode = PosterLayoutMode.splitEditorial,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
+              _segmentedPill(
+                label: 'Canva Card',
+                selected: _layoutMode == PosterLayoutMode.canvaShowcase,
+                onTap: () => setState(
+                  () => _layoutMode = PosterLayoutMode.canvaShowcase,
+                ),
+              ),
+              const SizedBox(width: 4),
               _segmentedPill(
                 label: 'Full Bleed',
                 selected: _layoutMode == PosterLayoutMode.fullBleedOverlay,
@@ -1191,7 +1202,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                   () => _layoutMode = PosterLayoutMode.fullBleedOverlay,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               _segmentedPill(
                 label: 'Framed',
                 selected: _layoutMode == PosterLayoutMode.framedExecutive,
@@ -1298,6 +1309,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               showEmail: _showEmail,
               showAddress: _showAddress,
               showWebsite: _showWebsite,
+              fontScale: _posterFontScale,
             ),
           );
           if (constraints.maxWidth < 360) {
@@ -1867,6 +1879,37 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               ),
               checkmarkColor: Colors.white,
               onSelected: (v) => setState(() => _showRecipientBanner = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            const Text(
+              'Text Size:',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: obsidian,
+              ),
+            ),
+            const SizedBox(width: 8),
+            _segmentedPill(
+              label: 'Compact (S)',
+              selected: _posterFontScale < 0.95,
+              onTap: () => setState(() => _posterFontScale = 0.88),
+            ),
+            const SizedBox(width: 6),
+            _segmentedPill(
+              label: 'Balanced (M)',
+              selected: _posterFontScale >= 0.95 && _posterFontScale <= 1.05,
+              onTap: () => setState(() => _posterFontScale = 1.0),
+            ),
+            const SizedBox(width: 6),
+            _segmentedPill(
+              label: 'Bold (L)',
+              selected: _posterFontScale > 1.05,
+              onTap: () => setState(() => _posterFontScale = 1.14),
             ),
           ],
         ),

@@ -49,23 +49,26 @@ class CustomerLedgerPdfService {
     final pdf = pw.Document();
     final prefs = await SharedPreferences.getInstance();
 
-    final businessName =
-        prefs.getString('business_name') ?? 'PS TAX CONSULTANCY';
-    final businessTagline = prefs.getString('business_tagline') ??
-        'Taxation, GST, Auditing & Accounting Services';
-    final businessAddress = prefs.getString('business_address') ??
-        'Main Road, PS Tax Complex, Tamil Nadu';
-    final businessMobile = prefs.getString('business_phone') ??
-        prefs.getString('business_mobile') ??
-        '+91 98765 43210';
-    final businessEmail = prefs.getString('business_email') ??
-        'pstaxconsultancy@gmail.com';
-    final businessGstin = prefs.getString('business_gstin') ??
-        prefs.getString('gstin') ??
-        '33AAAAA0000A1Z5';
+    final businessName = (prefs.getString('business_name') ?? '').trim().isNotEmpty
+        ? prefs.getString('business_name')!.trim()
+        : 'PS TAX CONSULTANCY';
+    final businessTagline = (prefs.getString('business_tagline') ?? '').trim().isNotEmpty
+        ? prefs.getString('business_tagline')!.trim()
+        : 'Taxation, GST, Auditing & Accounting Services';
+    final businessAddress = (prefs.getString('business_address') ?? '').trim();
+    final businessMobile = (prefs.getString('business_mobile') ??
+            prefs.getString('business_phone') ??
+            prefs.getString('business_whatsapp') ??
+            '')
+        .trim();
+    final businessEmail = (prefs.getString('business_email') ?? '').trim();
+    final businessGstin = (prefs.getString('business_gstin') ??
+            prefs.getString('gstin') ??
+            '')
+        .trim();
 
     // Bank Details
-    final bankName = prefs.getString('bank_name') ?? 'STATE BANK OF INDIA';
+    final bankName = (prefs.getString('bank_name') ?? '').trim();
     final bankHolder = prefs.getString('bank_account_holder') ?? businessName;
     final bankAcc = prefs.getString('bank_account_number') ??
         prefs.getString('account_number') ??
@@ -165,17 +168,25 @@ class CustomerLedgerPdfService {
                             color: _textMuted,
                           ),
                         ),
-                        pw.SizedBox(height: 3),
-                        pw.Text(
-                          '$businessAddress  |  Ph: $businessMobile',
-                          style: const pw.TextStyle(
-                            fontSize: 8.5,
-                            color: _textDark,
+                        if (businessAddress.isNotEmpty || businessMobile.isNotEmpty) ...[
+                          pw.SizedBox(height: 3),
+                          pw.Text(
+                            [
+                              if (businessAddress.isNotEmpty) businessAddress,
+                              if (businessMobile.isNotEmpty) 'Ph: $businessMobile',
+                            ].join('  |  '),
+                            style: const pw.TextStyle(
+                              fontSize: 8.5,
+                              color: _textDark,
+                            ),
                           ),
-                        ),
+                        ],
                         if (businessEmail.isNotEmpty || businessGstin.isNotEmpty)
                           pw.Text(
-                            'Email: $businessEmail  |  GSTIN: $businessGstin',
+                            [
+                              if (businessEmail.isNotEmpty) 'Email: $businessEmail',
+                              if (businessGstin.isNotEmpty) 'GSTIN: $businessGstin',
+                            ].join('  |  '),
                             style: const pw.TextStyle(
                               fontSize: 8.5,
                               color: _textDark,

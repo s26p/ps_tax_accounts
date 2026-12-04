@@ -4,20 +4,19 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
+import '../services/gst_lookup_service.dart';
 import '../services/payment_reminder_service.dart';
+import '../services/tax_report_pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
 
 const Color _primaryRed = Color(0xFF0F172A);
 const Color _darkBlack = Color(0xFF0F172A);
 const Color _background = Color(0xFFF8FAFC);
-const PdfColor _pdfRed = PdfColor.fromInt(0xFF0F172A);
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -331,6 +330,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (_isExporting) return;
     setState(() => _isExporting = true);
 
+    Directory? csvTempDir;
     try {
       final invoices = _monthlyInvoices;
       final buffer = StringBuffer();
@@ -343,7 +343,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       for (final inv in invoices) {
         final invId = (inv['id'] as num).toInt();
         final cust = _getCustomer(inv['customer_id']);
-        final gstin = (cust?['gstin'] ?? '').toString().trim();
+        final gstin = (cust?['gstin'] ?? '').toString().trim().toUpperCase();
         final custName = (cust?['name'] ??
                 cust?['customer_name'] ??
                 _customerName(inv['customer_id']))
@@ -357,8 +357,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         final gstType = (inv['gst_type'] ?? 'LOCAL').toString().toUpperCase();
         final isInterState =
             gstType == 'INTER_STATE' || gstType == 'INTERSTATE';
-        final placeOfSupply =
-            isInterState ? '97-Other Territory' : '33-Tamil Nadu';
+        String placeOfSupply;
+        if (gstin.length >= 2 && GstLookupService.stateMap.containsKey(gstin.substring(0, 2))) {
+          final code = gstin.substring(0, 2);
+          placeOfSupply = '$code-${GstLookupService.stateMap[code]}';
+        } else {
+          placeOfSupply = isInterState ? '97-Other Territory' : '33-Tamil Nadu';
+        }
         final invType = gstin.isNotEmpty ? 'Regular B2B' : 'B2C';
 
         final items = await _database.getInvoiceItems(invId);
@@ -396,9 +401,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'GSTR1_${_selectedMonth.year}_${_selectedMonth.month.toString().padLeft(2, '0')}.csv';
 
       if (share) {
-        final tempDir = await Directory.systemTemp.createTemp('gstr1_');
-        final file = File('${tempDir.path}/$fileName');
-        await file.writeAsBytes(bytes);
+        csvTempDir = await Directory.systemTemp.createTemp('gstr1_');
+        final file = File('${csvTempDir.path}${Platform.pathSeparator}$fileName');
+        await file.writeAsBytes(bytes, flush: true);
         await SharePlus.instance.share(
           ShareParams(
             text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
@@ -435,6 +440,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       );
     } finally {
+      if (csvTempDir != null) {
+        try {
+          if (await csvTempDir.exists()) {
+            await csvTempDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() => _isExporting = false);
       }
@@ -626,145 +638,173 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return 'PS_Tax_${report}_$timestamp.pdf';
   }
 
-  // CREATE PDF
+  // CREATE CORPORATE INVOICE-STYLE TAX REPORT PDF
 
   Future<Uint8List> _generatePdfBytes() async {
-    final pdf = pw.Document();
-
     final headers = _pdfHeaders;
     final rows = _buildPdfRows();
+    final reportTotal = _selectedReportTotal;
+    final now = DateTime.now();
+    final refTag =
+        'RPT-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
 
-    if (rows.isEmpty) {
-      rows.add(List<String>.filled(headers.length, ''));
-      rows[0][0] = 'No records found';
+    final Set<int> rightCols = switch (_selectedReport) {
+      'Monthly Billing' => {3},
+      'GSTR-1 Outward Supplies' => {4, 5, 6},
+      'Payment Collection' => {4},
+      'Customer-wise' => {1, 2, 3},
+      'Outstanding' => {1},
+      _ => {},
+    };
+
+    TaxBreakdownSummary? taxBreakdown;
+    final List<TaxReportKpi> kpis;
+
+    if (_selectedReport == 'Monthly Billing' ||
+        _selectedReport == 'GSTR-1 Outward Supplies') {
+      double taxable = 0;
+      double cgst = 0;
+      double sgst = 0;
+      double igst = 0;
+      int b2b = 0;
+      int b2c = 0;
+      for (final inv in _monthlyInvoices) {
+        final t = _number(inv['subtotal']);
+        final tot = _number(inv['total']);
+        final gstAmt = _number(inv['gst_amount']);
+        var invCgst = _number(inv['cgst']);
+        var invSgst = _number(inv['sgst']);
+        var invIgst = _number(inv['igst']);
+        if (invCgst == 0 && invSgst == 0 && invIgst == 0 && gstAmt > 0) {
+          final gt = (inv['gst_type'] ?? 'LOCAL').toString().toUpperCase();
+          if (gt.contains('INTER')) {
+            invIgst = gstAmt;
+          } else {
+            invCgst = gstAmt / 2;
+            invSgst = gstAmt / 2;
+          }
+        }
+        taxable += t > 0 ? t : (tot - gstAmt);
+        cgst += invCgst;
+        sgst += invSgst;
+        igst += invIgst;
+        final cust = _getCustomer(inv['customer_id']);
+        final gstin = (cust?['gstin'] ?? '').toString().trim();
+        if (gstin.isNotEmpty) {
+          b2b++;
+        } else {
+          b2c++;
+        }
+      }
+      taxBreakdown = TaxBreakdownSummary(
+        taxableValue: taxable,
+        cgst: cgst,
+        sgst: sgst,
+        igst: igst,
+        b2bCount: b2b,
+        b2cCount: b2c,
+      );
+      kpis = [
+        TaxReportKpi(
+          label: 'Total Invoices',
+          value: '${_monthlyInvoices.length} Bills',
+          sublabel: 'B2B: $b2b | B2C: $b2c',
+          accentColor: TaxReportPdfService.sapphire,
+        ),
+        TaxReportKpi(
+          label: 'Taxable Value',
+          value: TaxReportPdfService.formatRs(taxable),
+          sublabel: 'Pre-Tax Base',
+        ),
+        TaxReportKpi(
+          label: 'Total GST',
+          value: TaxReportPdfService.formatRs(taxBreakdown.totalTax),
+          sublabel: 'CGST + SGST + IGST',
+          accentColor: TaxReportPdfService.amber,
+        ),
+        TaxReportKpi(
+          label: 'Gross Billing',
+          value: TaxReportPdfService.formatRs(reportTotal),
+          sublabel: _monthLabel,
+          accentColor: TaxReportPdfService.emerald,
+        ),
+      ];
+    } else if (_selectedReport == 'Payment Collection') {
+      double upiBank = 0;
+      double cash = 0;
+      for (final pay in _rangePayments) {
+        final mode = (pay['payment_mode'] ?? '').toString().toLowerCase();
+        final amt = _number(pay['amount']);
+        if (mode.contains('cash')) {
+          cash += amt;
+        } else {
+          upiBank += amt;
+        }
+      }
+      kpis = [
+        TaxReportKpi(
+          label: 'Receipts Count',
+          value: '${_rangePayments.length} Entries',
+          accentColor: TaxReportPdfService.sapphire,
+        ),
+        TaxReportKpi(
+          label: 'UPI / Bank',
+          value: TaxReportPdfService.formatRs(upiBank),
+          accentColor: TaxReportPdfService.emerald,
+        ),
+        TaxReportKpi(
+          label: 'Cash Received',
+          value: TaxReportPdfService.formatRs(cash),
+        ),
+        TaxReportKpi(
+          label: 'Total Collected',
+          value: TaxReportPdfService.formatRs(reportTotal),
+          accentColor: TaxReportPdfService.emerald,
+        ),
+      ];
+    } else {
+      kpis = [
+        TaxReportKpi(
+          label: 'Total Clients',
+          value: '${_customers.length}',
+          accentColor: TaxReportPdfService.sapphire,
+        ),
+        TaxReportKpi(
+          label: 'Gross Billing',
+          value: TaxReportPdfService.formatRs(_totalBilling),
+        ),
+        TaxReportKpi(
+          label: 'Total Realized',
+          value: TaxReportPdfService.formatRs(_totalCollected),
+          accentColor: TaxReportPdfService.emerald,
+        ),
+        TaxReportKpi(
+          label: 'Net Outstanding',
+          value: TaxReportPdfService.formatRs(_totalOutstanding),
+          accentColor: _totalOutstanding > 0
+              ? TaxReportPdfService.corporateRed
+              : TaxReportPdfService.emerald,
+        ),
+      ];
     }
 
-    final reportTotal = _selectedReportTotal;
-    final reportName = _selectedReport;
-
-    pdf.addPage(
-      pw.MultiPage(
-        pageFormat: reportName == 'Payment Collection'
-            ? PdfPageFormat.a4.landscape
-            : PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(28),
-        build: (pdfContext) {
-          return [
-            pw.Container(
-              width: double.infinity,
-              padding: const pw.EdgeInsets.all(16),
-              decoration: pw.BoxDecoration(
-                color: _pdfRed,
-                borderRadius: pw.BorderRadius.circular(6),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(
-                    'PS TAX CONSULTANCY',
-                    style: pw.TextStyle(
-                      color: PdfColors.white,
-                      fontSize: 20,
-                      fontWeight: pw.FontWeight.bold,
-                    ),
-                  ),
-                  pw.SizedBox(height: 5),
-                  pw.Text(
-                    'GST  |  INCOME TAX  |  ACCOUNTS',
-                    style: const pw.TextStyle(
-                      color: PdfColors.white,
-                      fontSize: 9,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 20),
-            pw.Text(
-              reportName,
-              style: pw.TextStyle(
-                fontSize: 18,
-                fontWeight: pw.FontWeight.bold,
-                color: _pdfRed,
-              ),
-            ),
-            pw.SizedBox(height: 6),
-            pw.Text(
-              'Period: $_pdfPeriod',
-              style: const pw.TextStyle(fontSize: 10),
-            ),
-            pw.Text(
-              'Generated: ${_date(DateTime.now())}',
-              style: const pw.TextStyle(fontSize: 10),
-            ),
-            pw.SizedBox(height: 14),
-            pw.Container(
-              width: double.infinity,
-              padding: const pw.EdgeInsets.all(12),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: _pdfRed),
-                borderRadius: pw.BorderRadius.circular(5),
-              ),
-              child: pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text(
-                    'Report Total',
-                    style: pw.TextStyle(
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                  pw.Text(
-                    _pdfMoney(reportTotal),
-                    style: pw.TextStyle(
-                      color: _pdfRed,
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 18),
-            pw.TableHelper.fromTextArray(
-              headers: headers,
-              data: rows,
-              headerStyle: pw.TextStyle(
-                color: PdfColors.white,
-                fontSize: 9,
-                fontWeight: pw.FontWeight.bold,
-              ),
-              headerDecoration: const pw.BoxDecoration(
-                color: _pdfRed,
-              ),
-              cellStyle: const pw.TextStyle(fontSize: 8),
-              cellPadding: const pw.EdgeInsets.all(6),
-              border: pw.TableBorder.all(
-                color: PdfColors.grey400,
-                width: 0.5,
-              ),
-              oddRowDecoration: const pw.BoxDecoration(
-                color: PdfColors.grey100,
-              ),
-              cellAlignment: pw.Alignment.centerLeft,
-            ),
-            pw.SizedBox(height: 24),
-            pw.Divider(color: PdfColors.grey400),
-            pw.Text(
-              'This report is generated from the records '
-              'currently available in PS Tax Consultancy.',
-              style: const pw.TextStyle(
-                fontSize: 8,
-                color: PdfColors.grey700,
-              ),
-            ),
-          ];
-        },
+    return TaxReportPdfService.createReportPdf(
+      TaxReportDocumentData(
+        reportTitle: _selectedReport,
+        periodLabel: _pdfPeriod,
+        financialYear: _selectedFy,
+        reportReference: refTag,
+        headers: headers,
+        rows: rows,
+        rightAlignedColumns: rightCols,
+        kpis: kpis,
+        taxBreakdown: taxBreakdown,
+        grandTotalLabel: 'Report Total ($_selectedReport)',
+        grandTotalAmount: reportTotal,
+        landscape: _selectedReport == 'Payment Collection' ||
+            _selectedReport == 'GSTR-1 Outward Supplies',
       ),
     );
-
-    return pdf.save();
   }
 
   // SAVE PDF

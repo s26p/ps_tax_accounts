@@ -208,8 +208,10 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Switch to Tamil language and Full Bleed layout
+      // Switch to Tamil language, Canva Card, Full Bleed, and Framed layouts
       await tester.tap(find.text('தமிழ் (Tamil)'));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.tap(find.text('Canva Card'));
       await tester.pump(const Duration(milliseconds: 150));
       await tester.tap(find.text('Full Bleed'));
       await tester.pump(const Duration(milliseconds: 150));

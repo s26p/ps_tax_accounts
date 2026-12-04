@@ -461,9 +461,11 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         if (ok) launchUrl(uri);
                       });
                     } else if (value == 'whatsapp') {
-                      final phoneDigits = mobile.replaceAll(RegExp(r'\D'), '');
-                      final waUrl = Uri.parse('https://wa.me/91$phoneDigits');
-                      launchUrl(waUrl, mode: LaunchMode.externalApplication);
+                      final phoneDigits = PaymentReminderService.formatPhoneForWhatsApp(mobile);
+                      if (phoneDigits.isNotEmpty) {
+                        final waUrl = Uri.parse('https://wa.me/$phoneDigits');
+                        launchUrl(waUrl, mode: LaunchMode.externalApplication);
+                      }
                     } else if (value == 'greeting') {
                       Navigator.push(
                         context,

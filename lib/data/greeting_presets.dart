@@ -41,6 +41,7 @@ enum GreetingLanguage {
 
 enum PosterLayoutMode {
   splitEditorial,
+  canvaShowcase,
   fullBleedOverlay,
   framedExecutive,
 }

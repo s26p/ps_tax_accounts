@@ -162,6 +162,7 @@ class GreetingPosterCanvas extends StatelessWidget {
   final bool showAddress;
   final bool showWebsite;
   final double width;
+  final double fontScale;
 
   static const String logoAsset = 'assets/images/ps_tax_consultancy_logo.png';
 
@@ -189,6 +190,7 @@ class GreetingPosterCanvas extends StatelessWidget {
     this.showAddress = true,
     this.showWebsite = true,
     this.width = 360,
+    this.fontScale = 1.0,
   });
 
   String _formatPosterDate(DateTime d) {
@@ -256,6 +258,9 @@ class GreetingPosterCanvas extends StatelessWidget {
     switch (layoutMode) {
       case PosterLayoutMode.splitEditorial:
         content = _buildSplitEditorial(spec);
+        break;
+      case PosterLayoutMode.canvaShowcase:
+        content = _buildCanvaShowcase(spec);
         break;
       case PosterLayoutMode.fullBleedOverlay:
         content = _buildFullBleedOverlay(spec);
@@ -414,6 +419,89 @@ class GreetingPosterCanvas extends StatelessWidget {
           _buildBusinessFooter(spec),
         ],
       ),
+    );
+  }
+
+  Widget _buildCanvaShowcase(_FrameThemeSpec spec) {
+    final contentMinHeight = _canvasMinHeight;
+    final cardSurface = spec.isLightSurface
+        ? Colors.white.withValues(alpha: 0.92)
+        : spec.surfaceBg.withValues(alpha: 0.89);
+    final topGap = aspectMode == PosterAspectMode.square1x1
+        ? 44.0
+        : aspectMode == PosterAspectMode.portrait4x5
+            ? 96.0
+            : 170.0;
+
+    return Stack(
+      children: [
+        Positioned.fill(child: _buildArtworkImage()),
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.38),
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: 0.30),
+                ],
+                stops: const [0.0, 0.35, 1.0],
+              ),
+            ),
+          ),
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: contentMinHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              if (spec.hasTopHeaderStrip)
+                _buildTopHeaderBar(spec)
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: _buildBadgeRow(spec),
+                ),
+              SizedBox(height: topGap),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showTextOverlay)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      decoration: BoxDecoration(
+                        color: cardSurface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: spec.isLightSurface
+                              ? const Color(0xFFCBD5E1)
+                              : spec.accentColor.withValues(alpha: 0.45),
+                          width: 1.1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.24),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: _buildTypographyBlock(
+                        spec,
+                        forceDarkContrast: !spec.isLightSurface,
+                      ),
+                    ),
+                  _buildBusinessFooter(spec),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -653,7 +741,7 @@ class GreetingPosterCanvas extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: headlineColor,
-              fontSize: title.contains('\n') ? 15.5 : 17.5,
+              fontSize: (title.contains('\n') ? 15.0 : 17.0) * fontScale,
               fontWeight: FontWeight.w800,
               height: 1.2,
               letterSpacing: -0.1,
@@ -678,7 +766,7 @@ class GreetingPosterCanvas extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: subColor,
-              fontSize: 8.6,
+              fontSize: 8.6 * fontScale,
               fontWeight: FontWeight.w700,
               letterSpacing: 1.0,
             ),
@@ -694,7 +782,7 @@ class GreetingPosterCanvas extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: msgColor,
-              fontSize: 10.2,
+              fontSize: 10.2 * fontScale,
               height: 1.38,
               fontWeight: FontWeight.w500,
             ),
