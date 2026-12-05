@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -330,7 +331,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (_isExporting) return;
     setState(() => _isExporting = true);
 
-    Directory? csvTempDir;
     try {
       final invoices = _monthlyInvoices;
       final buffer = StringBuffer();
@@ -341,7 +341,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       );
 
       for (final inv in invoices) {
-        final invId = (inv['id'] as num).toInt();
+        final invId = (inv['id'] as num?)?.toInt() ?? 0;
+        if (invId <= 0) continue;
         final cust = _getCustomer(inv['customer_id']);
         final gstin = (cust?['gstin'] ?? '').toString().trim().toUpperCase();
         final custName = (cust?['name'] ??
@@ -401,8 +402,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'GSTR1_${_selectedMonth.year}_${_selectedMonth.month.toString().padLeft(2, '0')}.csv';
 
       if (share) {
-        csvTempDir = await Directory.systemTemp.createTemp('gstr1_');
-        final file = File('${csvTempDir.path}${Platform.pathSeparator}$fileName');
+        final tempDir = await getTemporaryDirectory();
+        final file = File('${tempDir.path}${Platform.pathSeparator}$fileName');
         await file.writeAsBytes(bytes, flush: true);
         await SharePlus.instance.share(
           ShareParams(
@@ -440,13 +441,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       );
     } finally {
-      if (csvTempDir != null) {
-        try {
-          if (await csvTempDir.exists()) {
-            await csvTempDir.delete(recursive: true);
-          }
-        } catch (_) {}
-      }
       if (mounted) {
         setState(() => _isExporting = false);
       }
@@ -763,6 +757,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       ];
     } else {
+      final double fyBilling = _selectedFy == FinancialYear.allTime
+          ? _totalBilling
+          : _filteredInvoices.fold(0.0, (s, inv) => s + _number(inv['total']));
+      final double fyCollected = _selectedFy == FinancialYear.allTime
+          ? _totalCollected
+          : _filteredPayments.fold(0.0, (s, p) => s + _number(p['amount']));
+      final double fyOutstanding = _selectedFy == FinancialYear.allTime
+          ? _totalOutstanding
+          : _filteredInvoices.fold(0.0, (s, inv) {
+              final st = (inv['payment_status'] ?? 'PENDING').toString().toUpperCase();
+              if (st == 'PAID') return s;
+              final tot = _number(inv['total']);
+              final pd = _number(inv['paid_amount']);
+              final due = tot - pd;
+              return s + (due > 0 ? due : 0.0);
+            });
       kpis = [
         TaxReportKpi(
           label: 'Total Clients',
@@ -771,17 +781,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         TaxReportKpi(
           label: 'Gross Billing',
-          value: TaxReportPdfService.formatRs(_totalBilling),
+          value: TaxReportPdfService.formatRs(fyBilling),
         ),
         TaxReportKpi(
           label: 'Total Realized',
-          value: TaxReportPdfService.formatRs(_totalCollected),
+          value: TaxReportPdfService.formatRs(fyCollected),
           accentColor: TaxReportPdfService.emerald,
         ),
         TaxReportKpi(
           label: 'Net Outstanding',
-          value: TaxReportPdfService.formatRs(_totalOutstanding),
-          accentColor: _totalOutstanding > 0
+          value: TaxReportPdfService.formatRs(fyOutstanding),
+          accentColor: fyOutstanding > 0
               ? TaxReportPdfService.corporateRed
               : TaxReportPdfService.emerald,
         ),
@@ -865,18 +875,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     setState(() => _isExporting = true);
 
-    Directory? temporaryDirectory;
-
     try {
       final bytes = await _generatePdfBytes();
       final fileName = _makeFileName();
 
-      temporaryDirectory = await Directory.systemTemp.createTemp(
-        'pstc_report_',
-      );
+      final tempDir = await getTemporaryDirectory();
 
       final file = File(
-        '${temporaryDirectory.path}${Platform.pathSeparator}$fileName',
+        '${tempDir.path}${Platform.pathSeparator}$fileName',
       );
 
       await file.writeAsBytes(bytes, flush: true);
@@ -905,16 +911,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
         );
       }
     } finally {
-      if (temporaryDirectory != null) {
-        try {
-          if (await temporaryDirectory.exists()) {
-            await temporaryDirectory.delete(recursive: true);
-          }
-        } catch (_) {
-          // Ignore temporary-file cleanup errors.
-        }
-      }
-
       if (mounted) {
         setState(() => _isExporting = false);
       }

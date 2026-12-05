@@ -170,6 +170,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
         upi: upi,
       );
 
+      bool cloudSynced = true;
       // Synchronize to Firestore for all office staff laptops and phones
       try {
         final user = FirebaseAuth.instance.currentUser;
@@ -187,16 +188,21 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
           'updated_by': user?.email ?? user?.phoneNumber ?? user?.uid ?? 'staff',
         }, SetOptions(merge: true));
       } catch (cloudError) {
+        cloudSynced = false;
         debugPrint('Firestore company profile sync error: $cloudError');
       }
 
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Bank details saved and synced successfully!'),
-          backgroundColor: Colors.green,
-          duration: Duration(seconds: 3),
+        SnackBar(
+          content: Text(
+            cloudSynced
+                ? 'Bank details saved and synced successfully!'
+                : 'Bank details saved locally (Cloud sync unavailable right now).',
+          ),
+          backgroundColor: cloudSynced ? Colors.green : Colors.orange.shade800,
+          duration: const Duration(seconds: 3),
         ),
       );
     } catch (e) {
@@ -254,6 +260,25 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       await prefs.remove('branch');
       await prefs.remove('bank_upi');
       await prefs.remove('upi_id');
+
+      try {
+        final user = FirebaseAuth.instance.currentUser;
+        await FirebaseFirestore.instance
+            .collection('pstc_company_profile')
+            .doc('bank_details')
+            .set({
+          'bank_name': '',
+          'bank_account_holder': '',
+          'bank_account_number': '',
+          'bank_ifsc': '',
+          'bank_branch': '',
+          'bank_upi': '',
+          'updated_at': DateTime.now().toIso8601String(),
+          'updated_by': user?.email ?? user?.phoneNumber ?? user?.uid ?? 'staff',
+        }, SetOptions(merge: true));
+      } catch (cloudError) {
+        debugPrint('Firestore clear bank details error: $cloudError');
+      }
 
       _bankNameController.clear();
       _accountHolderController.clear();

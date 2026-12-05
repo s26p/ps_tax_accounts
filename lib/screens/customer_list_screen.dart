@@ -12,7 +12,12 @@ import 'greeting_studio_screen.dart';
 import '../services/firestore_sync_service.dart';
 
 class CustomerListScreen extends StatefulWidget {
-  const CustomerListScreen({super.key});
+  final bool embeddedInShell;
+
+  const CustomerListScreen({
+    super.key,
+    this.embeddedInShell = false,
+  });
 
   @override
   State<CustomerListScreen> createState() => _CustomerListScreenState();
@@ -73,6 +78,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   Future<void> loadCustomers() async {
+    if (!mounted) return;
     setState(() {
       isLoading = true;
     });
@@ -124,7 +130,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       ),
     );
 
-    if (result == true) {
+    if (result == true && mounted) {
       await loadCustomers();
     }
   }
@@ -141,7 +147,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       ),
     );
 
-    if (result == true) {
+    if (result == true && mounted) {
       await loadCustomers();
     }
   }
@@ -830,6 +836,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       backgroundColor: const Color(0xFFF8FAFC),
 
       appBar: AppBar(
+        automaticallyImplyLeading: !widget.embeddedInShell,
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
         elevation: 0,

@@ -237,6 +237,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       await _loadPendingQueue();
       if (!mounted) return;
       _handleSyncOutcome('Retried $count failed upload item(s).');
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Retry failed: $e', isNeutral: false);
+      }
     } finally {
       if (mounted) setState(() => _syncing = false);
     }

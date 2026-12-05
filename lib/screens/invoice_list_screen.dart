@@ -8,7 +8,14 @@ import 'invoice_details_screen.dart';
 import '../services/firestore_sync_service.dart';
 
 class InvoiceListScreen extends StatefulWidget {
-  const InvoiceListScreen({super.key});
+  final bool embeddedInShell;
+  final String initialDocFilter;
+
+  const InvoiceListScreen({
+    super.key,
+    this.embeddedInShell = false,
+    this.initialDocFilter = 'ALL',
+  });
 
   @override
   State<InvoiceListScreen> createState() =>
@@ -25,10 +32,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   bool isLoading = true;
 
   String selectedFilter = 'ALL';
+  String selectedDocTypeFilter = 'ALL'; // ALL | INVOICE | QUOTATION
 
   @override
   void initState() {
     super.initState();
+    selectedDocTypeFilter = widget.initialDocFilter;
     loadInvoices();
 
     searchController.addListener(_applyFilters);
@@ -95,6 +104,19 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     final search = searchController.text.trim().toLowerCase();
 
     List<Map<String, dynamic>> results = invoices;
+
+    // 0. Document Type Filter
+    if (selectedDocTypeFilter == 'INVOICE') {
+      results = results.where((inv) {
+        final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        return dt.isEmpty || dt == 'INVOICE';
+      }).toList();
+    } else if (selectedDocTypeFilter == 'QUOTATION') {
+      results = results.where((inv) {
+        final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        return dt == 'QUOTATION' || dt == 'PROFORMA';
+      }).toList();
+    }
 
     // 1. Status Filter
     if (selectedFilter != 'ALL') {
@@ -502,6 +524,193 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     }
   }
 
+  Widget _buildDocTypeChip(String key, String label) {
+    final isSelected = selectedDocTypeFilter == key;
+    return ChoiceChip(
+      label: Text(label),
+      selected: isSelected,
+      selectedColor: AppColors.obsidian,
+      backgroundColor: Colors.white,
+      showCheckmark: false,
+      labelStyle: TextStyle(
+        color: isSelected ? Colors.white : AppColors.obsidian,
+        fontWeight: FontWeight.w700,
+        fontSize: 12,
+      ),
+      side: BorderSide(
+        color: isSelected ? AppColors.obsidian : AppColors.border,
+      ),
+      onSelected: (val) {
+        if (val) {
+          setState(() => selectedDocTypeFilter = key);
+          _applyFilters();
+        }
+      },
+    );
+  }
+
+  Future<void> _convertQuotation(Map<String, dynamic> inv) async {
+    final id = (inv['id'] as num?)?.toInt();
+    if (id == null) return;
+    try {
+      final newId = await DatabaseHelper.instance.convertQuotationToInvoice(id);
+      FirestoreSyncService.instance.triggerBackgroundSync();
+      await loadInvoices();
+      final newInv = await DatabaseHelper.instance.getInvoiceById(newId);
+      if (!mounted || newInv == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Converted to Tax Invoice ${newInv['invoice_number']}'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => InvoiceDetailsScreen(invoice: newInv)),
+      );
+      if (mounted) loadInvoices();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Convert failed: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _startNewVoucher() async {
+    final customers = await DatabaseHelper.instance.getCustomers();
+    if (!mounted) return;
+    if (customers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please add a party / customer first.')),
+      );
+      return;
+    }
+
+    String chosenDocType =
+        selectedDocTypeFilter == 'QUOTATION' ? 'QUOTATION' : 'INVOICE';
+    String q = '';
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered = q.trim().isEmpty
+              ? customers
+              : customers.where((c) {
+                  final n = (c['name'] ?? '').toString().toLowerCase();
+                  final b = (c['business_name'] ?? '').toString().toLowerCase();
+                  final m = (c['mobile'] ?? '').toString().toLowerCase();
+                  final low = q.trim().toLowerCase();
+                  return n.contains(low) || b.contains(low) || m.contains(low);
+                }).toList();
+          return Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.78,
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Create Bill / Quotation',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.obsidian,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    for (final dt in const [
+                      ('INVOICE', 'Tax Invoice'),
+                      ('QUOTATION', 'Quotation'),
+                      ('PROFORMA', 'Proforma'),
+                    ])
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: dt.$1 == 'PROFORMA' ? 0 : 6),
+                          child: ChoiceChip(
+                            label: Center(child: Text(dt.$2, style: const TextStyle(fontSize: 11.5))),
+                            selected: chosenDocType == dt.$1,
+                            selectedColor: AppColors.obsidian,
+                            labelStyle: TextStyle(
+                              color: chosenDocType == dt.$1 ? Colors.white : AppColors.obsidian,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            showCheckmark: false,
+                            onSelected: (_) => setModalState(() => chosenDocType = dt.$1),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  decoration: const InputDecoration(
+                    hintText: 'Search party / client...',
+                    prefixIcon: Icon(Icons.search_rounded),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setModalState(() => q = v),
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, idx) {
+                      final cust = filtered[idx];
+                      final label = (cust['business_name']?.toString().trim().isNotEmpty == true)
+                          ? '${cust['business_name']} (${cust['name'] ?? ''})'
+                          : (cust['name'] ?? 'Client').toString();
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: AppColors.divider,
+                          child: const Icon(Icons.person_outline_rounded, color: AppColors.obsidian),
+                        ),
+                        title: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                        subtitle: Text((cust['mobile'] ?? '-').toString(), style: const TextStyle(fontSize: 11.5)),
+                        trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => CreateInvoiceScreen(
+                                customer: cust,
+                                initialDocType: chosenDocType,
+                              ),
+                            ),
+                          );
+                          if (mounted) loadInvoices();
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildFilterChip(String filterKey, String label) {
     final isSelected = selectedFilter == filterKey;
     return ChoiceChip(
@@ -576,6 +785,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
     final isInterState =
         gstType == 'INTERSTATE';
+    final isNoGst = gstType == 'WITHOUT_GST' ||
+        gstType == 'NO_GST' ||
+        gstType == 'NO GST' ||
+        gstType == 'WITHOUT GST';
 
     return Container(
       margin: const EdgeInsets.only(
@@ -802,9 +1015,28 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
               const SizedBox(height: 12),
 
-              // GST TYPE + VIEW
+              // GST TYPE + VIEW / CONVERT
               Row(
                 children: [
+                  if ((invoice['doc_type'] ?? 'INVOICE').toString().toUpperCase() != 'INVOICE') ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.amberSoft,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.amberBorder),
+                      ),
+                      child: Text(
+                        (invoice['doc_type'] ?? 'QUOTATION').toString().toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.amber,
+                        ),
+                      ),
+                    ),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -819,15 +1051,19 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          isInterState
-                              ? Icons.local_shipping_outlined
-                              : Icons.home_work_outlined,
+                          isNoGst
+                              ? Icons.receipt_outlined
+                              : (isInterState
+                                  ? Icons.local_shipping_outlined
+                                  : Icons.home_work_outlined),
                           size: 14,
                           color: const Color(0xFF0F172A),
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          isInterState ? 'IGST' : 'CGST + SGST',
+                          isNoGst
+                              ? 'Without GST'
+                              : (isInterState ? 'IGST' : 'CGST + SGST'),
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
@@ -840,22 +1076,35 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
                   const Spacer(),
 
-                  TextButton.icon(
-                    onPressed: () => openInvoice(invoice),
-                    style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
-                    ),
-                    icon: const Icon(
-                      Icons.visibility_outlined,
-                      size: 18,
-                    ),
-                    label: const Text(
-                      'View Invoice',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
+                  if ((invoice['doc_type'] ?? 'INVOICE').toString().toUpperCase() != 'INVOICE')
+                    TextButton.icon(
+                      onPressed: () => _convertQuotation(invoice),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.emerald,
+                      ),
+                      icon: const Icon(Icons.transform_rounded, size: 17),
+                      label: const Text(
+                        'Convert',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: () => openInvoice(invoice),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF0F172A),
+                      ),
+                      icon: const Icon(
+                        Icons.visibility_outlined,
+                        size: 18,
+                      ),
+                      label: const Text(
+                        'View Invoice',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ],
@@ -980,13 +1229,14 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
+        automaticallyImplyLeading: !widget.embeddedInShell,
 
         title: const Column(
           crossAxisAlignment:
               CrossAxisAlignment.start,
           children: [
             Text(
-              'Invoices',
+              'Bills & Quotations',
               style: TextStyle(
                 fontSize: 20,
                 fontWeight:
@@ -994,7 +1244,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               ),
             ),
             Text(
-              'PS Tax Consultancy',
+              'Tax Invoices, Estimates & Proforma',
               style: TextStyle(
                 fontSize: 10,
                 color: Colors.white60,
@@ -1012,6 +1262,16 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             ),
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.obsidian,
+        foregroundColor: Colors.white,
+        onPressed: _startNewVoucher,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text(
+          'New Bill / Quote',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
       ),
 
       // BODY
@@ -1040,6 +1300,8 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                               double realized = 0;
                               double pending = 0;
                               for (final inv in invoices) {
+                                final dType = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+                                if (dType.isNotEmpty && dType != 'INVOICE') continue;
                                 final t = (inv['total'] as num?)?.toDouble() ?? 0.0;
                                 final p = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
                                 final st = (inv['payment_status'] ?? '').toString().toUpperCase();
@@ -1262,6 +1524,27 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                           ),
 
                           const SizedBox(height: 12),
+
+                          // VOUCHER DOCUMENT TYPE PILLS
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _buildDocTypeChip('ALL', 'All Vouchers (${invoices.length})'),
+                                const SizedBox(width: 8),
+                                _buildDocTypeChip(
+                                  'INVOICE',
+                                  'Tax Invoices (${invoices.where((i) => ((i['doc_type'] ?? 'INVOICE').toString().toUpperCase()) == 'INVOICE').length})',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildDocTypeChip(
+                                  'QUOTATION',
+                                  'Quotations / Est. (${invoices.where((i) { final dt = (i['doc_type'] ?? '').toString().toUpperCase(); return dt == 'QUOTATION' || dt == 'PROFORMA'; }).length})',
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
 
                           // STATUS FILTER CHIPS
                           SingleChildScrollView(

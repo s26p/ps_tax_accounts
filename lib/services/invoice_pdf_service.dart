@@ -35,9 +35,15 @@ class InvoicePdfService {
     // DISPLAY PREFERENCES
     // ----------------------------------------------------------
     final showLogo = preferences.getBool('invoice_pdf_show_logo') ?? true;
+    final showGstDetails =
+        preferences.getBool('invoice_pdf_show_gst_details') ?? true;
+    final showBankDetails =
+        preferences.getBool('invoice_pdf_show_bank_details') ?? true;
     final showSignature =
         preferences.getBool('invoice_pdf_show_signature') ?? true;
     final showFooter = preferences.getBool('invoice_pdf_show_footer') ?? true;
+    final includeTerms =
+        preferences.getBool('invoice_include_terms_conditions') ?? true;
     final customFooter = safeText(
       preferences.getString('invoice_pdf_footer_text'),
       fallback: 'Thank you for your business.',
@@ -182,6 +188,13 @@ class InvoicePdfService {
     // ----------------------------------------------------------
     // INVOICE METADATA
     // ----------------------------------------------------------
+    final docType = safeText(invoice['doc_type'], fallback: 'INVOICE').toUpperCase();
+    final docHeading = docType == 'QUOTATION'
+        ? 'QUOTATION / ESTIMATE'
+        : docType == 'PROFORMA'
+            ? 'PROFORMA INVOICE'
+            : 'TAX INVOICE';
+
     final invoiceNumber = firstNonEmpty([
       invoice['invoice_number'],
       invoice['invoice_no'],
@@ -261,16 +274,21 @@ class InvoicePdfService {
       customer['contact_person'],
     ]);
 
+    final String homeStateCode = businessGstin.length >= 2 &&
+            RegExp(r'^\d{2}$').hasMatch(businessGstin.substring(0, 2))
+        ? businessGstin.substring(0, 2)
+        : '33';
+
     // Place of Supply
     String placeOfSupply = firstNonEmpty([invoice['place_of_supply']]);
     if (placeOfSupply.isEmpty) {
-      if (customerGstin.startsWith('33')) {
-        placeOfSupply = 'Tamil Nadu (State Code: 33)';
+      if (customerGstin.startsWith(homeStateCode)) {
+        placeOfSupply = '${_getStateNameFromCode(homeStateCode)} (State Code: $homeStateCode)';
       } else if (customerGstin.length >= 2) {
         final code = customerGstin.substring(0, 2);
         placeOfSupply = _getStateNameFromCode(code);
       } else {
-        placeOfSupply = 'Tamil Nadu (State Code: 33)';
+        placeOfSupply = '${_getStateNameFromCode(homeStateCode)} (State Code: $homeStateCode)';
       }
     }
 
@@ -338,7 +356,13 @@ class InvoicePdfService {
     final gstPercent = toDouble(invoice['gst_percent']);
 
     String gstType = safeText(invoice['gst_type'], fallback: 'LOCAL').toUpperCase();
-    if (customerGstin.length >= 2 && !customerGstin.startsWith('33')) {
+    final isExplicitNoGst = gstType == 'WITHOUT_GST' ||
+        gstType == 'NO_GST' ||
+        gstType == 'NO GST' ||
+        gstType == 'WITHOUT GST';
+    if (!isExplicitNoGst &&
+        customerGstin.length >= 2 &&
+        !customerGstin.startsWith(homeStateCode)) {
       gstType = 'INTERSTATE';
     }
 
@@ -356,8 +380,10 @@ class InvoicePdfService {
     }
 
     double total = toDouble(invoice['total']);
+    final discountAmount = toDouble(invoice['discount_amount']);
+    final roundOff = toDouble(invoice['round_off']);
     if (total <= 0) {
-      total = subtotal + cgst + sgst + igst;
+      total = (subtotal - discountAmount) + cgst + sgst + igst + roundOff;
     }
 
     final paidAmount = toDouble(invoice['paid_amount']);
@@ -404,6 +430,7 @@ class InvoicePdfService {
           return _buildCorporateHeader(
             showLogo: showLogo,
             logoImage: logoImage,
+            docHeading: docHeading,
             businessName: businessName,
             ownerName: ownerName,
             businessTagline: businessTagline,
@@ -544,33 +571,38 @@ class InvoicePdfService {
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Expanded(
-                  flex: 54,
-                  child: _buildWireRemittanceBox(
-                    accountTitle: bankAccountHolder,
-                    bankName: bankName,
-                    accountNumber: accountNumber,
-                    ifscCode: ifscCode,
-                    bankBranch: bankBranch,
-                    swiftCode: swiftCode,
-                    upiId: upiId,
-                    totalAmount: payableAmount,
-                    isPaid: isPaid,
-                    invoiceNumber: invoiceNumber,
-                    businessName: businessName,
-                    boldFont: boldFont,
-                    regularFont: regularFont,
+                if (showBankDetails) ...[
+                  pw.Expanded(
+                    flex: 54,
+                    child: _buildWireRemittanceBox(
+                      accountTitle: bankAccountHolder,
+                      bankName: bankName,
+                      accountNumber: accountNumber,
+                      ifscCode: ifscCode,
+                      bankBranch: bankBranch,
+                      swiftCode: swiftCode,
+                      upiId: upiId,
+                      totalAmount: payableAmount,
+                      isPaid: isPaid,
+                      invoiceNumber: invoiceNumber,
+                      businessName: businessName,
+                      boldFont: boldFont,
+                      regularFont: regularFont,
+                    ),
                   ),
-                ),
-                pw.SizedBox(width: 14),
+                  pw.SizedBox(width: 14),
+                ] else
+                  pw.Spacer(flex: 54),
                 pw.Expanded(
                   flex: 46,
                   child: _buildTaxCalculations(
                     subtotal: subtotal,
+                    discountAmount: discountAmount,
+                    roundOff: roundOff,
                     cgst: cgst,
                     sgst: sgst,
                     igst: igst,
-                    gstPercent: gstPercent,
+                    gstPercent: showGstDetails ? gstPercent : 0.0,
                     total: total,
                     gstType: gstType,
                     boldFont: boldFont,
@@ -586,18 +618,21 @@ class InvoicePdfService {
             pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Expanded(
-                  flex: 60,
-                  child: _buildTermsBox(
-                    savedTerms: savedTerms,
-                    invoiceNumber: invoiceNumber,
-                    businessEmail: businessEmail,
-                    paymentTerms: paymentTerms,
-                    boldFont: boldFont,
-                    regularFont: regularFont,
+                if (includeTerms) ...[
+                  pw.Expanded(
+                    flex: 60,
+                    child: _buildTermsBox(
+                      savedTerms: savedTerms,
+                      invoiceNumber: invoiceNumber,
+                      businessEmail: businessEmail,
+                      paymentTerms: paymentTerms,
+                      boldFont: boldFont,
+                      regularFont: regularFont,
+                    ),
                   ),
-                ),
-                pw.SizedBox(width: 14),
+                  pw.SizedBox(width: 14),
+                ] else
+                  pw.Spacer(flex: 60),
                 pw.Expanded(
                   flex: 40,
                   child: _buildSignatureBox(
@@ -625,6 +660,7 @@ class InvoicePdfService {
   static pw.Widget _buildCorporateHeader({
     required bool showLogo,
     required pw.MemoryImage? logoImage,
+    String docHeading = 'TAX INVOICE',
     required String businessName,
     required String ownerName,
     required String businessTagline,
@@ -805,12 +841,12 @@ class InvoicePdfService {
                     alignment: pw.Alignment.center,
                     padding: const pw.EdgeInsets.only(bottom: 4, top: 1),
                     child: pw.Text(
-                      'TAX INVOICE',
+                      docHeading,
                       style: pw.TextStyle(
                         font: boldFont,
-                        fontSize: 12.5,
+                        fontSize: docHeading.length > 14 ? 10.5 : 12.5,
                         color: red,
-                        letterSpacing: 1.2,
+                        letterSpacing: 1.0,
                       ),
                     ),
                   ),
@@ -1261,6 +1297,8 @@ class InvoicePdfService {
   // ============================================================
   static pw.Widget _buildTaxCalculations({
     required double subtotal,
+    double discountAmount = 0.0,
+    double roundOff = 0.0,
     required double cgst,
     required double sgst,
     required double igst,
@@ -1271,16 +1309,24 @@ class InvoicePdfService {
     required pw.Font regularFont,
   }) {
     final halfPercent = gstPercent > 0 ? gstPercent / 2.0 : 0.0;
+    final hasAnyStoredTax = cgst > 0 || sgst > 0 || igst > 0;
+    final isNoGst = gstType == 'WITHOUT_GST' ||
+        gstType == 'NO_GST' ||
+        gstType == 'NO GST' ||
+        gstType == 'WITHOUT GST' ||
+        (gstPercent <= 0 && !hasAnyStoredTax);
 
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.end,
       children: [
         _calcRow('Taxable Subtotal:', money(subtotal), boldFont, regularFont),
-        if (gstPercent <= 0) ...[
+        if (discountAmount > 0.001)
+          _calcRow('Discount (-):', '- ${money(discountAmount)}', boldFont, regularFont),
+        if (isNoGst) ...[
           _calcRow('CGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow('SGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow('IGST (0.0%):', money(0.0), boldFont, regularFont),
-        ] else if (gstType == 'INTERSTATE') ...[
+        ] else if (gstType == 'INTERSTATE' || (igst > 0 && cgst == 0 && sgst == 0)) ...[
           _calcRow('CGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow('SGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow(
@@ -1304,6 +1350,13 @@ class InvoicePdfService {
           ),
           _calcRow('IGST (0.0%):', money(0.0), boldFont, regularFont),
         ],
+        if (roundOff.abs() > 0.001)
+          _calcRow(
+            'Round Off:',
+            '${roundOff >= 0 ? '+' : ''}${roundOff.toStringAsFixed(2)}',
+            boldFont,
+            regularFont,
+          ),
         pw.SizedBox(height: 3),
         // Grand Total Box
         pw.Container(
@@ -1783,5 +1836,286 @@ class InvoicePdfService {
     final remainder = number % 100;
     if (remainder == 0) return '${ones[hundred]} Hundred';
     return '${ones[hundred]} Hundred ${_numberBelowThousand(remainder)}';
+  }
+
+  // ============================================================
+  // THERMAL POS RECEIPT GENERATOR (80MM / 58MM)
+  // ============================================================
+  static Future<Uint8List> createThermalReceiptPdf(
+    Map<String, dynamic> invoice,
+    Map<String, dynamic> customer, {
+    bool width58mm = false,
+  }) async {
+    final preferences = await SharedPreferences.getInstance();
+
+    pw.Font regularFont;
+    pw.Font boldFont;
+    try {
+      regularFont =
+          pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
+      boldFont =
+          pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'));
+    } catch (_) {
+      regularFont = pw.Font.helvetica();
+      boldFont = pw.Font.helveticaBold();
+    }
+
+    final businessName = safeText(
+      preferences.getString('business_name'),
+      fallback: 'PS TAX CONSULTANCY',
+    );
+    final businessAddress = firstNonEmpty([
+      preferences.getString('business_address'),
+      preferences.getString('address'),
+    ], fallback: 'Sendurai, TN');
+    final businessMobile = firstNonEmpty([
+      preferences.getString('business_mobile'),
+      preferences.getString('business_phone'),
+    ]);
+    final businessGstin = firstNonEmpty([
+      preferences.getString('business_gstin'),
+    ]);
+    final upiId = firstNonEmpty([
+      preferences.getString('bank_upi'),
+      preferences.getString('upi_id'),
+    ]);
+
+    final docType = safeText(invoice['doc_type'], fallback: 'INVOICE').toUpperCase();
+    final heading = docType == 'QUOTATION'
+        ? 'ESTIMATE / QUOTATION'
+        : docType == 'PROFORMA'
+            ? 'PROFORMA BILL'
+            : 'TAX INVOICE';
+
+    final invNo = firstNonEmpty([invoice['invoice_number']], fallback: '-');
+    final invDate = formatDate(invoice['invoice_date']);
+    final custName = firstNonEmpty([
+      customer['business_name'],
+      customer['name'],
+      invoice['customer_name'],
+    ], fallback: 'Customer');
+    final custMobile = firstNonEmpty([customer['mobile'], invoice['customer_mobile']]);
+
+    final invoiceId = _invoiceId(invoice);
+    final items = <Map<String, dynamic>>[];
+    if (invoiceId != null && invoiceId > 0) {
+      try {
+        items.addAll(await DatabaseHelper.instance.getInvoiceItems(invoiceId));
+      } catch (_) {}
+    }
+    if (items.isEmpty) {
+      items.add({
+        'service': firstNonEmpty([invoice['service']], fallback: 'Service'),
+        'quantity': toDouble(invoice['quantity']) > 0 ? toDouble(invoice['quantity']) : 1.0,
+        'rate': toDouble(invoice['rate']),
+        'total': toDouble(invoice['subtotal']) > 0
+            ? toDouble(invoice['subtotal'])
+            : toDouble(invoice['total']),
+      });
+    }
+
+    final subtotal = toDouble(invoice['subtotal']);
+    final discount = toDouble(invoice['discount_amount']);
+    final cgst = toDouble(invoice['cgst']);
+    final sgst = toDouble(invoice['sgst']);
+    final igst = toDouble(invoice['igst']);
+    final roundOff = toDouble(invoice['round_off']);
+    final total = toDouble(invoice['total']);
+    final paid = toDouble(invoice['paid_amount']);
+    final due = (total - paid).clamp(0.0, double.infinity);
+
+    final upiUri = buildUpiUri(
+      upiId: upiId,
+      businessName: businessName,
+      amount: due > 0 ? due : total,
+      invoiceNumber: invNo,
+    );
+
+    final double pageWidth = width58mm
+        ? 58 * PdfPageFormat.mm
+        : 80 * PdfPageFormat.mm;
+    final double baseSize = width58mm ? 6.8 : 7.8;
+
+    final pdf = pw.Document(title: 'POS Receipt $invNo');
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat(pageWidth, double.infinity, marginAll: 8),
+        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        build: (ctx) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Center(
+              child: pw.Text(
+                businessName,
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(font: boldFont, fontSize: baseSize + 2.2),
+              ),
+            ),
+            if (businessAddress.isNotEmpty)
+              pw.Center(
+                child: pw.Text(
+                  businessAddress,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(font: regularFont, fontSize: baseSize - 0.8),
+                ),
+              ),
+            if (businessMobile.isNotEmpty)
+              pw.Center(
+                child: pw.Text(
+                  'Ph: $businessMobile',
+                  style: pw.TextStyle(font: regularFont, fontSize: baseSize - 0.5),
+                ),
+              ),
+            if (businessGstin.isNotEmpty)
+              pw.Center(
+                child: pw.Text(
+                  'GSTIN: $businessGstin',
+                  style: pw.TextStyle(font: boldFont, fontSize: baseSize - 0.5),
+                ),
+              ),
+            pw.Divider(thickness: 0.6),
+            pw.Center(
+              child: pw.Text(
+                heading,
+                style: pw.TextStyle(font: boldFont, fontSize: baseSize + 0.6),
+              ),
+            ),
+            pw.SizedBox(height: 3),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text('Bill: $invNo',
+                    style: pw.TextStyle(font: boldFont, fontSize: baseSize)),
+                pw.Text(invDate,
+                    style: pw.TextStyle(font: regularFont, fontSize: baseSize)),
+              ],
+            ),
+            pw.Text(
+              'Party: $custName${custMobile.isNotEmpty ? ' ($custMobile)' : ''}',
+              style: pw.TextStyle(font: regularFont, fontSize: baseSize),
+            ),
+            pw.Divider(thickness: 0.5),
+            pw.Row(
+              children: [
+                pw.Expanded(
+                  flex: 5,
+                  child: pw.Text('Item',
+                      style: pw.TextStyle(font: boldFont, fontSize: baseSize)),
+                ),
+                pw.Expanded(
+                  flex: 2,
+                  child: pw.Text('Qty',
+                      textAlign: pw.TextAlign.right,
+                      style: pw.TextStyle(font: boldFont, fontSize: baseSize)),
+                ),
+                pw.Expanded(
+                  flex: 3,
+                  child: pw.Text('Amt',
+                      textAlign: pw.TextAlign.right,
+                      style: pw.TextStyle(font: boldFont, fontSize: baseSize)),
+                ),
+              ],
+            ),
+            pw.Divider(thickness: 0.4),
+            ...items.map((it) {
+              final s = (it['service'] ?? it['description'] ?? 'Item').toString();
+              final q = toDouble(it['quantity']);
+              final amt = toDouble(it['subtotal']) > 0
+                  ? toDouble(it['subtotal'])
+                  : toDouble(it['total']);
+              return pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(vertical: 1.5),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Expanded(
+                      flex: 5,
+                      child: pw.Text(s,
+                          style: pw.TextStyle(
+                              font: regularFont, fontSize: baseSize)),
+                    ),
+                    pw.Expanded(
+                      flex: 2,
+                      child: pw.Text(formatQuantity(q),
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                              font: regularFont, fontSize: baseSize)),
+                    ),
+                    pw.Expanded(
+                      flex: 3,
+                      child: pw.Text(amt.toStringAsFixed(2),
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                              font: regularFont, fontSize: baseSize)),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            pw.Divider(thickness: 0.5),
+            _thermalRow('Subtotal', subtotal.toStringAsFixed(2), regularFont, baseSize),
+            if (discount > 0.001)
+              _thermalRow('Discount (-)', discount.toStringAsFixed(2), regularFont, baseSize),
+            if (cgst > 0)
+              _thermalRow('CGST', cgst.toStringAsFixed(2), regularFont, baseSize),
+            if (sgst > 0)
+              _thermalRow('SGST', sgst.toStringAsFixed(2), regularFont, baseSize),
+            if (igst > 0)
+              _thermalRow('IGST', igst.toStringAsFixed(2), regularFont, baseSize),
+            if (roundOff.abs() > 0.001)
+              _thermalRow('Round Off', roundOff.toStringAsFixed(2), regularFont, baseSize),
+            pw.Divider(thickness: 0.6),
+            _thermalRow('GRAND TOTAL', 'Rs. ${total.toStringAsFixed(2)}', boldFont, baseSize + 1),
+            if (paid > 0)
+              _thermalRow('Received', 'Rs. ${paid.toStringAsFixed(2)}', regularFont, baseSize),
+            if (due > 0.01)
+              _thermalRow('Balance Due', 'Rs. ${due.toStringAsFixed(2)}', boldFont, baseSize),
+            if (upiUri.isNotEmpty) ...[
+              pw.SizedBox(height: 6),
+              pw.Center(
+                child: pw.BarcodeWidget(
+                  barcode: pw.Barcode.qrCode(),
+                  data: upiUri,
+                  width: width58mm ? 64 : 80,
+                  height: width58mm ? 64 : 80,
+                ),
+              ),
+              pw.Center(
+                child: pw.Text(
+                  'Scan to Pay via UPI',
+                  style: pw.TextStyle(font: regularFont, fontSize: baseSize - 0.8),
+                ),
+              ),
+            ],
+            pw.SizedBox(height: 6),
+            pw.Center(
+              child: pw.Text(
+                'Thank you for your business!',
+                style: pw.TextStyle(font: boldFont, fontSize: baseSize - 0.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return pdf.save();
+  }
+
+  static pw.Widget _thermalRow(
+    String label,
+    String val,
+    pw.Font font,
+    double fontSize,
+  ) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 1),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text(label, style: pw.TextStyle(font: font, fontSize: fontSize)),
+          pw.Text(val, style: pw.TextStyle(font: font, fontSize: fontSize)),
+        ],
+      ),
+    );
   }
 }

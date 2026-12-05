@@ -1,12 +1,15 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ps_tax_accounts/database/database_helper.dart';
 import 'package:ps_tax_accounts/services/firestore_sync_service.dart';
 import 'package:ps_tax_accounts/services/invoice_pdf_service.dart';
 import 'package:ps_tax_accounts/services/payment_reminder_service.dart';
 import 'package:ps_tax_accounts/utils/financial_year.dart';
+import 'package:ps_tax_accounts/utils/number_to_words.dart';
 import 'package:ps_tax_accounts/utils/validators.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -550,6 +553,365 @@ void main() {
       );
       expect(active.isActive, isTrue);
       expect(active.fraction, closeTo(0.5, 0.0001));
+    });
+  });
+
+  group('Bugfix regressions', () {
+    test('NumberToWords.rupees handles fractional paise rounding cleanly without 100 Paise overflow', () {
+      expect(NumberToWords.rupees(99.996), 'Rupees One Hundred Only');
+      expect(NumberToWords.rupees(125.50), 'Rupees One Hundred Twenty Five and Fifty Paise Only');
+    });
+
+    test('peekNextInvoiceNumber does not increment sequence across calls', () async {
+      final dir = await Directory.systemTemp.createTemp('pstc_seq_test_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      await DatabaseHelper.resetForTesting();
+      final helper = DatabaseHelper.instance;
+
+      final p1 = await helper.peekNextInvoiceNumber();
+      final p2 = await helper.peekNextInvoiceNumber();
+      expect(p1, p2);
+
+      final actual = await helper.getNextInvoiceNumber();
+      expect(actual, p1);
+      final p3 = await helper.peekNextInvoiceNumber();
+      expect(p3, isNot(actual));
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('recordQuickPayment multi-invoice split recalculates cleanly on delete', () async {
+      final dir = await Directory.systemTemp.createTemp('pstc_quickpay_test_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      await DatabaseHelper.resetForTesting();
+      final helper = DatabaseHelper.instance;
+
+      final custId = await helper.insertCustomer({
+        'name': 'QuickPay Client',
+        'mobile': '9876543210',
+      });
+      final inv1 = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-INV-0001',
+          'invoice_date': '2026-04-01',
+          'customer_id': custId,
+          'service': 'GST Filing',
+          'quantity': 1.0,
+          'rate': 1000.0,
+          'gst_percent': 0.0,
+          'gst_type': 'WITHOUT_GST',
+          'subtotal': 1000.0,
+          'cgst': 0.0,
+          'sgst': 0.0,
+          'igst': 0.0,
+          'gst_amount': 0.0,
+          'total': 1000.0,
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+        },
+        items: const [],
+      );
+      final inv2 = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-INV-0002',
+          'invoice_date': '2026-04-02',
+          'customer_id': custId,
+          'service': 'ITR Filing',
+          'quantity': 1.0,
+          'rate': 1500.0,
+          'gst_percent': 0.0,
+          'gst_type': 'WITHOUT_GST',
+          'subtotal': 1500.0,
+          'cgst': 0.0,
+          'sgst': 0.0,
+          'igst': 0.0,
+          'gst_amount': 0.0,
+          'total': 1500.0,
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+        },
+        items: const [],
+      );
+
+      final firstPid = await helper.recordQuickPayment(
+        customerId: custId,
+        amount: 2500.0,
+        paymentMode: 'UPI',
+      );
+      expect(firstPid, greaterThan(0));
+
+      final row1 = await helper.getInvoiceById(inv1);
+      final row2 = await helper.getInvoiceById(inv2);
+      expect(row1?['payment_status'], 'PAID');
+      expect(row2?['payment_status'], 'PAID');
+
+      // Delete payment on first invoice; inv2 stays paid while inv1 reverts cleanly
+      await helper.deletePayment(firstPid);
+      final after1 = await helper.getInvoiceById(inv1);
+      final after2 = await helper.getInvoiceById(inv2);
+      expect(after1?['payment_status'], 'PENDING');
+      expect((after1?['paid_amount'] as num?)?.toDouble(), 0.0);
+      expect(after2?['payment_status'], 'PAID');
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('applyRemotePayment live upsert recalculates linked invoice payment status', () async {
+      final dir = await Directory.systemTemp.createTemp('pstc_remotepay_test_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      await DatabaseHelper.resetForTesting();
+      final helper = DatabaseHelper.instance;
+
+      await helper.applyRemoteCustomer({
+        'sync_id': 'cust_rp_1',
+        'name': 'Remote Client',
+        'mobile': '9111222333',
+        'version': 1,
+      });
+      await helper.applyRemoteInvoice({
+        'sync_id': 'inv_rp_1',
+        'customer_sync_id': 'cust_rp_1',
+        'invoice_number': 'PSTC-INV-0099',
+        'invoice_date': '2026-05-01',
+        'service': 'Audit Fee',
+        'quantity': 1.0,
+        'rate': 2000.0,
+        'gst_percent': 0.0,
+        'gst_type': 'WITHOUT_GST',
+        'subtotal': 2000.0,
+        'gst_amount': 0.0,
+        'total': 2000.0,
+        'payment_status': 'PENDING',
+        'paid_amount': 0.0,
+        'version': 1,
+      });
+      await helper.applyRemotePayment({
+        'sync_id': 'pay_rp_1',
+        'customer_sync_id': 'cust_rp_1',
+        'invoice_sync_id': 'inv_rp_1',
+        'amount': 2000.0,
+        'payment_date': '2026-05-02',
+        'payment_mode': 'UPI',
+        'version': 1,
+      });
+
+      final invId = await helper.getInvoiceIdBySyncId('inv_rp_1');
+      final inv = await helper.getInvoiceById(invId!);
+      expect(inv?['payment_status'], 'PAID');
+      expect((inv?['paid_amount'] as num?)?.toDouble(), 2000.0);
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+  });
+
+  group('Vyapar / MyBillBook Billing & Cashbook Engine', () {
+    setUpAll(() {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    });
+
+    test('Quotations are excluded from dashboard totals until converted to Tax Invoice', () async {
+      final dir = await Directory.systemTemp.createTemp('pstc_vyapar_quote_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      await DatabaseHelper.resetForTesting();
+      final helper = DatabaseHelper.instance;
+
+      final custId = await helper.insertCustomer({
+        'name': 'Sri Murugan Traders',
+        'business_name': 'Sri Murugan Traders',
+        'mobile': '9876500001',
+      });
+
+      final quoteId = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-QTN-0001',
+          'invoice_date': '2026-06-10',
+          'customer_id': custId,
+          'service': 'GST Annual Return',
+          'quantity': 1.0,
+          'rate': 5000.0,
+          'gst_percent': 18.0,
+          'gst_type': 'LOCAL',
+          'subtotal': 5000.0,
+          'cgst': 450.0,
+          'sgst': 450.0,
+          'igst': 0.0,
+          'gst_amount': 900.0,
+          'total': 5900.0,
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+          'doc_type': 'QUOTATION',
+        },
+        items: [
+          {
+            'service_name': 'GST Annual Return',
+            'sac_hsn': '998231',
+            'quantity': 1.0,
+            'rate': 5000.0,
+            'gst_percent': 18.0,
+            'amount': 5000.0,
+          }
+        ],
+      );
+
+      final totalsBefore = await helper.getDashboardTotals();
+      expect(totalsBefore['billing'], 0.0);
+      expect(totalsBefore['outstanding'], 0.0);
+      expect(await helper.getInvoiceCount(), 0);
+
+      final convertedInvId = await helper.convertQuotationToInvoice(quoteId);
+      expect(convertedInvId, greaterThan(0));
+
+      final convertedInv = await helper.getInvoiceById(convertedInvId);
+      expect(convertedInv?['doc_type'], 'INVOICE');
+      expect(convertedInv?['converted_from_id'], quoteId);
+
+      final totalsAfter = await helper.getDashboardTotals();
+      expect(totalsAfter['billing'], closeTo(5900.0, 0.01));
+      expect(totalsAfter['outstanding'], closeTo(5900.0, 0.01));
+      expect(await helper.getInvoiceCount(), 1);
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('Catalog master seeds consultancy items and Cashbook tracks IN/OUT flow', () async {
+      final dir = await Directory.systemTemp.createTemp('pstc_vyapar_cashbook_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      await DatabaseHelper.resetForTesting();
+      final helper = DatabaseHelper.instance;
+
+      final seededItems = await helper.getCatalogItems();
+      expect(seededItems.length, greaterThanOrEqualTo(5));
+
+      final customId = await helper.insertCatalogItem({
+        'name': 'ROC Annual AOC-4 Filing',
+        'item_type': 'SERVICE',
+        'hsn_sac': '998232',
+        'unit': 'Service',
+        'rate': 3500.0,
+        'gst_percent': 18.0,
+      });
+      expect(customId, greaterThan(0));
+      final updatedCatalog = await helper.getCatalogItems();
+      expect(
+        updatedCatalog.any((e) => e['name'] == 'ROC Annual AOC-4 Filing'),
+        isTrue,
+      );
+
+      final custId = await helper.insertCustomer({
+        'name': 'Cashbook Client',
+        'mobile': '9888811111',
+      });
+      await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-INV-0101',
+          'invoice_date': '2026-07-01',
+          'customer_id': custId,
+          'service': 'Tax Advisory',
+          'quantity': 1.0,
+          'rate': 4000.0,
+          'gst_percent': 0.0,
+          'gst_type': 'WITHOUT_GST',
+          'subtotal': 4000.0,
+          'gst_amount': 0.0,
+          'total': 4000.0,
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+          'doc_type': 'INVOICE',
+        },
+        items: const [],
+      );
+      await helper.recordQuickPayment(
+        customerId: custId,
+        amount: 4000.0,
+        paymentMode: 'UPI',
+      );
+      await helper.insertExpense({
+        'title': 'Office Internet & Paper',
+        'category': 'Office Utilities',
+        'amount': 1250.0,
+        'payment_mode': 'Cash',
+        'expense_date': '2026-07-02',
+      });
+
+      final cashbook = await helper.getCashbookData();
+      expect((cashbook['totalIn'] as num).toDouble(), closeTo(4000.0, 0.01));
+      expect((cashbook['totalOut'] as num).toDouble(), closeTo(1250.0, 0.01));
+      expect(
+        (cashbook['netCashflow'] as num).toDouble(),
+        closeTo(2750.0, 0.01),
+      );
+      final entries = cashbook['entries'] as List<Map<String, dynamic>>;
+      expect(entries.length, 2);
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('InvoicePdfService.createThermalReceiptPdf generates valid 80mm and 58mm PDF bytes', () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'business_name': 'PS Tax Consultancy',
+        'business_city': 'Chennai',
+      });
+
+      final inv = <String, dynamic>{
+        'invoice_number': 'PSTC-INV-0501',
+        'invoice_date': '2026-07-10',
+        'doc_type': 'INVOICE',
+        'service': 'GSTR-3B Monthly Filing',
+        'subtotal': 1000.0,
+        'cgst': 90.0,
+        'sgst': 90.0,
+        'igst': 0.0,
+        'gst_amount': 180.0,
+        'discount_amount': 50.0,
+        'round_off': 0.0,
+        'total': 1130.0,
+        'paid_amount': 1130.0,
+        'payment_status': 'PAID',
+        'items': [
+          {
+            'service_name': 'GSTR-3B Monthly Filing',
+            'sac_hsn': '998231',
+            'quantity': 1.0,
+            'rate': 1000.0,
+            'gst_percent': 18.0,
+            'amount': 1000.0,
+          },
+        ],
+      };
+      final cust = <String, dynamic>{
+        'name': 'Arun Textiles',
+        'business_name': 'Arun Textiles Pvt Ltd',
+        'mobile': '9840012345',
+        'gstin': '33AAAAA0000A1Z5',
+      };
+
+      final bytes80 = await InvoicePdfService.createThermalReceiptPdf(
+        inv,
+        cust,
+        width58mm: false,
+      );
+      final bytes58 = await InvoicePdfService.createThermalReceiptPdf(
+        inv,
+        cust,
+        width58mm: true,
+      );
+
+      expect(bytes80.length, greaterThan(500));
+      expect(String.fromCharCodes(bytes80.take(4)), '%PDF');
+      expect(bytes58.length, greaterThan(500));
+      expect(String.fromCharCodes(bytes58.take(4)), '%PDF');
     });
   });
 }

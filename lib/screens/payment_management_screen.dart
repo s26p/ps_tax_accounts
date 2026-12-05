@@ -155,7 +155,7 @@ class _PaymentManagementScreenState
       return 'NO INVOICE';
     }
 
-    if (paid >= total) {
+    if (paid >= total - 0.001) {
       return 'PAID';
     }
 
@@ -420,7 +420,9 @@ class _PaymentManagementScreenState
     Map<String, dynamic> customer,
   ) {
     final int customerId =
-        (customer['id'] as num).toInt();
+        (customer['id'] as num?)?.toInt() ??
+        int.tryParse('${customer['id'] ?? ''}') ??
+        0;
 
     final String customerName =
         (customer['name'] ?? '').toString();

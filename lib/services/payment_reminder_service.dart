@@ -499,13 +499,15 @@ class PaymentReminderService {
                       label: const Text('Copy'),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: message));
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Reminder message copied to clipboard!'),
-                            backgroundColor: Colors.green,
-                          ),
-                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Reminder message copied to clipboard!'),
+                              backgroundColor: Colors.green,
+                            ),
+                          );
+                        }
                       },
                     ),
                   ],

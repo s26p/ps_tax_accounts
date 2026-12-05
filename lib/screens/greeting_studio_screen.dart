@@ -69,6 +69,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   PosterAspectMode _aspectMode = PosterAspectMode.square1x1;
 
   String _activeCategoryFilter = 'Today';
+  String _artworkCategoryFilter = 'All';
   String _selectedArtworkOverride = '';
   Uint8List? _customBackgroundBytes;
 
@@ -1310,6 +1311,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               showAddress: _showAddress,
               showWebsite: _showWebsite,
               fontScale: _posterFontScale,
+              language: _language,
             ),
           );
           if (constraints.maxWidth < 360) {
@@ -1762,75 +1764,226 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           ],
         ),
         const SizedBox(height: 6),
-        SizedBox(
-          height: 84,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: PosterAssets.gallery.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (ctx, i) {
-              final item = PosterAssets.gallery[i];
-              final label = item['label']!;
-              final asset = item['asset']!;
-              final previewAsset = asset.isEmpty ? _currentEvent.backgroundAsset : asset;
-              final selected = _selectedArtworkOverride == asset;
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _selectedArtworkOverride = asset;
-                    _customBackgroundBytes = null;
-                  });
-                },
-                child: Container(
-                  width: 76,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: selected ? obsidian : slateBorder,
-                      width: selected ? 2.4 : 1,
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final cat in const [
+                'All',
+                'Festivals',
+                'National',
+                'Tax & Biz',
+                'Nature & Sci',
+                'Health & Peace',
+                'Tributes',
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(
+                      cat,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: _artworkCategoryFilter == cat
+                            ? Colors.white
+                            : obsidian,
+                      ),
                     ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Image.asset(previewAsset, fit: BoxFit.cover),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.8),
-                              ],
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 4,
-                          right: 4,
-                          bottom: 4,
-                          child: Text(
-                            label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 8.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    selected: _artworkCategoryFilter == cat,
+                    selectedColor: obsidian,
+                    backgroundColor: slateBg,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (sel) {
+                      if (sel) setState(() => _artworkCategoryFilter = cat);
+                    },
                   ),
                 ),
-              );
-            },
+            ],
           ),
+        ),
+        const SizedBox(height: 8),
+        Builder(
+          builder: (context) {
+            final filteredGallery = PosterAssets.gallery.where((item) {
+              if (_artworkCategoryFilter == 'All') return true;
+              final label = (item['label'] ?? '').toLowerCase();
+              final asset = (item['asset'] ?? '').toLowerCase();
+              if (asset.isEmpty) return true;
+              return switch (_artworkCategoryFilter) {
+                'Festivals' => label.contains('festiv') ||
+                    label.contains('diwali') ||
+                    label.contains('deepavali') ||
+                    label.contains('pongal') ||
+                    label.contains('christmas') ||
+                    label.contains('ramzan') ||
+                    label.contains('eid') ||
+                    label.contains('navaratri') ||
+                    label.contains('ayudha') ||
+                    label.contains('vinayagar') ||
+                    label.contains('karthigai') ||
+                    label.contains('new year') ||
+                    label.contains('birthday') ||
+                    label.contains('family') ||
+                    label.contains('childrens') ||
+                    label.contains('mandala'),
+                'National' => label.contains('republic') ||
+                    label.contains('patriotic') ||
+                    label.contains('army') ||
+                    label.contains('navy') ||
+                    label.contains('bsf') ||
+                    label.contains('armed') ||
+                    label.contains('voters') ||
+                    label.contains('constitution') ||
+                    label.contains('goa') ||
+                    label.contains('vijay') ||
+                    label.contains('freedom') ||
+                    label.contains('national') ||
+                    label.contains('nri') ||
+                    label.contains('hindi') ||
+                    label.contains('heritage'),
+                'Tax & Biz' => label.contains('tax') ||
+                    label.contains('corporate') ||
+                    label.contains('black friday') ||
+                    label.contains('consumer') ||
+                    label.contains('transport') ||
+                    label.contains('aviation') ||
+                    label.contains('computer') ||
+                    label.contains('television'),
+                'Nature & Sci' => label.contains('nature') ||
+                    label.contains('wildlife') ||
+                    label.contains('soil') ||
+                    label.contains('energy') ||
+                    label.contains('pollution') ||
+                    label.contains('winter') ||
+                    label.contains('mars') ||
+                    label.contains('ramanujan') ||
+                    label.contains('bose') ||
+                    label.contains('education') ||
+                    label.contains('teachers') ||
+                    label.contains('milk') ||
+                    label.contains('farmers'),
+                'Health & Peace' => label.contains('health') ||
+                    label.contains('copd') ||
+                    label.contains('yoga') ||
+                    label.contains('aids') ||
+                    label.contains('human rights') ||
+                    label.contains('peace') ||
+                    label.contains('disabilities') ||
+                    label.contains('volunteer') ||
+                    label.contains('minorities') ||
+                    label.contains('anti-corruption') ||
+                    label.contains('braille') ||
+                    label.contains('unicef') ||
+                    label.contains('violence'),
+                'Tributes' => label.contains('bharathiyar') ||
+                    label.contains('ambedkar') ||
+                    label.contains('thiruvalluvar') ||
+                    label.contains('vivekananda') ||
+                    label.contains('netaji') ||
+                    label.contains('patel') ||
+                    label.contains('vajpayee') ||
+                    label.contains('shastri') ||
+                    label.contains('martyrs') ||
+                    label.contains('lajpat') ||
+                    label.contains('phule') ||
+                    label.contains('tata') ||
+                    label.contains('maratha') ||
+                    label.contains('bhopal') ||
+                    label.contains('mumbai') ||
+                    label.contains('veer baal') ||
+                    label.contains('inc'),
+                _ => true,
+              };
+            }).toList();
+
+            return SizedBox(
+              height: 92,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: filteredGallery.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (ctx, i) {
+                  final item = filteredGallery[i];
+                  final label = item['label']!;
+                  final asset = item['asset']!;
+                  final previewAsset =
+                      asset.isEmpty ? _currentEvent.backgroundAsset : asset;
+                  final selected = _selectedArtworkOverride == asset;
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _selectedArtworkOverride = asset;
+                        _customBackgroundBytes = null;
+                      });
+                    },
+                    child: Container(
+                      width: 80,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: selected ? warmGold : slateBorder,
+                          width: selected ? 2.4 : 1,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.asset(previewAsset, fit: BoxFit.cover),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    Colors.black.withValues(alpha: 0.82),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (selected)
+                              const Positioned(
+                                top: 4,
+                                right: 4,
+                                child: CircleAvatar(
+                                  radius: 8,
+                                  backgroundColor: warmGold,
+                                  child: Icon(
+                                    Icons.check_rounded,
+                                    size: 11,
+                                    color: obsidian,
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              left: 4,
+                              right: 4,
+                              bottom: 4,
+                              child: Text(
+                                label,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            );
+          },
         ),
       ],
     );
@@ -1946,6 +2099,35 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.add_rounded, size: 14, color: obsidian),
+              label: const Text('+ GST & Tax Filing Help', style: TextStyle(fontSize: 10.5)),
+              onPressed: () {
+                setState(() {
+                  _customMessageController.text = _language == GreetingLanguage.tamil
+                      ? '${_customMessageController.text.trim()} ஜிஎஸ்டி & வருமான வரி சேவைகளுக்கு தொடர்பு கொள்ளவும்.'
+                      : '${_customMessageController.text.trim()} Reach out for seamless GST & Income Tax advisory.';
+                });
+              },
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.business_rounded, size: 14, color: obsidian),
+              label: const Text('+ Warm Regards CTA', style: TextStyle(fontSize: 10.5)),
+              onPressed: () {
+                setState(() {
+                  _customMessageController.text = _language == GreetingLanguage.tamil
+                      ? '${_customMessageController.text.trim()} — அன்புடன் ${_brandProfile.businessName}.'
+                      : '${_customMessageController.text.trim()} — Warm regards, ${_brandProfile.businessName}.';
+                });
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(

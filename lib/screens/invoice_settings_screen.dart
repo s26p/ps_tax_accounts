@@ -108,7 +108,7 @@ class _InvoiceSettingsScreenState
     try {
       final number =
           await DatabaseHelper.instance
-              .getNextInvoiceNumber();
+              .peekNextInvoiceNumber();
 
       if (!mounted) return;
 

@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
+import 'item_catalog_screen.dart';
 
 class CreateInvoiceScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -11,11 +13,13 @@ class CreateInvoiceScreen extends StatefulWidget {
   // If invoice is null -> CREATE mode
   // If invoice is not null -> EDIT mode
   final Map<String, dynamic>? invoice;
+  final String initialDocType;
 
   const CreateInvoiceScreen({
     super.key,
     required this.customer,
     this.invoice,
+    this.initialDocType = 'INVOICE',
   });
 
   @override
@@ -51,10 +55,22 @@ class _CreateInvoiceScreenState
   List<Map<String, String>> availableServices = [];
   final preparedByController = TextEditingController();
   final TextEditingController invoiceNumberController = TextEditingController();
+  final TextEditingController discountController = TextEditingController(text: '0');
+  final TextEditingController instantPaidController = TextEditingController();
+  final TextEditingController notesController = TextEditingController();
   DateTime selectedInvoiceDate = DateTime.now();
+  DateTime selectedDueDate = DateTime.now().add(const Duration(days: 15));
+  String docType = 'INVOICE'; // INVOICE | QUOTATION | PROFORMA
+  bool discountIsPercent = true;
+  bool autoRoundOff = false;
+  bool markPaidFull = false;
+  String instantPaymentMode = 'UPI';
   bool isLoadingNextNumber = false;
 
   double subtotal = 0;
+  double discountAmount = 0;
+  double discountPercent = 0;
+  double roundOffAmount = 0;
   double cgst = 0;
   double sgst = 0;
   double igst = 0;
@@ -106,15 +122,34 @@ class _CreateInvoiceScreenState
     if (isEditMode) {
       // EDIT MODE:
       // Always use GST values and invoice number saved in this invoice.
+      docType = (widget.invoice?['doc_type'] ?? 'INVOICE').toString().toUpperCase();
+      if (docType.isEmpty) docType = 'INVOICE';
       invoiceNumberController.text = existingInvoiceNumber;
       final rawDate = widget.invoice?['invoice_date']?.toString();
       if (rawDate != null && rawDate.isNotEmpty) {
         selectedInvoiceDate = DateTime.tryParse(rawDate) ?? DateTime.now();
       }
+      final rawDue = widget.invoice?['due_date']?.toString();
+      if (rawDue != null && rawDue.isNotEmpty) {
+        selectedDueDate = DateTime.tryParse(rawDue) ??
+            selectedInvoiceDate.add(const Duration(days: 15));
+      }
+      final savedDiscPct = (widget.invoice?['discount_percent'] as num?)?.toDouble() ?? 0.0;
+      final savedDiscAmt = (widget.invoice?['discount_amount'] as num?)?.toDouble() ?? 0.0;
+      if (savedDiscPct > 0) {
+        discountIsPercent = true;
+        discountController.text = formatGst(savedDiscPct);
+      } else if (savedDiscAmt > 0) {
+        discountIsPercent = false;
+        discountController.text = formatGst(savedDiscAmt);
+      }
+      autoRoundOff = ((widget.invoice?['round_off'] as num?)?.toDouble() ?? 0.0).abs() > 0.001;
+      notesController.text = (widget.invoice?['notes'] ?? '').toString();
       loadExistingInvoice();
     } else {
       // CREATE MODE:
       // Add one service item, load Invoice Settings and pre-fill auto invoice number.
+      docType = widget.initialDocType.toUpperCase();
       _initAutoInvoiceNumber();
       addServiceItem();
       loadDefaultInvoiceSettings();
@@ -125,7 +160,7 @@ class _CreateInvoiceScreenState
     if (invoiceNumberController.text.trim().isNotEmpty && !force) return;
     setState(() => isLoadingNextNumber = true);
     try {
-      final autoNum = await DatabaseHelper.instance.peekNextInvoiceNumber();
+      final autoNum = await DatabaseHelper.instance.peekNextVoucherNumber(docType);
       if (mounted) {
         setState(() {
           invoiceNumberController.text = autoNum;
@@ -135,6 +170,52 @@ class _CreateInvoiceScreenState
     } catch (_) {
       if (mounted) setState(() => isLoadingNextNumber = false);
     }
+  }
+
+  Future<void> _pickDueDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: selectedDueDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      helpText: 'Select Payment Due Date',
+    );
+    if (picked != null && mounted) {
+      setState(() => selectedDueDate = picked);
+    }
+  }
+
+  Future<void> _pickFromCatalog() async {
+    final selected = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ItemCatalogScreen(selectionMode: true),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final name = (selected['name'] ?? '').toString();
+    final sac = (selected['hsn_sac'] ?? '998233').toString();
+    final rateVal = (selected['rate'] as num?)?.toDouble() ?? 0.0;
+    final gstVal = (selected['gst_percent'] as num?)?.toDouble() ?? defaultGst;
+
+    // Fill the first empty row if only 1 empty row exists; else add new row
+    if (serviceItems.length == 1 &&
+        (serviceItems.first['service']?.text.trim().isEmpty ?? true)) {
+      serviceItems.first['service']!.text = name;
+      serviceItems.first['sac_code']!.text = sac;
+      if (rateVal > 0) serviceItems.first['rate']!.text = formatGst(rateVal);
+    } else {
+      addServiceItem(
+        service: name,
+        sacCode: sac,
+        quantity: '1',
+        rate: rateVal > 0 ? formatGst(rateVal) : '',
+      );
+    }
+    if (gstType != 'WITHOUT_GST' && gstVal >= 0) {
+      gstController.text = formatGst(gstVal);
+    }
+    calculateTotal();
   }
 
   Future<void> _pickInvoiceDate() async {
@@ -191,13 +272,20 @@ class _CreateInvoiceScreenState
       // DEFAULT GST TYPE & SMART INTERSTATE DETECTION
       // -------------------------------------------------
 
+      final String homeGstin =
+          (prefs.getString('business_gstin') ?? '').trim().toUpperCase();
+      final String homeStateCode = homeGstin.length >= 2 &&
+              RegExp(r'^\d{2}$').hasMatch(homeGstin.substring(0, 2))
+          ? homeGstin.substring(0, 2)
+          : '33';
+
       final String custGstin =
           (widget.customer['gstin'] ?? '').toString().trim().toUpperCase();
 
       if (custGstin.length >= 2) {
         final custStateCode = custGstin.substring(0, 2);
-        // Tamil Nadu GST code is 33. If from another state, auto-switch to INTERSTATE (IGST)
-        if (custStateCode != '33' && custStateCode != '00') {
+        // Compare against business home state code (defaults to Tamil Nadu 33)
+        if (custStateCode != homeStateCode && custStateCode != '00') {
           gstType = 'INTERSTATE';
         } else if (savedGstType == 'WITHOUT_GST') {
           gstType = 'WITHOUT_GST';
@@ -320,6 +408,9 @@ class _CreateInvoiceScreenState
   void dispose() {
     invoiceNumberController.dispose();
     preparedByController.dispose();
+    discountController.dispose();
+    instantPaidController.dispose();
+    notesController.dispose();
     for (final item in serviceItems) {
       item['service']?.dispose();
       item['quantity']?.dispose();
@@ -375,6 +466,7 @@ class _CreateInvoiceScreenState
     final item = serviceItems[index];
 
     item['service']?.dispose();
+    item['sac_code']?.dispose();
     item['quantity']?.dispose();
     item['rate']?.dispose();
 
@@ -656,72 +748,82 @@ class _CreateInvoiceScreenState
     double calculatedSubtotal = 0;
 
     for (final item in serviceItems) {
-      calculatedSubtotal +=
-          getServiceAmount(item);
+      calculatedSubtotal += getServiceAmount(item);
     }
 
+    final rawDisc = double.tryParse(discountController.text.trim()) ?? 0.0;
+    double calcDiscAmt = 0.0;
+    double calcDiscPct = 0.0;
+    if (rawDisc > 0 && calculatedSubtotal > 0) {
+      if (discountIsPercent) {
+        calcDiscPct = rawDisc.clamp(0.0, 100.0);
+        calcDiscAmt = calculatedSubtotal * calcDiscPct / 100.0;
+      } else {
+        calcDiscAmt = rawDisc.clamp(0.0, calculatedSubtotal);
+        calcDiscPct = (calcDiscAmt / calculatedSubtotal) * 100.0;
+      }
+    }
+    final taxableBase =
+        (calculatedSubtotal - calcDiscAmt).clamp(0.0, double.infinity);
+
     final gstPercent =
-        double.tryParse(
-              gstController.text.trim(),
-            ) ??
-            0;
+        double.tryParse(gstController.text.trim()) ?? 0;
 
     if (gstType == 'WITHOUT_GST') {
+      final rawTotal = taxableBase;
+      final finalTotal = autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
+      final rOff = finalTotal - rawTotal;
       if (!mounted) return;
 
       setState(() {
         subtotal = calculatedSubtotal;
+        discountAmount = calcDiscAmt;
+        discountPercent = calcDiscPct;
+        roundOffAmount = rOff;
         cgst = 0;
         sgst = 0;
         igst = 0;
         gstAmount = 0;
-        total = calculatedSubtotal;
+        total = finalTotal;
+        if (markPaidFull) {
+          instantPaidController.text = finalTotal.toStringAsFixed(2);
+        }
       });
-
       return;
     }
 
-    final calculatedGst =
-        calculatedSubtotal *
-            gstPercent /
-            100;
+    final calculatedGst = taxableBase * gstPercent / 100.0;
 
     double calculatedCgst = 0;
     double calculatedSgst = 0;
     double calculatedIgst = 0;
 
     if (gstType == 'LOCAL') {
-      calculatedCgst =
-          calculatedGst / 2;
-
-      calculatedSgst =
-          calculatedGst / 2;
+      calculatedCgst = calculatedGst / 2;
+      calculatedSgst = calculatedGst / 2;
     } else if (gstType == 'INTERSTATE') {
-      calculatedIgst =
-          calculatedGst;
+      calculatedIgst = calculatedGst;
     }
+
+    final rawTotal = taxableBase + calculatedGst;
+    final finalTotal = autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
+    final rOff = finalTotal - rawTotal;
 
     if (!mounted) return;
 
     setState(() {
-      subtotal =
-          calculatedSubtotal;
-
-      gstAmount =
-          calculatedGst;
-
-      cgst =
-          calculatedCgst;
-
-      sgst =
-          calculatedSgst;
-
-      igst =
-          calculatedIgst;
-
-      total =
-          calculatedSubtotal +
-              calculatedGst;
+      subtotal = calculatedSubtotal;
+      discountAmount = calcDiscAmt;
+      discountPercent = calcDiscPct;
+      roundOffAmount = rOff;
+      gstAmount = calculatedGst;
+      cgst = calculatedCgst;
+      sgst = calculatedSgst;
+      igst = calculatedIgst;
+      total = finalTotal;
+      if (markPaidFull) {
+        instantPaidController.text = finalTotal.toStringAsFixed(2);
+      }
     });
   }
 
@@ -857,7 +959,9 @@ class _CreateInvoiceScreenState
 
       String invoiceNumber = invoiceNumberController.text.trim();
       if (invoiceNumber.isEmpty) {
-        invoiceNumber = await DatabaseHelper.instance.getNextInvoiceNumber();
+        invoiceNumber = docType == 'INVOICE'
+            ? await DatabaseHelper.instance.getNextInvoiceNumber()
+            : await DatabaseHelper.instance.peekNextVoucherNumber(docType);
       } else {
         final isDuplicate = await DatabaseHelper.instance.isInvoiceNumberExists(
           invoiceNumber,
@@ -866,13 +970,15 @@ class _CreateInvoiceScreenState
         );
         if (isDuplicate) {
           showMessage(
-            'Invoice number "$invoiceNumber" already exists! Please use a unique number.',
+            'Document number "$invoiceNumber" already exists! Please use a unique number.',
             Colors.red,
           );
           if (mounted) setState(() => isSaving = false);
           return;
         }
-        await DatabaseHelper.instance.syncInvoiceSequence(invoiceNumber);
+        if (docType == 'INVOICE') {
+          await DatabaseHelper.instance.syncInvoiceSequence(invoiceNumber);
+        }
       }
 
       // ---------------------------------------------------
@@ -880,6 +986,7 @@ class _CreateInvoiceScreenState
       // ---------------------------------------------------
 
       final invoiceDate = selectedInvoiceDate.toIso8601String();
+      final dueDate = selectedDueDate.toIso8601String().split('T').first;
 
       // ---------------------------------------------------
       // PREPARE DATABASE ITEMS
@@ -1027,6 +1134,13 @@ class _CreateInvoiceScreenState
         'total':
             total,
 
+        'doc_type': docType,
+        'discount_amount': discountAmount,
+        'discount_percent': discountPercent,
+        'round_off': roundOffAmount,
+        'due_date': dueDate,
+        'notes': notesController.text.trim(),
+
         // Dynamic payment status check
         'payment_status': isEditMode
             ? (() {
@@ -1125,6 +1239,20 @@ class _CreateInvoiceScreenState
         invoice: invoiceData,
         items: items,
       );
+
+      if (docType == 'INVOICE') {
+        final instantPaid =
+            double.tryParse(instantPaidController.text.trim()) ?? 0.0;
+        if (instantPaid > 0) {
+          await DatabaseHelper.instance.recordInvoicePayment(
+            invoiceId: invoiceId,
+            amount: instantPaid > total ? total : instantPaid,
+            paymentMode: instantPaymentMode,
+            notes: 'Received at billing',
+            paymentDate: selectedInvoiceDate,
+          );
+        }
+      }
 
       FirestoreSyncService.instance.triggerBackgroundSync();
 
@@ -1320,7 +1448,7 @@ class _CreateInvoiceScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Invoice Numbering & Date',
+                      'Voucher Type, Number & Date',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -1328,7 +1456,7 @@ class _CreateInvoiceScreenState
                       ),
                     ),
                     Text(
-                      'MNC custom prefix & sequential auto-generation',
+                      'Tax Invoice, Quotation / Estimate or Proforma',
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                     ),
                   ],
@@ -1336,6 +1464,48 @@ class _CreateInvoiceScreenState
               ),
             ],
           ),
+          if (!isEditMode) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                for (final v in const [
+                  ('INVOICE', 'Tax Invoice'),
+                  ('QUOTATION', 'Quotation / Est.'),
+                  ('PROFORMA', 'Proforma'),
+                ])
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: v.$1 == 'PROFORMA' ? 0 : 6),
+                      child: ChoiceChip(
+                        label: SizedBox(
+                          width: double.infinity,
+                          child: Text(
+                            v.$2,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: docType == v.$1
+                                  ? Colors.white
+                                  : darkBlack,
+                            ),
+                          ),
+                        ),
+                        selected: docType == v.$1,
+                        selectedColor: darkBlack,
+                        backgroundColor: const Color(0xFFF8FAFC),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) {
+                          setState(() => docType = v.$1);
+                          _initAutoInvoiceNumber(force: true);
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
 
           // INVOICE NUMBER INPUT
@@ -2309,8 +2479,16 @@ class _CreateInvoiceScreenState
           children: [
             Text(
               isEditMode
-                  ? 'Edit Invoice'
-                  : 'Create Invoice',
+                  ? (docType == 'QUOTATION'
+                      ? 'Edit Quotation'
+                      : docType == 'PROFORMA'
+                          ? 'Edit Proforma'
+                          : 'Edit Invoice')
+                  : (docType == 'QUOTATION'
+                      ? 'New Quotation'
+                      : docType == 'PROFORMA'
+                          ? 'New Proforma'
+                          : 'Create Tax Invoice'),
               style:
                   const TextStyle(
                 fontSize: 20,
@@ -2407,27 +2585,40 @@ class _CreateInvoiceScreenState
                       ),
 
                       ElevatedButton.icon(
-                        onPressed: isSaving ? null : showServicePicker,
+                        onPressed: isSaving ? null : _pickFromCatalog,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
-                            side: const BorderSide(
-                              color: Color(0xFF334155),
-                              width: 0.8,
-                            ),
                           ),
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                           elevation: 1,
                         ),
-                        icon: const Icon(Icons.list_alt_rounded, size: 16, color: Colors.white),
+                        icon: const Icon(Icons.inventory_2_outlined, size: 15, color: Colors.white),
                         label: const Text(
-                          'Pick Service',
+                          'Catalog',
                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
+                      OutlinedButton.icon(
+                        onPressed: isSaving ? null : showServicePicker,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0F172A),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        ),
+                        icon: const Icon(Icons.list_alt_rounded, size: 15),
+                        label: const Text(
+                          'Quick',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       OutlinedButton.icon(
                         onPressed:
                             isSaving
@@ -2660,10 +2851,57 @@ class _CreateInvoiceScreenState
                           'Taxable Amount',
                           '₹ ${subtotal.toStringAsFixed(2)}',
                         ),
-
-                        const SizedBox(
-                          height: 14,
+                        const SizedBox(height: 10),
+                        // Vyapar Discount + Auto Round-off Controls
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: discountController,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: InputDecoration(
+                                  labelText: discountIsPercent ? 'Discount (%)' : 'Discount (₹)',
+                                  isDense: true,
+                                  suffixIcon: TextButton(
+                                    onPressed: () {
+                                      setState(() => discountIsPercent = !discountIsPercent);
+                                      calculateTotal();
+                                    },
+                                    child: Text(
+                                      discountIsPercent ? '%' : '₹',
+                                      style: const TextStyle(fontWeight: FontWeight.w900),
+                                    ),
+                                  ),
+                                ),
+                                onChanged: (_) => calculateTotal(),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            FilterChip(
+                              label: const Text('Round Off', style: TextStyle(fontSize: 11.5)),
+                              selected: autoRoundOff,
+                              onSelected: (v) {
+                                setState(() => autoRoundOff = v);
+                                calculateTotal();
+                              },
+                            ),
+                          ],
                         ),
+                        if (discountAmount > 0.001) ...[
+                          const SizedBox(height: 8),
+                          amountRow(
+                            'Discount (${discountPercent.toStringAsFixed(1)}%)',
+                            '- ₹ ${discountAmount.toStringAsFixed(2)}',
+                          ),
+                        ],
+                        if (roundOffAmount.abs() > 0.001) ...[
+                          const SizedBox(height: 6),
+                          amountRow(
+                            'Round Off',
+                            '${roundOffAmount >= 0 ? '+' : ''}₹ ${roundOffAmount.toStringAsFixed(2)}',
+                          ),
+                        ],
+                        const SizedBox(height: 12),
 
                         if (gstType ==
                             'LOCAL') ...[
@@ -2845,7 +3083,140 @@ class _CreateInvoiceScreenState
                     ),
                   ),
 
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+
+                  // Due Date + Instant Settlement (Vyapar Counter Billing)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.event_available_rounded,
+                                size: 18, color: AppColors.obsidian),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Due / Validity Date: ${selectedDueDate.day.toString().padLeft(2, '0')}-${selectedDueDate.month.toString().padLeft(2, '0')}-${selectedDueDate.year}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: isSaving ? null : _pickDueDate,
+                              child: const Text('Change'),
+                            ),
+                          ],
+                        ),
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            for (final d in const [
+                              (0, 'Due Today'),
+                              (7, 'Net 7d'),
+                              (15, 'Net 15d'),
+                              (30, 'Net 30d'),
+                            ])
+                              ActionChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(d.$2, style: const TextStyle(fontSize: 10.5)),
+                                onPressed: () => setState(() {
+                                  selectedDueDate = selectedInvoiceDate.add(Duration(days: d.$1));
+                                }),
+                              ),
+                          ],
+                        ),
+                        if (!isEditMode && docType == 'INVOICE') ...[
+                          const Divider(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Payment Received Now (Counter Bill)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                  color: AppColors.obsidian,
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  const Text('Full Paid', style: TextStyle(fontSize: 11.5)),
+                                  Checkbox(
+                                    value: markPaidFull,
+                                    onChanged: (v) {
+                                      setState(() {
+                                        markPaidFull = v ?? false;
+                                        if (markPaidFull) {
+                                          instantPaidController.text = total.toStringAsFixed(2);
+                                        } else {
+                                          instantPaidController.clear();
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: TextField(
+                                  controller: instantPaidController,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(decimal: true),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Received Amount (₹)',
+                                    prefixText: '₹ ',
+                                    isDense: true,
+                                  ),
+                                  onChanged: (_) => setState(() => markPaidFull = false),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 2,
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: instantPaymentMode,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Mode',
+                                    isDense: true,
+                                  ),
+                                  items: const ['UPI', 'Cash', 'Bank Transfer', 'Card']
+                                      .map((m) => DropdownMenuItem(value: m, child: Text(m, style: TextStyle(fontSize: 12))))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) setState(() => instantPaymentMode = v);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: notesController,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            labelText: 'Remarks / Delivery Note (Optional)',
+                            isDense: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
 
                   Container(
                     padding: const EdgeInsets.symmetric(

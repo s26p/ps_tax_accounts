@@ -163,6 +163,7 @@ class GreetingPosterCanvas extends StatelessWidget {
   final bool showWebsite;
   final double width;
   final double fontScale;
+  final GreetingLanguage language;
 
   static const String logoAsset = 'assets/images/ps_tax_consultancy_logo.png';
 
@@ -191,6 +192,7 @@ class GreetingPosterCanvas extends StatelessWidget {
     this.showWebsite = true,
     this.width = 360,
     this.fontScale = 1.0,
+    this.language = GreetingLanguage.english,
   });
 
   String _formatPosterDate(DateTime d) {
@@ -215,12 +217,33 @@ class GreetingPosterCanvas extends StatelessWidget {
   double get _splitArtworkHeight {
     switch (aspectMode) {
       case PosterAspectMode.square1x1:
-        return showTextOverlay ? 214 : 284;
+        return showTextOverlay ? 236 : 300;
       case PosterAspectMode.portrait4x5:
-        return showTextOverlay ? 272 : 362;
+        return showTextOverlay ? 292 : 378;
       case PosterAspectMode.story9x16:
-        return showTextOverlay ? 356 : 472;
+        return showTextOverlay ? 380 : 490;
     }
+  }
+
+  Alignment get _artworkAlignment {
+    final asset = _effectiveArtworkAsset.toLowerCase();
+    final isPortrait = event.category == 'Tribute' ||
+        asset.contains('bharathiyar') ||
+        asset.contains('ambedkar') ||
+        asset.contains('vivekananda') ||
+        asset.contains('netaji') ||
+        asset.contains('thiruvalluvar') ||
+        asset.contains('shastri') ||
+        asset.contains('patel') ||
+        asset.contains('vajpayee') ||
+        asset.contains('ramanujan') ||
+        asset.contains('lajpat') ||
+        asset.contains('martyrs') ||
+        asset.contains('phule') ||
+        asset.contains('sardar') ||
+        asset.contains('tata') ||
+        asset.contains('girl_child');
+    return isPortrait ? const Alignment(0, -0.35) : Alignment.center;
   }
 
   String get _effectiveArtworkAsset {
@@ -241,7 +264,7 @@ class GreetingPosterCanvas extends StatelessWidget {
     return Image.asset(
       _effectiveArtworkAsset,
       fit: BoxFit.cover,
-      alignment: Alignment.center,
+      alignment: _artworkAlignment,
       errorBuilder: (_, _, _) => Container(
         color: const Color(0xFF1E293B),
         alignment: Alignment.center,
@@ -815,7 +838,11 @@ class GreetingPosterCanvas extends StatelessWidget {
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(
-                    'Warm wishes to ${recipientName.trim()}',
+                    language == GreetingLanguage.tamil
+                        ? '${recipientName.trim()} அவர்களுக்கு நல்வாழ்த்துகள்'
+                        : (language == GreetingLanguage.bilingual
+                            ? 'Warm wishes • ${recipientName.trim()}'
+                            : 'Warm wishes to ${recipientName.trim()}'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -938,7 +965,11 @@ class GreetingPosterCanvas extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  brandProfile.displayDesignation,
+                  language == GreetingLanguage.tamil &&
+                          brandProfile.displayDesignation ==
+                              'Income Tax, GST & Accounting Advisory'
+                      ? 'வருமான வரி & ஜிஎஸ்டி ஆலோசனை'
+                      : brandProfile.displayDesignation,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

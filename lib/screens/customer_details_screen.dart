@@ -77,11 +77,16 @@ class _CustomerDetailsScreenState
         _customerInvoices =
             await DatabaseHelper.instance.getCustomerInvoices(customerId);
       }
-    } catch (_) {
+    } catch (e) {
       totalInvoiced = 0.0;
       totalPaid = 0.0;
       outstanding = 0.0;
       _customerInvoices = [];
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to load payment summary: $e')),
+        );
+      }
     }
 
     if (!mounted) return;
@@ -290,7 +295,7 @@ class _CustomerDetailsScreenState
       MaterialPageRoute(
         builder: (context) =>
             AddPaymentScreen(
-          customer: widget.customer,
+          customer: _customerData,
         ),
       ),
     );
@@ -310,7 +315,7 @@ class _CustomerDetailsScreenState
       MaterialPageRoute(
         builder: (context) =>
             PaymentHistoryScreen(
-          customer: widget.customer,
+          customer: _customerData,
         ),
       ),
     );
@@ -749,40 +754,47 @@ class _CustomerDetailsScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: const Icon(
-                      Icons.receipt_long_rounded,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Invoices (${_customerInvoices.length})',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(13),
                       ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        'Billing history for this client',
-                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      child: const Icon(
+                        Icons.receipt_long_rounded,
+                        color: Color(0xFF0F172A),
                       ),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Invoices (${_customerInvoices.length})',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          const Text(
+                            'Billing history for this client',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0F172A),

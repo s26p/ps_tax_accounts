@@ -8,7 +8,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'firebase_options.dart';
 import 'screens/login_screen.dart';
-import 'screens/home_screen.dart';
+import 'screens/main_shell_screen.dart';
 import 'services/notification_service.dart';
 import 'services/firestore_sync_service.dart';
 import 'theme/app_theme.dart';
@@ -85,7 +85,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                 }
                 if (snapshot.data == true) {
                   return const AppLockGate(
-                    child: HomeScreen(),
+                    child: MainShellScreen(),
                   );
                 }
                 return const LoginScreen(isFirebaseAvailable: false);
@@ -155,7 +155,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                                     context,
                                     MaterialPageRoute(
                                       builder: (_) => const AppLockGate(
-                                        child: HomeScreen(),
+                                        child: MainShellScreen(),
                                       ),
                                     ),
                                   );
@@ -183,7 +183,7 @@ class PSTaxAccountsApp extends StatelessWidget {
                     debugPrint('FirestoreSyncService init failed: $e');
                   }
                   return const AppLockGate(
-                    child: HomeScreen(),
+                    child: MainShellScreen(),
                   );
                 }
 

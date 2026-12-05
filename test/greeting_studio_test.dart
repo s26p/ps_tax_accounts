@@ -140,6 +140,25 @@ void main() {
       final indexJan01 = listFromNov25.indexWhere((e) => e.key == '01-01');
       expect(lastIndexNov25, lessThan(indexJan01));
     });
+
+    test('Calendar events have clean complete badges and proper categorization', () {
+      final holocaust = DailyCalendarEvents.getEventsForDate(DateTime(2026, 1, 27))
+          .firstWhere((e) => e.id == 'international_holocaust_reme');
+      expect(holocaust.category, 'Tribute');
+      expect(holocaust.badgeLabel, isNot(endsWith('REMEMB')));
+
+      final zebra = DailyCalendarEvents.getEventsForDate(DateTime(2026, 1, 31))
+          .firstWhere((e) => e.id == 'international_zebra_day_01_3');
+      expect(zebra.category, isNot('Tax & Finance'));
+      expect(zebra.backgroundAsset, PosterAssets.wildlifeNature);
+
+      final all = DailyCalendarEvents.getAllAnnualSpecialDays(year: 2026);
+      for (final entry in all) {
+        final b = entry.value.badgeLabel;
+        expect(b.contains(')') && !b.contains('('), isFalse,
+            reason: 'Unbalanced badge parenthesis in ${entry.value.id}: $b');
+      }
+    });
   });
 
   group('GreetingStudioScreen widget tests', () {

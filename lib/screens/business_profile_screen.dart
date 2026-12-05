@@ -176,6 +176,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       );
 
       final user = FirebaseAuth.instance.currentUser;
+      bool cloudSynced = true;
       if (user != null) {
         final updatedBy = user.email ?? user.phoneNumber ?? user.uid;
         final nowIso = DateTime.now().toIso8601String();
@@ -209,13 +210,18 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             'updated_by': updatedBy,
           }, SetOptions(merge: true));
         } catch (cloudError) {
+          cloudSynced = false;
           debugPrint('Firestore business profile sync notice: $cloudError');
         }
       }
 
       if (!mounted) return;
       setState(() => isSaving = false);
-      _showMessage('Business Profile updated successfully!');
+      _showMessage(
+        cloudSynced
+            ? 'Business Profile updated & synced successfully!'
+            : 'Business Profile saved locally (Cloud sync unavailable right now).',
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => isSaving = false);
@@ -224,6 +230,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   }
 
   void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Row(

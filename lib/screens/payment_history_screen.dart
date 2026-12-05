@@ -175,10 +175,14 @@ class _PaymentHistoryScreenState
     Map<String, dynamic> payment,
   ) async {
     final paymentId =
-        (payment['id'] as num).toInt();
+        (payment['id'] as num?)?.toInt() ??
+        int.tryParse('${payment['id'] ?? ''}') ??
+        0;
 
     final amount =
-        (payment['amount'] as num).toDouble();
+        (payment['amount'] as num?)?.toDouble() ??
+        double.tryParse('${payment['amount'] ?? ''}') ??
+        0.0;
 
     final confirmed = await showDialog<bool>(
       context: context,

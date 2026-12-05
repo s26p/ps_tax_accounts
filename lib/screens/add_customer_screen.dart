@@ -220,7 +220,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     final currentProvider = await GstLookupService.getSavedProvider();
     final currentClientId = await GstLookupService.getSavedClientId();
 
-    if (!mounted) return;
+    if (!mounted) {
+      keyController.dispose();
+      clientIdController.dispose();
+      return;
+    }
 
     if (currentKey != null) keyController.text = currentKey;
     if (currentClientId != null) clientIdController.text = currentClientId;
@@ -460,6 +464,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         );
       },
     );
+    keyController.dispose();
+    clientIdController.dispose();
   }
 
   // ==========================================================
@@ -526,6 +532,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         final customerId = originalId is int
             ? originalId
             : (int.tryParse(originalId?.toString() ?? '') ?? 0);
+
+        if (customerId <= 0) {
+          throw Exception('Invalid customer ID for update.');
+        }
 
         await db.updateCustomer(
           customerId,

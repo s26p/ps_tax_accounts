@@ -94,8 +94,9 @@ class NumberToWords {
   }
 
   static String rupees(double amount) {
-    final rupees = amount.floor();
-    final paise = ((amount - rupees) * 100).round();
+    final totalPaise = (amount * 100).round();
+    final rupees = totalPaise ~/ 100;
+    final paise = totalPaise % 100;
 
     String result =
         'Rupees ${convert(rupees)}';

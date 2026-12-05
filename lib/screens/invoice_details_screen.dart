@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
@@ -34,6 +35,11 @@ class _InvoiceDetailsScreenState
 
   bool isLoadingCustomer = true;
   bool isGeneratingPdf = false;
+
+  String _bizName = 'PS TAX CONSULTANCY';
+  String _bizAddress = 'VV COMPLEX, UDAIYARPALAYAM MAIN ROAD, SENDURAI';
+  String _bizMobile = '7339533148 / 7010309360';
+  String _bizEmail = 'pskumarconsultant@gmail.com';
 
   @override
   void initState() {
@@ -233,31 +239,46 @@ class _InvoiceDetailsScreenState
                                 if (amt <= 0) return;
 
                                 setModalState(() => isSaving = true);
-                                await DatabaseHelper.instance.recordInvoicePayment(
-                                  invoiceId: invId,
-                                  amount: amt,
-                                  paymentMode: paymentMode,
-                                  notes: notesController.text.trim(),
-                                  paymentDate: paymentDate,
-                                );
-                                FirestoreSyncService.instance.triggerBackgroundSync();
+                                try {
+                                  await DatabaseHelper.instance.recordInvoicePayment(
+                                    invoiceId: invId,
+                                    amount: amt,
+                                    paymentMode: paymentMode,
+                                    notes: notesController.text.trim(),
+                                    paymentDate: paymentDate,
+                                  );
+                                  FirestoreSyncService.instance.triggerBackgroundSync();
 
-                                final refreshed = await DatabaseHelper.instance
-                                    .getInvoiceById(invId);
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                if (!mounted) return;
+                                  final refreshed = await DatabaseHelper.instance
+                                      .getInvoiceById(invId);
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  if (!mounted) return;
 
-                                setState(() {
-                                  _updatedInvoice = refreshed;
-                                });
+                                  setState(() {
+                                    _updatedInvoice = refreshed;
+                                  });
 
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully'),
-                                    backgroundColor: Colors.green,
-                                  ),
-                                );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                          'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully'),
+                                      backgroundColor: Colors.green,
+                                    ),
+                                  );
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Unable to record payment: $e'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                  }
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setModalState(() => isSaving = false);
+                                  }
+                                }
                               },
                       ),
                     ),
@@ -269,6 +290,8 @@ class _InvoiceDetailsScreenState
         );
       },
     );
+    amountController.dispose();
+    notesController.dispose();
   }
 
   // =====================================================
@@ -276,6 +299,23 @@ class _InvoiceDetailsScreenState
   // =====================================================
 
   Future<void> loadCustomer() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final bn = (prefs.getString('business_name') ?? '').trim();
+      final ba = (prefs.getString('business_address') ?? '').trim();
+      final bm = (prefs.getString('business_mobile') ??
+              prefs.getString('business_phone') ??
+              '')
+          .trim();
+      final be = (prefs.getString('business_email') ?? '').trim();
+      if (mounted) {
+        if (bn.isNotEmpty) _bizName = bn.toUpperCase();
+        if (ba.isNotEmpty) _bizAddress = ba;
+        if (bm.isNotEmpty) _bizMobile = bm;
+        if (be.isNotEmpty) _bizEmail = be;
+      }
+    } catch (_) {}
+
     final customerId =
         int.tryParse(
               '${widget.invoice['customer_id'] ?? ''}',
@@ -381,7 +421,7 @@ class _InvoiceDetailsScreenState
   // GENERATE PDF
   // =====================================================
 
-  Future<void> generatePdf() async {
+  Future<void> generatePdf({bool thermal = false, bool width58mm = false}) async {
     if (isGeneratingPdf) return;
 
     setState(() {
@@ -389,13 +429,22 @@ class _InvoiceDetailsScreenState
     });
 
     try {
-      final pdf = await createPdf();
-
       final inv = _updatedInvoice ?? widget.invoice;
+      final cust = _resolvedCustomerMap(inv);
+      final pdf = thermal
+          ? await InvoicePdfService.createThermalReceiptPdf(
+              inv,
+              cust,
+              width58mm: width58mm,
+            )
+          : await createPdf();
+
       final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString().trim();
       final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
       final cleanInv = cleanInvNo.isNotEmpty ? cleanInvNo : '0001';
-      final pdfDocumentName = 'PS_TAX_CONSULTANCY - INVOICE NO - $cleanInv';
+      final pdfDocumentName = thermal
+          ? 'PS_TAX_POS_${width58mm ? '58mm' : '80mm'} - $cleanInv'
+          : 'PS_TAX_CONSULTANCY - INVOICE NO - $cleanInv';
 
       await Printing.layoutPdf(
         onLayout: (format) async => pdf,
@@ -418,6 +467,54 @@ class _InvoiceDetailsScreenState
           isGeneratingPdf = false;
         });
       }
+    }
+  }
+
+  Map<String, dynamic> _resolvedCustomerMap(Map<String, dynamic> inv) {
+    Map<String, dynamic> cust =
+        customer != null ? Map<String, dynamic>.from(customer!) : {};
+    if (cust.isEmpty ||
+        ((cust['name'] == null || cust['name'].toString().trim().isEmpty) &&
+            (cust['business_name'] == null ||
+                cust['business_name'].toString().trim().isEmpty))) {
+      cust = {
+        'id': inv['customer_id'],
+        'name': _getCustomerField('name', ['person_name', 'customer_name', 'name']),
+        'business_name': _getCustomerField('business_name', ['business_name', 'customer_business_name']),
+        'mobile': _getCustomerField('mobile', ['customer_mobile', 'mobile']),
+        'email': _getCustomerField('email', ['customer_email', 'email']),
+        'address': _getCustomerField('address', ['customer_address', 'address']),
+        'gstin': _getCustomerField('gstin', ['customer_gstin', 'gstin']),
+        'pan': _getCustomerField('pan', ['customer_pan', 'pan']),
+      };
+    }
+    return cust;
+  }
+
+  Future<void> _convertQuotationToTaxInvoice() async {
+    final inv = _updatedInvoice ?? widget.invoice;
+    final id = (inv['id'] as num?)?.toInt();
+    if (id == null) return;
+    try {
+      final newId = await DatabaseHelper.instance.convertQuotationToInvoice(id);
+      FirestoreSyncService.instance.triggerBackgroundSync();
+      final newInv = await DatabaseHelper.instance.getInvoiceById(newId);
+      if (!mounted || newInv == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Converted cleanly to Tax Invoice ${newInv['invoice_number']}!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => InvoiceDetailsScreen(invoice: newInv)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Convert failed: $e'), backgroundColor: Colors.red),
+      );
     }
   }
 
@@ -598,6 +695,7 @@ class _InvoiceDetailsScreenState
     // =====================================================
 
     final isNoGst =
+        gstType == 'WITHOUT_GST' ||
         gstType == 'NO_GST' ||
         gstType == 'NO GST' ||
         gstType == 'WITHOUT GST';
@@ -704,6 +802,52 @@ class _InvoiceDetailsScreenState
 
                 children: [
 
+                  if ((invoice['doc_type'] ?? 'INVOICE').toString().toUpperCase() != 'INVOICE') ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.request_quote_rounded, color: Color(0xFFB45309)),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${(invoice['doc_type'] ?? 'QUOTATION').toString().toUpperCase()} VOUCHER',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.5,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                                const Text(
+                                  'Convert to official GST Tax Invoice with 1 tap.',
+                                  style: TextStyle(fontSize: 11, color: Color(0xFFB45309)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F172A),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            ),
+                            onPressed: _convertQuotationToTaxInvoice,
+                            child: const Text('Convert', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
                   // =================================================
                   // BUSINESS HEADER
                   // =================================================
@@ -717,47 +861,28 @@ class _InvoiceDetailsScreenState
 
                       child: Column(
                         children: [
-
-                          const Text(
-                            'PS TAX CONSULTANCY',
-                            textAlign:
-                                TextAlign.center,
-
-                            style: TextStyle(
+                          Text(
+                            _bizName,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
                               fontSize: 23,
-                              fontWeight:
-                                  FontWeight.bold,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-
-                          const SizedBox(
-                            height: 8,
+                          const SizedBox(height: 8),
+                          Text(
+                            _bizAddress,
+                            textAlign: TextAlign.center,
                           ),
-
-                          const Text(
-                            'VV COMPLEX, UDAIYARPALAYAM MAIN ROAD, SENDURAI',
-                            textAlign:
-                                TextAlign.center,
+                          const SizedBox(height: 5),
+                          Text(
+                            'Mobile: $_bizMobile',
+                            textAlign: TextAlign.center,
                           ),
-
-                          const SizedBox(
-                            height: 5,
-                          ),
-
-                          const Text(
-                            'Mobile: 7339533148 / 7010309360',
-                            textAlign:
-                                TextAlign.center,
-                          ),
-
-                          const SizedBox(
-                            height: 5,
-                          ),
-
-                          const Text(
-                            'Email: pskumarconsultant@gmail.com',
-                            textAlign:
-                                TextAlign.center,
+                          const SizedBox(height: 5),
+                          Text(
+                            'Email: $_bizEmail',
+                            textAlign: TextAlign.center,
                           ),
                         ],
                       ),
@@ -1104,7 +1229,7 @@ class _InvoiceDetailsScreenState
                       onPressed:
                           isGeneratingPdf
                               ? null
-                              : generatePdf,
+                              : () => generatePdf(thermal: false),
 
                       icon: const Icon(
                         Icons.picture_as_pdf,
@@ -1113,14 +1238,66 @@ class _InvoiceDetailsScreenState
                       label: Text(
                         isGeneratingPdf
                             ? 'Creating PDF...'
-                            : 'Generate PDF',
+                            : 'Generate A4 Tax Invoice PDF',
 
                         style:
                             const TextStyle(
-                          fontSize: 17,
+                          fontSize: 16,
                         ),
                       ),
                     ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F172A),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: isGeneratingPdf
+                                ? null
+                                : () => generatePdf(thermal: true, width58mm: false),
+                            icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                            label: const Text(
+                              'POS 80mm',
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F172A),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: isGeneratingPdf
+                                ? null
+                                : () => generatePdf(thermal: true, width58mm: true),
+                            icon: const Icon(Icons.print_outlined, size: 17),
+                            label: const Text(
+                              'POS 58mm',
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
 
                   const SizedBox(

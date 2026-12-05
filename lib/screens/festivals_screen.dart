@@ -1087,6 +1087,7 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                       layoutMode: _layoutMode,
                       showRecipientBanner: widget.initialCustomer != null,
                       width: 330,
+                      language: _language,
                     ),
                   );
                   return c.maxWidth < 330

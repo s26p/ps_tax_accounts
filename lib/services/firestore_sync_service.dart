@@ -109,16 +109,19 @@ class FirestoreSyncService {
 
   bool _isSyncing = false;
   bool _isInitialized = false;
+  String? _initializedUid;
+  Future<int>? _inFlightQueueSync;
 
   bool get isInitialized => _isInitialized;
 
   /// Starts real-time cloud sync listeners and executes initial pull & push.
   Future<void> initialize() async {
-    if (_isInitialized) {
-      unawaited(syncAll());
+    final currentUid = _auth.currentUser?.uid;
+    if (_isInitialized && _initializedUid == currentUid) {
       return;
     }
     _isInitialized = true;
+    _initializedUid = currentUid;
 
     try {
       // Setup real-time listeners for live multi-user syncing
@@ -136,6 +139,7 @@ class FirestoreSyncService {
     _invoiceSubscription?.cancel();
     _paymentSubscription?.cancel();
     _isInitialized = false;
+    _initializedUid = null;
   }
 
   void _setupRealtimeListeners() {
@@ -236,6 +240,7 @@ class FirestoreSyncService {
 
   /// Fire-and-forget background sync. Call after creating/editing records.
   void triggerBackgroundSync() {
+    if (_isSyncing || _inFlightQueueSync != null) return;
     unawaited(syncPendingQueue());
   }
 
@@ -353,8 +358,31 @@ class FirestoreSyncService {
     await pullFromCloud();
   }
 
-  /// Push all local pending changes from sync_queue to Firestore.
+  /// Push all local pending changes from sync_queue to Firestore (serialized).
   Future<int> syncPendingQueue({
+    int batchLimit = 300,
+    Duration itemTimeout = const Duration(seconds: 5),
+    void Function(String entityType, String label)? onProgress,
+  }) async {
+    if (_inFlightQueueSync != null) {
+      return await _inFlightQueueSync!;
+    }
+    final future = _executeSyncPendingQueue(
+      batchLimit: batchLimit,
+      itemTimeout: itemTimeout,
+      onProgress: onProgress,
+    );
+    _inFlightQueueSync = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightQueueSync, future)) {
+        _inFlightQueueSync = null;
+      }
+    }
+  }
+
+  Future<int> _executeSyncPendingQueue({
     int batchLimit = 300,
     Duration itemTimeout = const Duration(seconds: 5),
     void Function(String entityType, String label)? onProgress,
@@ -550,13 +578,8 @@ class FirestoreSyncService {
     _appendActivityLog(
       'Pulled from Cloud — C:${cloudCounts['customers']} I:${cloudCounts['invoices']} P:${cloudCounts['payments']}',
     );
-    if (pullErrors.isNotEmpty) {
-      throw StateError(
-        'Cloud sync incomplete (${pullErrors.keys.join(', ')}): ${pullErrors.values.first}',
-      );
-    }
 
-    // 4. Pull Company Profile & Bank Details
+    // 4. Pull Company Profile & Bank Details before surfacing non-fatal entity errors
     try {
       final doc = await _firestore
           .collection('pstc_company_profile')
@@ -630,6 +653,12 @@ class FirestoreSyncService {
       }
     } catch (e) {
       debugPrint('Pull business profile notice/timeout: $e');
+    }
+
+    if (pullErrors.isNotEmpty) {
+      throw StateError(
+        'Cloud sync incomplete (${pullErrors.keys.join(', ')}): ${pullErrors.values.first}',
+      );
     }
   }
 

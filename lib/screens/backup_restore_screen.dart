@@ -496,7 +496,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                               Icon(Icons.shield_rounded, color: Colors.white, size: 12),
                               SizedBox(width: 4),
                               Text(
-                                'ENCRYPTED',
+                                'VERIFIED SNAPSHOT',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 9.5,
@@ -537,7 +537,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                 icon: Icons.cloud_upload_rounded,
                 iconColor: const Color(0xFF0F172A),
                 title: 'Create Full Database Backup',
-                subtitle: 'Export an encrypted .pstcbackup file to your device or Google Drive.',
+                subtitle: 'Export a verified .pstcbackup snapshot file to your device or Google Drive.',
                 onTap: _createBackup,
               ),
               _actionTile(

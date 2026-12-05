@@ -3,7 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../widgets/app_lock_gate.dart';
-import 'home_screen.dart';
+import 'main_shell_screen.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 
@@ -124,7 +124,7 @@ class _LoginScreenState extends State<LoginScreen> {
           context,
           MaterialPageRoute(
             builder: (_) => const AppLockGate(
-              child: HomeScreen(),
+              child: MainShellScreen(),
             ),
           ),
         );
@@ -644,7 +644,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               context,
                               MaterialPageRoute(
                                 builder: (_) => const AppLockGate(
-                                  child: HomeScreen(),
+                                  child: MainShellScreen(),
                                 ),
                               ),
                             );

@@ -13,6 +13,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
 
   static Database? _database;
+  static Future<Database>? _databaseOpenFuture;
   static int _placeholderSeq = 0;
   static Future<void> _remoteSyncChain = Future<void>.value();
 
@@ -50,6 +51,7 @@ class DatabaseHelper {
 
   @visibleForTesting
   static Future<void> resetForTesting() async {
+    _databaseOpenFuture = null;
     await _database?.close();
     _database = null;
   }
@@ -65,26 +67,44 @@ class DatabaseHelper {
       return _database!;
     }
 
-    _database = await _initDatabase();
+    if (_databaseOpenFuture != null) {
+      return await _databaseOpenFuture!;
+    }
+
+    final future = _openAndVerifyDatabase();
+    _databaseOpenFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_databaseOpenFuture, future)) {
+        _databaseOpenFuture = null;
+      }
+    }
+  }
+
+  Future<Database> _openAndVerifyDatabase() async {
+    if (_database != null) return _database!;
+
+    final db = await _initDatabase();
 
     try {
       // Repair old / existing invoice_items table.
-      await _repairInvoiceItemsTable(_database!);
+      await _repairInvoiceItemsTable(db);
 
       // Make sure permanent invoice sequence table exists.
-      await _ensureInvoiceSequenceTable(_database!);
+      await _ensureInvoiceSequenceTable(db);
 
       // Install idempotent local cloud-sync metadata and queue.
-      await _ensureCloudSyncSchema(_database!);
+      await _ensureCloudSyncSchema(db);
 
       // Ensure extended business fields (dsc_expiry_date in customers, prepared_by in invoices).
-      await _ensureExtendedBusinessColumns(_database!);
+      await _ensureExtendedBusinessColumns(db);
 
-      return _database!;
+      _database = db;
+      return db;
     } catch (_) {
-      final failedDatabase = _database;
       _database = null;
-      await failedDatabase?.close();
+      await db.close();
       rethrow;
     }
   }
@@ -277,7 +297,10 @@ class DatabaseHelper {
     });
   }
 
-  // Ensure extended business fields exist (dsc_expiry_date, dob in customers; prepared_by in invoices).
+  static const String _realInvoiceFilter =
+      "COALESCE(NULLIF(UPPER(doc_type), ''), 'INVOICE') = 'INVOICE'";
+
+  // Ensure extended business fields & Vyapar/MyBillBook billing tables exist.
   Future<void> _ensureExtendedBusinessColumns(Database db) async {
     try {
       final customerInfo = await db.rawQuery('PRAGMA table_info(customers)');
@@ -299,6 +322,108 @@ class DatabaseHelper {
           .toSet();
       if (!invoiceCols.contains('prepared_by')) {
         await db.execute('ALTER TABLE invoices ADD COLUMN prepared_by TEXT');
+      }
+      if (!invoiceCols.contains('doc_type')) {
+        await db.execute(
+          "ALTER TABLE invoices ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'INVOICE'",
+        );
+      }
+      if (!invoiceCols.contains('discount_amount')) {
+        await db.execute(
+          'ALTER TABLE invoices ADD COLUMN discount_amount REAL NOT NULL DEFAULT 0',
+        );
+      }
+      if (!invoiceCols.contains('discount_percent')) {
+        await db.execute(
+          'ALTER TABLE invoices ADD COLUMN discount_percent REAL NOT NULL DEFAULT 0',
+        );
+      }
+      if (!invoiceCols.contains('round_off')) {
+        await db.execute(
+          'ALTER TABLE invoices ADD COLUMN round_off REAL NOT NULL DEFAULT 0',
+        );
+      }
+      if (!invoiceCols.contains('due_date')) {
+        await db.execute('ALTER TABLE invoices ADD COLUMN due_date TEXT');
+      }
+      if (!invoiceCols.contains('notes')) {
+        await db.execute('ALTER TABLE invoices ADD COLUMN notes TEXT');
+      }
+      if (!invoiceCols.contains('converted_from_id')) {
+        await db.execute('ALTER TABLE invoices ADD COLUMN converted_from_id INTEGER');
+      }
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS expenses (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Office Rent',
+          vendor_name TEXT,
+          amount REAL NOT NULL DEFAULT 0,
+          gst_amount REAL NOT NULL DEFAULT 0,
+          payment_mode TEXT NOT NULL DEFAULT 'Cash',
+          expense_date TEXT NOT NULL,
+          receipt_ref TEXT,
+          notes TEXT,
+          created_at TEXT,
+          updated_at TEXT
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS catalog_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          item_type TEXT NOT NULL DEFAULT 'SERVICE',
+          hsn_sac TEXT NOT NULL DEFAULT '998233',
+          unit TEXT NOT NULL DEFAULT 'Nos',
+          rate REAL NOT NULL DEFAULT 0,
+          gst_percent REAL NOT NULL DEFAULT 18,
+          description TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT,
+          updated_at TEXT
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS invoice_items_meta_guard (
+          id INTEGER PRIMARY KEY
+        )
+      ''');
+      await db.execute('DROP TABLE IF EXISTS invoice_items_meta_guard');
+
+      final existingCatalog = Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM catalog_items'),
+          ) ??
+          0;
+      if (existingCatalog == 0) {
+        final nowIso = DateTime.now().toIso8601String();
+        const defaultCatalog = [
+          ('Income Tax Return (ITR) Filing', 'SERVICE', '998233', 'Filing', 1500.0, 18.0, 'Individual / Business ITR computation and e-filing'),
+          ('GST Monthly Return (GSTR-1 / 3B)', 'SERVICE', '998233', 'Month', 2000.0, 18.0, 'Monthly GST reconciliation and return submission'),
+          ('GST New Registration', 'SERVICE', '998239', 'Filing', 2500.0, 18.0, 'GSTIN application & TRN verification'),
+          ('Tax Audit u/s 44AB', 'SERVICE', '998232', 'Audit', 12000.0, 18.0, 'Statutory tax audit & Form 3CA/3CB-3CD certification'),
+          ('Accounting & Bookkeeping', 'SERVICE', '998231', 'Month', 5000.0, 18.0, 'Monthly ledger, reconciliation & trial balance'),
+          ('TDS Return Filing (24Q/26Q)', 'SERVICE', '998233', 'Quarter', 1500.0, 18.0, 'Quarterly TDS statement & Form 16 generation'),
+          ('Digital Signature Certificate (DSC)', 'SERVICE', '998239', 'Nos', 1800.0, 18.0, 'Class 3 DSC issuance & USB token activation'),
+          ('MSME / Udyam Registration', 'SERVICE', '998311', 'Filing', 1000.0, 18.0, 'Udyam certificate & NIC classification'),
+          ('Company / LLP Incorporation', 'SERVICE', '998239', 'Filing', 15000.0, 18.0, 'SPICe+ / FiLLiP incorporation, PAN, TAN & MOA/AOA'),
+        ];
+        for (final item in defaultCatalog) {
+          await db.insert('catalog_items', {
+            'name': item.$1,
+            'item_type': item.$2,
+            'hsn_sac': item.$3,
+            'unit': item.$4,
+            'rate': item.$5,
+            'gst_percent': item.$6,
+            'description': item.$7,
+            'is_active': 1,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+        }
       }
     } catch (_) {
       // Safe fallback if PRAGMA or columns already altered
@@ -1083,6 +1208,14 @@ class DatabaseHelper {
         } else {
           await txn.insert('payments', paymentData);
         }
+
+        if (localInvoiceId != null && localInvoiceId > 0) {
+          await _recalculateInvoiceFromPayments(
+            txn,
+            localInvoiceId,
+            enqueueSync: false,
+          );
+        }
       });
     });
   }
@@ -1862,21 +1995,17 @@ class DatabaseHelper {
       for (final cust in all) {
         final dobStr = cust['dob']?.toString();
         if (dobStr == null || dobStr.isEmpty) continue;
-        final parts = dobStr.split('-');
-        if (parts.length >= 3) {
-          final m = int.tryParse(parts[1]);
-          final d = int.tryParse(parts[2].substring(0, 2));
-          if (m != null && d != null) {
-            DateTime birthdayThisYear = DateTime(now.year, m, d);
-            if (birthdayThisYear.isBefore(todayDate)) {
-              birthdayThisYear = DateTime(now.year + 1, m, d);
-            }
-            final diff = birthdayThisYear.difference(todayDate).inDays;
-            if (diff >= 0 && diff <= days) {
-              final map = Map<String, dynamic>.from(cust);
-              map['days_until_birthday'] = diff;
-              upcoming.add(map);
-            }
+        final parsedDob = FinancialYear.parseDate(dobStr);
+        if (parsedDob != null) {
+          DateTime birthdayThisYear = DateTime(now.year, parsedDob.month, parsedDob.day);
+          if (birthdayThisYear.isBefore(todayDate)) {
+            birthdayThisYear = DateTime(now.year + 1, parsedDob.month, parsedDob.day);
+          }
+          final diff = birthdayThisYear.difference(todayDate).inDays;
+          if (diff >= 0 && diff <= days) {
+            final map = Map<String, dynamic>.from(cust);
+            map['days_until_birthday'] = diff;
+            upcoming.add(map);
           }
         }
       }
@@ -2385,7 +2514,9 @@ class DatabaseHelper {
   Future<int> getInvoiceCount() async {
     final db = await database;
 
-    final result = await db.rawQuery('SELECT COUNT(*) as count FROM invoices');
+    final result = await db.rawQuery(
+      'SELECT COUNT(*) as count FROM invoices WHERE $_realInvoiceFilter',
+    );
 
     return Sqflite.firstIntValue(result) ?? 0;
   }
@@ -2398,7 +2529,7 @@ class DatabaseHelper {
     final db = await database;
 
     final result = await db.rawQuery(
-      'SELECT SUM(total) as total FROM invoices',
+      'SELECT SUM(total) as total FROM invoices WHERE $_realInvoiceFilter',
     );
 
     if (result.isEmpty || result.first['total'] == null) {
@@ -2441,6 +2572,7 @@ class DatabaseHelper {
         END
       ) as total
       FROM invoices
+      WHERE $_realInvoiceFilter
       ''',
     );
 
@@ -2460,7 +2592,7 @@ class DatabaseHelper {
     final now = DateTime.now();
     final todayStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
     final result = await db.rawQuery(
-      "SELECT SUM(total) as total FROM invoices WHERE invoice_date LIKE ? OR ((invoice_date IS NULL OR TRIM(invoice_date) = '') AND created_at LIKE ?)",
+      "SELECT SUM(total) as total FROM invoices WHERE $_realInvoiceFilter AND (invoice_date LIKE ? OR ((invoice_date IS NULL OR TRIM(invoice_date) = '') AND created_at LIKE ?))",
       ['$todayStr%', '$todayStr%'],
     );
     if (result.isEmpty || result.first['total'] == null) return 0.0;
@@ -2472,7 +2604,7 @@ class DatabaseHelper {
     final now = DateTime.now();
     final monthStr = "${now.year}-${now.month.toString().padLeft(2, '0')}";
     final result = await db.rawQuery(
-      "SELECT SUM(total) as total FROM invoices WHERE invoice_date LIKE ? OR ((invoice_date IS NULL OR TRIM(invoice_date) = '') AND created_at LIKE ?)",
+      "SELECT SUM(total) as total FROM invoices WHERE $_realInvoiceFilter AND (invoice_date LIKE ? OR ((invoice_date IS NULL OR TRIM(invoice_date) = '') AND created_at LIKE ?))",
       ['$monthStr%', '$monthStr%'],
     );
     if (result.isEmpty || result.first['total'] == null) return 0.0;
@@ -2631,7 +2763,7 @@ class DatabaseHelper {
       '''
       SELECT SUM(total) as total
       FROM invoices
-      WHERE customer_id = ?
+      WHERE customer_id = ? AND $_realInvoiceFilter
       ''',
       [customerId],
     );
@@ -2654,7 +2786,7 @@ class DatabaseHelper {
         END
       ) as due
       FROM invoices
-      WHERE customer_id = ?
+      WHERE customer_id = ? AND $_realInvoiceFilter
       ''',
       [customerId],
     );
@@ -2681,7 +2813,7 @@ class DatabaseHelper {
                END
              ), 0) AS outstanding
       FROM invoices
-      WHERE customer_id IS NOT NULL
+      WHERE customer_id IS NOT NULL AND $_realInvoiceFilter
       GROUP BY customer_id
     ''');
 
@@ -2738,7 +2870,7 @@ class DatabaseHelper {
     final db = await database;
     final invRows = await db.query(
       'invoices',
-      columns: ['invoice_date', 'total', 'paid_amount', 'payment_status'],
+      columns: ['invoice_date', 'total', 'paid_amount', 'payment_status', 'doc_type'],
     );
     final payRows = await db.query(
       'payments',
@@ -2748,6 +2880,8 @@ class DatabaseHelper {
     double billing = 0.0;
     double outstanding = 0.0;
     for (final row in invRows) {
+      final docType = (row['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      if (docType.isNotEmpty && docType != 'INVOICE') continue;
       if (FinancialYear.matches(row['invoice_date'], fyLabel)) {
         final total = (row['total'] as num?)?.toDouble() ?? 0.0;
         final paidAmt = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
@@ -2874,13 +3008,13 @@ class DatabaseHelper {
         }
       }
 
-      // 2. Auto-settle oldest pending invoices for this customer
+      // 2. Auto-settle oldest pending invoices for this customer & record per-invoice payments
       double remainingToApply = amount;
-      int? firstSettledInvoiceId;
+      int? firstPaymentId;
 
       final invoices = await txn.query(
         'invoices',
-        where: "customer_id = ? AND (payment_status IS NULL OR UPPER(payment_status) <> 'PAID')",
+        where: "customer_id = ? AND $_realInvoiceFilter AND (payment_status IS NULL OR UPPER(payment_status) <> 'PAID')",
         whereArgs: [customerId],
         orderBy: 'invoice_date ASC, id ASC',
       );
@@ -2888,14 +3022,15 @@ class DatabaseHelper {
       for (final inv in invoices) {
         if (remainingToApply <= 0.001) break;
         final invId = (inv['id'] as num).toInt();
-        firstSettledInvoiceId ??= invId;
         final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
         final currentPaid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
         final due = total - currentPaid;
 
         if (due <= 0.001) continue;
 
-        if (remainingToApply >= due) {
+        final double allocated;
+        if (remainingToApply >= due - 0.001) {
+          allocated = remainingToApply >= due ? due : remainingToApply;
           await txn.update(
             'invoices',
             {
@@ -2907,8 +3042,9 @@ class DatabaseHelper {
             where: 'id = ?',
             whereArgs: [invId],
           );
-          remainingToApply -= due;
+          remainingToApply = (remainingToApply - due).clamp(0.0, double.infinity);
         } else {
+          allocated = remainingToApply;
           final newPaid = currentPaid + remainingToApply;
           await txn.update(
             'invoices',
@@ -2923,22 +3059,39 @@ class DatabaseHelper {
           );
           remainingToApply = 0;
         }
+
+        final pid = await txn.insert('payments', {
+          'customer_id': customerId,
+          'invoice_id': invId,
+          'amount': allocated,
+          'payment_date': dateStr,
+          'payment_mode': paymentMode,
+          'notes': notes ?? '',
+          'created_at': nowIso,
+          'updated_at': nowIso,
+          'sync_status': 'pending',
+        });
+        firstPaymentId ??= pid;
       }
 
-      // 3. Insert Payment
-      final paymentId = await txn.insert('payments', {
-        'customer_id': customerId,
-        'invoice_id': firstSettledInvoiceId,
-        'amount': amount,
-        'payment_date': dateStr,
-        'payment_mode': paymentMode,
-        'notes': notes ?? '',
-        'created_at': nowIso,
-        'updated_at': nowIso,
-        'sync_status': 'pending',
-      });
+      // 3. Record any unallocated advance payment balance
+      if (remainingToApply > 0.001 || firstPaymentId == null) {
+        final excessAmount = firstPaymentId == null ? amount : remainingToApply;
+        final pid = await txn.insert('payments', {
+          'customer_id': customerId,
+          'invoice_id': null,
+          'amount': excessAmount,
+          'payment_date': dateStr,
+          'payment_mode': paymentMode,
+          'notes': notes ?? '',
+          'created_at': nowIso,
+          'updated_at': nowIso,
+          'sync_status': 'pending',
+        });
+        firstPaymentId ??= pid;
+      }
 
-      return paymentId;
+      return firstPaymentId;
     });
   }
 
@@ -3060,6 +3213,8 @@ class DatabaseHelper {
     final transactions = <Map<String, dynamic>>[];
 
     for (final inv in invoices) {
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      if (dt.isNotEmpty && dt != 'INVOICE') continue;
       final date = DateTime.tryParse(inv['invoice_date']?.toString() ?? '') ??
           DateTime(2000);
       transactions.add({
@@ -3456,5 +3611,349 @@ class DatabaseHelper {
 
       rethrow;
     }
+  }
+
+  // ============================================================
+  // VYAPAR / MYBILLBOOK: VOUCHERS, QUOTATION CONVERSION,
+  // EXPENSES, CASHBOOK, P&L & ITEM/SERVICE CATALOG MASTER
+  // ============================================================
+
+  Future<String> peekNextVoucherNumber(String docType) async {
+    final norm = docType.trim().toUpperCase();
+    if (norm == 'INVOICE' || norm.isEmpty) {
+      return peekNextInvoiceNumber();
+    }
+    final prefix = norm == 'QUOTATION' ? 'PSTC-EST-' : 'PSTC-PI-';
+    final db = await database;
+    final rows = await db.query(
+      'invoices',
+      columns: ['invoice_number'],
+      where: 'UPPER(doc_type) = ?',
+      whereArgs: [norm],
+    );
+    int highest = 0;
+    final regex = RegExp('^${RegExp.escape(prefix)}(\\d+)\$', caseSensitive: false);
+    for (final row in rows) {
+      final val = row['invoice_number']?.toString().trim() ?? '';
+      final m = regex.firstMatch(val);
+      if (m != null) {
+        final n = int.tryParse(m.group(1) ?? '') ?? 0;
+        if (n >= 1 && n <= 999999 && n > highest) highest = n;
+      }
+    }
+    return '$prefix${(highest + 1).toString().padLeft(4, '0')}';
+  }
+
+  Future<int> convertQuotationToInvoice(int quotationId) async {
+    final source = await getInvoiceById(quotationId);
+    if (source == null) {
+      throw Exception('Quotation / Proforma not found.');
+    }
+    final sourceItems = await getInvoiceItems(quotationId);
+    final newInvoiceNo = await getNextInvoiceNumber();
+    final nowIso = DateTime.now().toIso8601String();
+    final todayStr = nowIso.split('T').first;
+
+    final newInvoiceMap = <String, dynamic>{
+      'invoice_number': newInvoiceNo,
+      'invoice_date': todayStr,
+      'due_date': source['due_date'] ??
+          DateTime.now().add(const Duration(days: 15)).toIso8601String().split('T').first,
+      'customer_id': source['customer_id'],
+      'service': source['service'] ?? 'Professional Services',
+      'quantity': source['quantity'] ?? 1.0,
+      'rate': source['rate'] ?? 0.0,
+      'gst_percent': source['gst_percent'] ?? 0.0,
+      'gst_type': source['gst_type'] ?? 'LOCAL',
+      'subtotal': source['subtotal'] ?? 0.0,
+      'cgst': source['cgst'] ?? 0.0,
+      'sgst': source['sgst'] ?? 0.0,
+      'igst': source['igst'] ?? 0.0,
+      'gst_amount': source['gst_amount'] ?? 0.0,
+      'discount_amount': source['discount_amount'] ?? 0.0,
+      'discount_percent': source['discount_percent'] ?? 0.0,
+      'round_off': source['round_off'] ?? 0.0,
+      'total': source['total'] ?? 0.0,
+      'payment_status': 'PENDING',
+      'paid_amount': 0.0,
+      'prepared_by': source['prepared_by'] ?? 'Office Staff',
+      'doc_type': 'INVOICE',
+      'notes': source['notes'],
+      'converted_from_id': quotationId,
+    };
+
+    return await insertInvoiceWithItems(
+      invoice: newInvoiceMap,
+      items: sourceItems,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getOverdueInvoices({int limit = 20}) async {
+    final invoices = await getInvoices();
+    final today = DateTime.now();
+    final todayDate = DateTime(today.year, today.month, today.day);
+    final overdue = <Map<String, dynamic>>[];
+
+    for (final inv in invoices) {
+      final docType = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      if (docType.isNotEmpty && docType != 'INVOICE') continue;
+      final status = (inv['payment_status'] ?? 'PENDING').toString().toUpperCase();
+      if (status == 'PAID') continue;
+
+      final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+      final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      if (total - paid <= 0.01) continue;
+
+      final dueStr = (inv['due_date'] ?? '').toString().trim();
+      DateTime? dueDt = FinancialYear.parseDate(dueStr);
+      if (dueDt == null) {
+        final invDt = FinancialYear.parseDate(inv['invoice_date']);
+        if (invDt != null) {
+          dueDt = invDt.add(const Duration(days: 15));
+        }
+      }
+      if (dueDt != null) {
+        final dDay = DateTime(dueDt.year, dueDt.month, dueDt.day);
+        if (dDay.isBefore(todayDate)) {
+          final copy = Map<String, dynamic>.from(inv);
+          copy['days_overdue'] = todayDate.difference(dDay).inDays;
+          overdue.add(copy);
+        }
+      }
+    }
+    overdue.sort((a, b) => ((b['days_overdue'] as int?) ?? 0)
+        .compareTo((a['days_overdue'] as int?) ?? 0));
+    return overdue.take(limit).toList();
+  }
+
+  // ----------------- CATALOG ITEMS MASTER -----------------
+
+  Future<List<Map<String, dynamic>>> getCatalogItems({bool activeOnly = true}) async {
+    final db = await database;
+    return await db.query(
+      'catalog_items',
+      where: activeOnly ? 'is_active = 1' : null,
+      orderBy: 'item_type DESC, name ASC',
+    );
+  }
+
+  Future<int> insertCatalogItem(Map<String, dynamic> item) async {
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+    final data = Map<String, dynamic>.from(item);
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    return await db.insert('catalog_items', data);
+  }
+
+  Future<int> updateCatalogItem(int id, Map<String, dynamic> item) async {
+    final db = await database;
+    final data = Map<String, dynamic>.from(item);
+    data['updated_at'] = DateTime.now().toIso8601String();
+    return await db.update('catalog_items', data, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> deleteCatalogItem(int id) async {
+    final db = await database;
+    return await db.delete('catalog_items', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ----------------- EXPENSES & CASHBOOK -----------------
+
+  Future<int> insertExpense(Map<String, dynamic> expense) async {
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+    final data = Map<String, dynamic>.from(expense);
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    return await db.insert('expenses', data);
+  }
+
+  Future<int> updateExpense(int id, Map<String, dynamic> expense) async {
+    final db = await database;
+    final data = Map<String, dynamic>.from(expense);
+    data['updated_at'] = DateTime.now().toIso8601String();
+    return await db.update('expenses', data, where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> deleteExpense(int id) async {
+    final db = await database;
+    return await db.delete('expenses', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, dynamic>>> getExpenses({
+    String? fyLabel,
+    String? category,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'expenses',
+      orderBy: 'expense_date DESC, id DESC',
+    );
+    return rows.where((row) {
+      if (fyLabel != null &&
+          fyLabel != FinancialYear.allTime &&
+          !FinancialYear.matches(row['expense_date'], fyLabel)) {
+        return false;
+      }
+      if (category != null &&
+          category.isNotEmpty &&
+          category != 'All' &&
+          (row['category']?.toString() ?? '') != category) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<double> getTotalExpenses({String? fyLabel}) async {
+    final list = await getExpenses(fyLabel: fyLabel);
+    return list.fold<double>(
+      0.0,
+      (sum, row) => sum + ((row['amount'] as num?)?.toDouble() ?? 0.0),
+    );
+  }
+
+  Future<Map<String, double>> getExpenseBreakdownByCategory({
+    String? fyLabel,
+  }) async {
+    final list = await getExpenses(fyLabel: fyLabel);
+    final breakdown = <String, double>{};
+    for (final row in list) {
+      final cat = (row['category'] ?? 'Miscellaneous').toString();
+      final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
+      breakdown[cat] = (breakdown[cat] ?? 0.0) + amt;
+    }
+    return breakdown;
+  }
+
+  Future<Map<String, dynamic>> getCashbookData({
+    String? fyLabel,
+    String modeFilter = 'All',
+  }) async {
+    final db = await database;
+    final payments = await db.rawQuery('''
+      SELECT p.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') as party_name
+      FROM payments p
+      LEFT JOIN customers c ON p.customer_id = c.id
+      ORDER BY p.payment_date DESC, p.id DESC
+    ''');
+    final expenses = await getExpenses(fyLabel: fyLabel);
+
+    final entries = <Map<String, dynamic>>[];
+    double totalIn = 0.0;
+    double totalOut = 0.0;
+
+    for (final p in payments) {
+      if (fyLabel != null &&
+          fyLabel != FinancialYear.allTime &&
+          !FinancialYear.matches(p['payment_date'], fyLabel)) {
+        continue;
+      }
+      final mode = (p['payment_mode'] ?? 'Cash').toString();
+      if (modeFilter != 'All' &&
+          !mode.toLowerCase().contains(modeFilter.toLowerCase())) {
+        continue;
+      }
+      final amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
+      totalIn += amt;
+      entries.add({
+        'type': 'IN',
+        'id': p['id'],
+        'title': p['party_name'] ?? 'Payment In',
+        'subtitle': (p['notes']?.toString().trim().isNotEmpty == true)
+            ? p['notes'].toString().trim()
+            : 'Client Receipt',
+        'mode': mode,
+        'date': p['payment_date']?.toString() ?? '',
+        'amount': amt,
+        'raw': p,
+      });
+    }
+
+    for (final e in expenses) {
+      final mode = (e['payment_mode'] ?? 'Cash').toString();
+      if (modeFilter != 'All' &&
+          !mode.toLowerCase().contains(modeFilter.toLowerCase())) {
+        continue;
+      }
+      final amt = (e['amount'] as num?)?.toDouble() ?? 0.0;
+      totalOut += amt;
+      entries.add({
+        'type': 'OUT',
+        'id': e['id'],
+        'title': e['title']?.toString() ?? 'Expense',
+        'subtitle':
+            '${e['category'] ?? 'Expense'}${(e['vendor_name']?.toString().trim().isNotEmpty == true) ? ' • ${e['vendor_name']}' : ''}',
+        'mode': mode,
+        'date': e['expense_date']?.toString() ?? '',
+        'amount': amt,
+        'raw': e,
+      });
+    }
+
+    entries.sort((a, b) => (b['date'] as String).compareTo(a['date'] as String));
+
+    return {
+      'entries': entries,
+      'totalIn': totalIn,
+      'totalOut': totalOut,
+      'netCashflow': totalIn - totalOut,
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> getMonthlyRevenueVsExpense({
+    int months = 6,
+  }) async {
+    final now = DateTime.now();
+    final invoices = await getInvoices();
+    final expenses = await getExpenses();
+    final payments = await getAllPayments();
+    const mNames = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+
+    final buckets = <Map<String, dynamic>>[];
+    for (int i = months - 1; i >= 0; i--) {
+      final dt = DateTime(now.year, now.month - i, 1);
+      final ym = '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+
+      double sales = 0.0;
+      for (final inv in invoices) {
+        final dType = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        if (dType.isNotEmpty && dType != 'INVOICE') continue;
+        final dStr = (inv['invoice_date'] ?? '').toString();
+        if (dStr.startsWith(ym)) {
+          sales += (inv['total'] as num?)?.toDouble() ?? 0.0;
+        }
+      }
+
+      double collected = 0.0;
+      for (final p in payments) {
+        final dStr = (p['payment_date'] ?? '').toString();
+        if (dStr.startsWith(ym)) {
+          collected += (p['amount'] as num?)?.toDouble() ?? 0.0;
+        }
+      }
+
+      double exp = 0.0;
+      for (final e in expenses) {
+        final dStr = (e['expense_date'] ?? '').toString();
+        if (dStr.startsWith(ym)) {
+          exp += (e['amount'] as num?)?.toDouble() ?? 0.0;
+        }
+      }
+
+      buckets.add({
+        'label': mNames[dt.month - 1],
+        'ym': ym,
+        'sales': sales,
+        'collected': collected,
+        'expense': exp,
+      });
+    }
+    return buckets;
   }
 }

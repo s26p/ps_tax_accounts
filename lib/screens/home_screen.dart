@@ -14,6 +14,8 @@ import 'invoice_details_screen.dart';
 import 'customer_details_screen.dart';
 import 'greeting_studio_screen.dart';
 import 'festivals_screen.dart';
+import 'item_catalog_screen.dart';
+import 'expenses_cashbook_screen.dart';
 import '../data/daily_calendar_events.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
@@ -21,7 +23,14 @@ import '../utils/financial_year.dart';
 import '../widgets/executive_ui.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final bool embeddedInShell;
+  final ValueChanged<int>? onNavigateTab;
+
+  const HomeScreen({
+    super.key,
+    this.embeddedInShell = false,
+    this.onNavigateTab,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -51,7 +60,10 @@ class _HomeScreenState extends State<HomeScreen> {
   double todaySales = 0.0;
   double thisMonthSales = 0.0;
   double todayCollected = 0.0;
+  double _totalExpenses = 0.0;
   List<Map<String, dynamic>> recentInvoices = [];
+  List<Map<String, dynamic>> _overdueInvoices = [];
+  List<Map<String, dynamic>> _monthlySeries = [];
   List<Map<String, dynamic>> expiringDscCustomers = [];
   List<Map<String, dynamic>> _todayBirthdays = [];
   String selectedFy = FinancialYear.allTime;
@@ -105,7 +117,10 @@ class _HomeScreenState extends State<HomeScreen> {
       final tSales = await database.getTodaySales();
       final mSales = await database.getThisMonthSales();
       final tColl = await database.getTodayCollected();
+      final fyExpenses = await database.getTotalExpenses(fyLabel: selectedFy);
       final rInvoices = await database.getRecentInvoices(limit: 5);
+      final overdue = await database.getOverdueInvoices(limit: 8);
+      final monthlySeries = await database.getMonthlyRevenueVsExpense(months: 6);
       final expiring =
           await database.getExpiringDscCustomers(daysThreshold: 30);
       final birthdays = await database.getTodayBirthdays();
@@ -121,7 +136,10 @@ class _HomeScreenState extends State<HomeScreen> {
         todaySales = tSales;
         thisMonthSales = mSales;
         todayCollected = tColl;
+        _totalExpenses = fyExpenses;
         recentInvoices = rInvoices;
+        _overdueInvoices = overdue;
+        _monthlySeries = monthlySeries;
         expiringDscCustomers = expiring;
         _todayBirthdays = birthdays;
         isDashboardLoading = false;
@@ -412,7 +430,11 @@ class _HomeScreenState extends State<HomeScreen> {
     String paymentMode = 'UPI / GPay';
     bool isSavingPayment = false;
 
-    if (!mounted) return;
+    if (!mounted) {
+      amountController.dispose();
+      notesController.dispose();
+      return;
+    }
 
     await showModalBottomSheet(
       context: context,
@@ -675,6 +697,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             }).toList();
                           } catch (_) {}
 
+                          if (!ctx.mounted) return;
                           setModalState(() {
                             selectedCustomerId = newId;
                             selectedCust = cust;
@@ -795,7 +818,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 lastDate:
                                     DateTime.now().add(const Duration(days: 365)),
                               );
-                              if (picked != null) {
+                              if (picked != null && ctx.mounted) {
                                 setModalState(() => paymentDate = picked);
                               }
                             },
@@ -1045,38 +1068,52 @@ class _HomeScreenState extends State<HomeScreen> {
                                 }
 
                                 setModalState(() => isSavingPayment = true);
+                                try {
+                                  await DatabaseHelper.instance
+                                      .recordQuickPayment(
+                                    customerId: selectedCustomerId,
+                                    amount: amt,
+                                    paymentMode: paymentMode,
+                                    notes: notesController.text.trim(),
+                                    paymentDate: paymentDate,
+                                    specificInvoiceId: selectedInvoiceId,
+                                  );
 
-                                await DatabaseHelper.instance
-                                    .recordQuickPayment(
-                                  customerId: selectedCustomerId,
-                                  amount: amt,
-                                  paymentMode: paymentMode,
-                                  notes: notesController.text.trim(),
-                                  paymentDate: paymentDate,
-                                  specificInvoiceId: selectedInvoiceId,
-                                );
+                                  FirestoreSyncService.instance
+                                      .triggerBackgroundSync();
 
-                                FirestoreSyncService.instance
-                                    .triggerBackgroundSync();
+                                  if (ctx.mounted) {
+                                    Navigator.pop(ctx);
+                                  }
+                                  await _loadDashboardData();
 
-                                if (ctx.mounted) {
-                                  Navigator.pop(ctx);
+                                  if (!mounted) return;
+                                  final bName = (selectedCust['business_name'] ??
+                                          selectedCust['name'] ??
+                                          'Customer')
+                                      .toString();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                          'Payment of ₹${amt.toStringAsFixed(2)} for $bName recorded successfully'),
+                                      backgroundColor: Colors.green,
+                                      duration: const Duration(seconds: 3),
+                                    ),
+                                  );
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(
+                                        content: Text('Payment save failed: $e'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                  }
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setModalState(() => isSavingPayment = false);
+                                  }
                                 }
-                                await _loadDashboardData();
-
-                                if (!mounted) return;
-                                final bName = (selectedCust['business_name'] ??
-                                        selectedCust['name'] ??
-                                        'Customer')
-                                    .toString();
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Payment of ₹${amt.toStringAsFixed(2)} for $bName recorded successfully'),
-                                    backgroundColor: Colors.green,
-                                    duration: const Duration(seconds: 3),
-                                  ),
-                                );
                               },
                       ),
                     ),
@@ -1088,6 +1125,8 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
     );
+    amountController.dispose();
+    notesController.dispose();
   }
 
   // ============================================================
@@ -1111,13 +1150,23 @@ class _HomeScreenState extends State<HomeScreen> {
   // QUICK CREATE INVOICE
   // ============================================================
 
-  Future<void> _quickCreateInvoice() async {
+  Future<void> _quickCreateInvoice({String docType = 'INVOICE'}) async {
+    final isQuote = docType == 'QUOTATION';
+    final isProforma = docType == 'PROFORMA';
+    final docLabel = isQuote
+        ? 'Quotation / Estimate'
+        : isProforma
+            ? 'Proforma Invoice'
+            : 'Tax Invoice';
+
     final customers = await DatabaseHelper.instance.getCustomers();
     if (!mounted) return;
 
     if (customers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add a customer first to create invoice')),
+        SnackBar(
+          content: Text('Please add a customer first to create $docLabel'),
+        ),
       );
       _addCustomer();
       return;
@@ -1158,10 +1207,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'Select Customer for Invoice',
-                          style: TextStyle(
+                          'Select Customer for $docLabel',
+                          style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
                             color: darkBlack,
@@ -1188,7 +1237,10 @@ class _HomeScreenState extends State<HomeScreen> {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (context) => CreateInvoiceScreen(customer: updatedCustomers.first),
+                                  builder: (context) => CreateInvoiceScreen(
+                                    customer: updatedCustomers.first,
+                                    initialDocType: docType,
+                                  ),
                                 ),
                               );
                             }
@@ -1268,7 +1320,10 @@ class _HomeScreenState extends State<HomeScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => CreateInvoiceScreen(customer: chosenCustomer!),
+          builder: (context) => CreateInvoiceScreen(
+            customer: chosenCustomer!,
+            initialDocType: docType,
+          ),
         ),
       );
       _loadDashboardData();
@@ -1416,6 +1471,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // ========================================================
 
       appBar: AppBar(
+        automaticallyImplyLeading: !widget.embeddedInShell,
         backgroundColor: darkBlack,
         foregroundColor: Colors.white,
         elevation: 0,
@@ -1815,11 +1871,89 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                const Icon(Icons.money_off_csred_rounded,
+                                    color: Color(0xFFFCA5A5), size: 15),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Expenses ($selectedFy): ${_money(_totalExpenses)}',
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Builder(
+                            builder: (_) {
+                              final netProfit = totalBilling - _totalExpenses;
+                              final isPos = netProfit >= 0;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: (isPos
+                                          ? AppColors.emeraldBright
+                                          : AppColors.crimsonBright)
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  'Net P&L: ${isPos ? '+' : '-'}${_money(netProfit.abs())}',
+                                  style: TextStyle(
+                                    color: isPos
+                                        ? AppColors.emeraldBright
+                                        : const Color(0xFFFCA5A5),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
+
+              // ==================================================
+              // VYAPAR / MYBILLBOOK QUICK ACTION STRIP
+              // ==================================================
+
+              _buildVyaparQuickActionsStrip(),
+
+              if (_monthlySeries.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _buildMonthlyAnalyticsCard(),
+              ],
+
+              if (_overdueInvoices.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _buildOverdueBillsStrip(),
+              ],
+
+              const SizedBox(height: 16),
 
               if (expiringDscCustomers.isNotEmpty) ...[
                 _buildDscAlertBanner(),
@@ -2369,7 +2503,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ),
   );
-          if (constraints.maxWidth >= 900) {
+          if (constraints.maxWidth >= 900 && !widget.embeddedInShell) {
             return Row(
               children: [
                 _buildDesktopSidebar(),
@@ -3613,6 +3747,511 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _openExpensesCashbook() async {
+    if (widget.embeddedInShell && widget.onNavigateTab != null) {
+      widget.onNavigateTab!(3);
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ExpensesCashbookScreen(),
+      ),
+    );
+    if (mounted) {
+      _loadDashboardData();
+    }
+  }
+
+  Future<void> _openItemCatalog() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ItemCatalogScreen(),
+      ),
+    );
+    if (mounted) {
+      _loadDashboardData();
+    }
+  }
+
+  Widget _buildVyaparQuickActionsStrip() {
+    final actions = <({
+      String label,
+      IconData icon,
+      Color color,
+      VoidCallback onTap,
+    })>[
+      (
+        label: '+ Tax Bill',
+        icon: Icons.receipt_long_rounded,
+        color: AppColors.obsidian,
+        onTap: () => _quickCreateInvoice(docType: 'INVOICE'),
+      ),
+      (
+        label: '+ Quotation',
+        icon: Icons.request_quote_rounded,
+        color: const Color(0xFF4338CA),
+        onTap: () => _quickCreateInvoice(docType: 'QUOTATION'),
+      ),
+      (
+        label: '+ Payment In',
+        icon: Icons.payments_rounded,
+        color: AppColors.emerald,
+        onTap: _openQuickPaymentModal,
+      ),
+      (
+        label: '+ Expense',
+        icon: Icons.money_off_csred_rounded,
+        color: AppColors.crimson,
+        onTap: _openExpensesCashbook,
+      ),
+      (
+        label: 'Items Master',
+        icon: Icons.inventory_2_rounded,
+        color: AppColors.sapphire,
+        onTap: _openItemCatalog,
+      ),
+      (
+        label: 'Cashbook',
+        icon: Icons.account_balance_wallet_rounded,
+        color: const Color(0xFF0F766E),
+        onTap: _openExpensesCashbook,
+      ),
+      (
+        label: 'GST Reports',
+        icon: Icons.analytics_rounded,
+        color: const Color(0xFF0369A1),
+        onTap: _openReports,
+      ),
+      (
+        label: 'Greetings',
+        icon: Icons.celebration_rounded,
+        color: AppColors.amber,
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => GreetingStudioScreen(
+                initialDate: DateTime.now(),
+              ),
+            ),
+          );
+        },
+      ),
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.bolt_rounded,
+                      size: 18, color: AppColors.obsidian),
+                  SizedBox(width: 6),
+                  Text(
+                    'Quick Billing & Cashbook Actions',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                'Ctrl+N Bill • Ctrl+P Pay',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Colors.grey.shade500,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: actions.length,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 120,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1.05,
+            ),
+            itemBuilder: (_, index) {
+              final act = actions[index];
+              return InkWell(
+                onTap: act.onTap,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 6, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: act.color.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: act.color.withValues(alpha: 0.14),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                              color: act.color.withValues(alpha: 0.12),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Icon(act.icon, color: act.color, size: 19),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        act.label,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMonthlyAnalyticsCard() {
+    double maxVal = 0.0;
+    for (final m in _monthlySeries) {
+      final sales = (m['sales'] as num?)?.toDouble() ?? 0.0;
+      final exp = (m['expense'] as num?)?.toDouble() ?? 0.0;
+      if (sales > maxVal) maxVal = sales;
+      if (exp > maxVal) maxVal = exp;
+    }
+    if (maxVal <= 0) maxVal = 1.0;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.bar_chart_rounded,
+                      size: 19, color: AppColors.sapphire),
+                  SizedBox(width: 6),
+                  Text(
+                    '6-Month Billing vs Expenses',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  _legendDot(AppColors.sapphire, 'Billed'),
+                  const SizedBox(width: 10),
+                  _legendDot(AppColors.crimson, 'Expense'),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 112,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: _monthlySeries.map((m) {
+                final label = (m['label'] ?? '').toString();
+                final sales = (m['sales'] as num?)?.toDouble() ?? 0.0;
+                final exp = (m['expense'] as num?)?.toDouble() ?? 0.0;
+                final salesH = ((sales / maxVal) * 76).clamp(3.0, 76.0);
+                final expH = ((exp / maxVal) * 76).clamp(3.0, 76.0);
+                return Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Tooltip(
+                            message: '$label Billed: ${_money(sales)}',
+                            child: Container(
+                              width: 12,
+                              height: sales > 0 ? salesH : 3,
+                              decoration: BoxDecoration(
+                                color: sales > 0
+                                    ? AppColors.sapphire
+                                    : const Color(0xFFE2E8F0),
+                                borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(4)),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Tooltip(
+                            message: '$label Expense: ${_money(exp)}',
+                            child: Container(
+                              width: 12,
+                              height: exp > 0 ? expH : 3,
+                              decoration: BoxDecoration(
+                                color: exp > 0
+                                    ? AppColors.crimson
+                                    : const Color(0xFFE2E8F0),
+                                borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(4)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendDot(Color color, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOverdueBillsStrip() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.crimsonSoft,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.crimsonBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.alarm_on_rounded,
+                  color: AppColors.crimson, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${_overdueInvoices.length} Overdue Tax Invoices Need Follow-Up',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.crimson,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _openInvoiceList,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.crimson,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text(
+                  'View All',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 76,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _overdueInvoices.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (_, index) {
+                final inv = _overdueInvoices[index];
+                final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+                final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+                final bal = (total - paid).clamp(0.0, double.infinity);
+                final days = (inv['days_overdue'] as int?) ?? 0;
+                final cust = (inv['customer_name'] ??
+                        inv['business_name'] ??
+                        'Customer')
+                    .toString();
+                final invNo = (inv['invoice_number'] ?? '').toString();
+
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => InvoiceDetailsScreen(
+                          invoice: inv,
+                        ),
+                      ),
+                    );
+                    if (mounted) _loadDashboardData();
+                  },
+                  child: Container(
+                    width: 190,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.crimsonBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                cust,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppColors.crimsonSoft,
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                '${days}d late',
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.crimson,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              invNo,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              _money(bal),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.crimson,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

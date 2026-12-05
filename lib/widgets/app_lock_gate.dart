@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../screens/login_screen.dart';
+import '../services/firestore_sync_service.dart';
 
 class AppLockGate extends StatefulWidget {
   const AppLockGate({
@@ -263,32 +264,11 @@ class _AppLockGateState extends State<AppLockGate>
                     ),
                   ),
                 ),
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 12),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final preferences = await SharedPreferences.getInstance();
-                      await preferences.setBool('security_login_protection', false);
-                      if (!context.mounted) return;
-                      setState(() {
-                        _isLocked = false;
-                        _errorMessage = null;
-                      });
-                    },
-                    icon: const Icon(Icons.lock_open_rounded, size: 18),
-                    label: const Text(
-                      'Bypass Lock (Continue without PIN)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                    style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 8),
                 TextButton.icon(
                   onPressed: () async {
                     try {
+                      FirestoreSyncService.instance.cancelListeners();
                       await FirebaseAuth.instance.signOut();
                     } catch (_) {}
                     final preferences = await SharedPreferences.getInstance();
