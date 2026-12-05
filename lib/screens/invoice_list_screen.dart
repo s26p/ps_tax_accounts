@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
@@ -10,11 +11,13 @@ import '../services/firestore_sync_service.dart';
 class InvoiceListScreen extends StatefulWidget {
   final bool embeddedInShell;
   final String initialDocFilter;
+  final ValueListenable<int>? refreshSignal;
 
   const InvoiceListScreen({
     super.key,
     this.embeddedInShell = false,
     this.initialDocFilter = 'ALL',
+    this.refreshSignal,
   });
 
   @override
@@ -42,6 +45,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
     searchController.addListener(_applyFilters);
 
+    widget.refreshSignal?.addListener(_onRemoteSync);
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
   }
 
@@ -53,6 +57,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
   @override
   void dispose() {
+    widget.refreshSignal?.removeListener(_onRemoteSync);
     FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSync);
     searchController.removeListener(_applyFilters);
     searchController.dispose();

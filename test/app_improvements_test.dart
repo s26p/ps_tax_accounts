@@ -913,5 +913,129 @@ void main() {
       expect(bytes58.length, greaterThan(500));
       expect(String.fromCharCodes(bytes58.take(4)), '%PDF');
     });
+
+    test('Audit regressions: NumberToWords negatives, Quotation sync & isolation, remote delete tombstones', () async {
+      expect(NumberToWords.rupees(0), 'Rupees Zero Only');
+      expect(NumberToWords.rupees(-0.50), 'Minus Rupees Zero and Fifty Paise Only');
+      expect(NumberToWords.rupees(-10.25), 'Minus Rupees Ten and Twenty Five Paise Only');
+      expect(InvoicePdfService.amountToWords(0), 'Zero');
+
+      final dir = await Directory.systemTemp.createTemp('pstc_audit_reg_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      await DatabaseHelper.resetForTesting();
+      final helper = DatabaseHelper.instance;
+      final db = await helper.database;
+
+      final custId = await helper.insertCustomer({
+        'name': 'Audit Client',
+        'mobile': '9777711111',
+      });
+      final quoteId = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-EST-0001',
+          'invoice_date': '2026-08-01',
+          'due_date': '2026-08-15',
+          'customer_id': custId,
+          'service': 'Tax Advisory',
+          'quantity': 1.0,
+          'rate': 2000.0,
+          'gst_percent': 18.0,
+          'gst_type': 'LOCAL',
+          'subtotal': 2000.0,
+          'discount_amount': 200.0,
+          'discount_percent': 10.0,
+          'cgst': 162.0,
+          'sgst': 162.0,
+          'igst': 0.0,
+          'gst_amount': 324.0,
+          'round_off': -0.4,
+          'total': 2123.6,
+          'doc_type': 'QUOTATION',
+          'notes': 'Valid 15 days',
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+        },
+        items: const [],
+      );
+
+      // Recent invoices must exclude Quotations
+      expect(await helper.getRecentInvoices(limit: 5), isEmpty);
+
+      // recordQuickPayment with specificInvoiceId must not settle a Quotation
+      await helper.recordQuickPayment(
+        customerId: custId,
+        amount: 500.0,
+        paymentMode: 'Cash',
+        specificInvoiceId: quoteId,
+      );
+      final quoteAfterPay = await helper.getInvoiceById(quoteId);
+      expect(quoteAfterPay?['payment_status'], 'PENDING');
+
+      // buildSyncQueuePayload must preserve extended invoice columns
+      final queueRows = await helper.getPendingSyncQueue(limit: 20);
+      final invQueueRow =
+          queueRows.firstWhere((r) => r['entity_type'] == 'invoices');
+      final payload = await helper.buildSyncQueuePayload(invQueueRow);
+      final data = payload?['data'] as Map<String, dynamic>;
+      expect(data['doc_type'], 'QUOTATION');
+      expect((data['discount_amount'] as num).toDouble(), closeTo(200.0, 0.01));
+      expect((data['round_off'] as num).toDouble(), closeTo(-0.4, 0.01));
+      expect(data['due_date'], '2026-08-15');
+      expect(data['notes'], 'Valid 15 days');
+
+      // applyRemoteInvoice preserves doc_type and extended columns; remote delete causes zero sync echo
+      await helper.applyRemoteInvoice({
+        'sync_id': 'inv_remote_q_1',
+        'customer_sync_id': 'cust_remote_q_1',
+        'customer_name': 'Remote Quote Client',
+        'invoice_number': 'PSTC-EST-0099',
+        'invoice_date': '2026-08-05',
+        'due_date': '2026-08-20',
+        'doc_type': 'QUOTATION',
+        'discount_amount': 100.0,
+        'discount_percent': 0.0,
+        'round_off': 0.5,
+        'notes': 'Remote est',
+        'subtotal': 1000.0,
+        'total': 900.5,
+        'version': 1,
+      });
+      final remId = await helper.getInvoiceIdBySyncId('inv_remote_q_1');
+      final remRow = await helper.getInvoiceById(remId!);
+      expect(remRow?['doc_type'], 'QUOTATION');
+      expect((remRow?['discount_amount'] as num).toDouble(), closeTo(100.0, 0.01));
+
+      await db.delete('sync_queue');
+      await helper.applyRemoteInvoice({
+        'sync_id': 'inv_remote_q_1',
+        'deleted_at': '2026-08-06T00:00:00Z',
+      });
+      expect(await helper.getInvoiceIdBySyncId('inv_remote_q_1'), isNull);
+      expect(await db.query('sync_queue'), isEmpty);
+
+      // Remote Expense & CatalogItem roundtrip + remote delete
+      await helper.applyRemoteExpense({
+        'sync_id': 'exp_r_1',
+        'title': 'Cloud Office Rent',
+        'category': 'Office Rent',
+        'amount': 8000.0,
+        'expense_date': '2026-08-01',
+        'version': 1,
+      });
+      final expenses = await helper.getExpenses();
+      expect(expenses.any((e) => e['title'] == 'Cloud Office Rent'), isTrue);
+
+      await db.delete('sync_queue');
+      await helper.applyRemoteExpense({
+        'sync_id': 'exp_r_1',
+        'deleted_at': '2026-08-02T00:00:00Z',
+      });
+      expect(await helper.getExpenses(), isEmpty);
+      expect(await db.query('sync_queue'), isEmpty);
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
   });
 }

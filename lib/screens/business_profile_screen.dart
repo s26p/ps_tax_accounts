@@ -94,7 +94,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
               preferences.getString('branch') ??
               '';
       invoicePrefixController.text =
-          preferences.getString('invoice_prefix') ?? 'INV';
+          preferences.getString('invoice_prefix') ?? 'PSTC-INV';
 
       if (!mounted) return;
       setState(() => isLoading = false);
@@ -172,11 +172,12 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       await preferences.setString('branch', branch);
       await preferences.setString(
         'invoice_prefix',
-        invoicePrefix.isEmpty ? 'INV' : invoicePrefix,
+        invoicePrefix.isEmpty ? 'PSTC-INV' : invoicePrefix,
       );
 
-      final user = FirebaseAuth.instance.currentUser;
       bool cloudSynced = true;
+      await preferences.setBool('business_profile_dirty', true);
+      final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
         final updatedBy = user.email ?? user.phoneNumber ?? user.uid;
         final nowIso = DateTime.now().toIso8601String();
@@ -193,7 +194,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             'business_address': address,
             'business_gstin': gstin,
             'business_pan': pan,
-            'invoice_prefix': invoicePrefix.isEmpty ? 'INV' : invoicePrefix,
+            'invoice_prefix': invoicePrefix.isEmpty ? 'PSTC-INV' : invoicePrefix,
             'updated_at': nowIso,
             'updated_by': updatedBy,
           }, SetOptions(merge: true));
@@ -209,6 +210,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             'updated_at': nowIso,
             'updated_by': updatedBy,
           }, SetOptions(merge: true));
+          await preferences.setBool('business_profile_dirty', false);
         } catch (cloudError) {
           cloudSynced = false;
           debugPrint('Firestore business profile sync notice: $cloudError');

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import '../screens/login_screen.dart';
 import '../services/firestore_sync_service.dart';
@@ -120,7 +121,15 @@ class _AppLockGateState extends State<AppLockGate>
       if (!mounted) return;
 
       if (!supported) {
-        if (kIsWeb || Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        final preferences = await SharedPreferences.getInstance();
+        final explicitlyEnabled =
+            preferences.containsKey('security_login_protection') &&
+                (preferences.getBool('security_login_protection') ?? false);
+        if (kIsWeb ||
+            Platform.isWindows ||
+            Platform.isLinux ||
+            Platform.isMacOS ||
+            !explicitlyEnabled) {
           setState(() {
             _isLocked = false;
             _isAuthenticating = false;
@@ -276,7 +285,11 @@ class _AppLockGateState extends State<AppLockGate>
                     if (!context.mounted) return;
                     Navigator.pushAndRemoveUntil(
                       context,
-                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      MaterialPageRoute(
+                        builder: (_) => LoginScreen(
+                          isFirebaseAvailable: Firebase.apps.isNotEmpty,
+                        ),
+                      ),
                       (route) => false,
                     );
                   },

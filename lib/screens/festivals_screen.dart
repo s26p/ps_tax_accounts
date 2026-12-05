@@ -924,14 +924,16 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
   }
 
   String _caption(LocalizedPosterCopy copy) {
+    final isBday = widget.evt.id == DailyCalendarEvents.birthdayPoster.id ||
+        widget.evt.id == 'birthday_poster';
     return GreetingPresets.formatWhatsAppCaption(
       event: widget.evt,
       date: widget.dateObj,
       title: copy.title,
       message: copy.message,
       recipientName: widget.initialCustomer?['name']?.toString() ?? '',
-      showDateBadge: true,
-      showRecipientBanner: widget.initialCustomer != null,
+      showDateBadge: !isBday,
+      showRecipientBanner: widget.initialCustomer != null || isBday,
       profile: _brandProfile,
       language: _language,
     );
@@ -1085,7 +1087,13 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                       brandProfile: _brandProfile,
                       frameStyle: _frameStyle,
                       layoutMode: _layoutMode,
-                      showRecipientBanner: widget.initialCustomer != null,
+                      showDateBadge: widget.evt.id != DailyCalendarEvents.birthdayPoster.id &&
+                          widget.evt.id != 'birthday_poster',
+                      isBirthdayMode: widget.evt.id == DailyCalendarEvents.birthdayPoster.id ||
+                          widget.evt.id == 'birthday_poster',
+                      showRecipientBanner: widget.initialCustomer != null ||
+                          widget.evt.id == DailyCalendarEvents.birthdayPoster.id ||
+                          widget.evt.id == 'birthday_poster',
                       width: 330,
                       language: _language,
                     ),

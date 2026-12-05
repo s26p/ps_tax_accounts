@@ -28,6 +28,9 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   late int _selectedIndex;
+  final ValueNotifier<int> _refreshSignal = ValueNotifier<int>(0);
+  final ValueNotifier<int> _addExpenseSignal = ValueNotifier<int>(0);
+  late final List<Widget> _pages;
 
   static const _navDestinations = <({
     String label,
@@ -65,33 +68,52 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void initState() {
     super.initState();
     _selectedIndex = widget.initialIndex.clamp(0, _navDestinations.length - 1);
+    _pages = [
+      HomeScreen(
+        embeddedInShell: true,
+        onNavigateTab: _setTab,
+        refreshSignal: _refreshSignal,
+        onQuickExpense: () {
+          _setTab(3);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _addExpenseSignal.value++;
+          });
+        },
+      ),
+      CustomerListScreen(
+        embeddedInShell: true,
+        refreshSignal: _refreshSignal,
+      ),
+      InvoiceListScreen(
+        embeddedInShell: true,
+        refreshSignal: _refreshSignal,
+      ),
+      ExpensesCashbookScreen(
+        embeddedInShell: true,
+        refreshSignal: _refreshSignal,
+        addExpenseSignal: _addExpenseSignal,
+      ),
+      _MoreHubTab(onNavigateTab: _setTab),
+    ];
+  }
+
+  @override
+  void dispose() {
+    _refreshSignal.dispose();
+    _addExpenseSignal.dispose();
+    super.dispose();
   }
 
   void _setTab(int index) {
     if (index < 0 || index >= _navDestinations.length) return;
-    if (_selectedIndex == index) return;
+    if (_selectedIndex == index) {
+      _refreshSignal.value++;
+      return;
+    }
     setState(() {
       _selectedIndex = index;
     });
-  }
-
-  Widget _buildActiveTab() {
-    switch (_selectedIndex) {
-      case 0:
-        return HomeScreen(
-          embeddedInShell: true,
-          onNavigateTab: _setTab,
-        );
-      case 1:
-        return const CustomerListScreen(embeddedInShell: true);
-      case 2:
-        return const InvoiceListScreen(embeddedInShell: true);
-      case 3:
-        return const ExpensesCashbookScreen(embeddedInShell: true);
-      case 4:
-      default:
-        return _MoreHubTab(onNavigateTab: _setTab);
-    }
+    _refreshSignal.value++;
   }
 
   @override
@@ -112,7 +134,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isDesktop = constraints.maxWidth >= 900;
-          final activeBody = _buildActiveTab();
+          final activeBody = IndexedStack(
+            index: _selectedIndex,
+            children: _pages,
+          );
 
           if (isDesktop) {
             final extended = constraints.maxWidth >= 1180;

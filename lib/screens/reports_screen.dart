@@ -209,9 +209,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return null;
   }
 
+  double _netTaxable(Map<String, dynamic> inv) {
+    final sub = _number(inv['subtotal']);
+    final disc = _number(inv['discount_amount']);
+    return (sub - disc).clamp(0.0, double.infinity);
+  }
+
   List<Map<String, dynamic>> get _filteredInvoices {
-    if (_selectedFy == FinancialYear.allTime) return _invoices;
-    return _invoices
+    final realInvoices = _invoices.where((inv) {
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      return dt.isEmpty || dt == 'INVOICE';
+    }).toList();
+    if (_selectedFy == FinancialYear.allTime) return realInvoices;
+    return realInvoices
         .where((inv) => FinancialYear.matches(inv['invoice_date'], _selectedFy))
         .toList();
   }
@@ -368,15 +378,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
         final invType = gstin.isNotEmpty ? 'Regular B2B' : 'B2C';
 
         final items = await _database.getInvoiceItems(invId);
+        final rawSub = _number(inv['subtotal']);
+        final invDisc = _number(inv['discount_amount']);
+        final discScale = (rawSub > 0 && invDisc > 0)
+            ? ((rawSub - invDisc) / rawSub).clamp(0.0, 1.0)
+            : 1.0;
 
         if (items.isNotEmpty) {
           for (final item in items) {
             final rate = _number(item['gst_percent']).toStringAsFixed(2);
-            final taxable = _number(item['subtotal']).toStringAsFixed(2);
+            final taxable = (_number(item['subtotal']) * discScale).toStringAsFixed(2);
             final sac = (item['sac_code'] ?? '998233').toString();
-            final cgst = _number(item['cgst']).toStringAsFixed(2);
-            final sgst = _number(item['sgst']).toStringAsFixed(2);
-            final igst = _number(item['igst']).toStringAsFixed(2);
+            final cgst = (_number(item['cgst']) * discScale).toStringAsFixed(2);
+            final sgst = (_number(item['sgst']) * discScale).toStringAsFixed(2);
+            final igst = (_number(item['igst']) * discScale).toStringAsFixed(2);
 
             buffer.writeln(
               '"$gstin","$custName","$invNo","$invDate","$invTotal","$placeOfSupply","N","","$invType","","$rate","$taxable","0.00","$sac","$cgst","$sgst","$igst"',
@@ -384,7 +399,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           }
         } else {
           final rate = _number(inv['gst_percent']).toStringAsFixed(2);
-          final taxable = _number(inv['subtotal']).toStringAsFixed(2);
+          final taxable = _netTaxable(inv).toStringAsFixed(2);
           final sac = '998233';
           final cgst = _number(inv['cgst']).toStringAsFixed(2);
           final sgst = _number(inv['sgst']).toStringAsFixed(2);
@@ -501,7 +516,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         return _monthlyInvoices.map((invoice) {
           final cust = _getCustomer(invoice['customer_id']);
           final gstin = (cust?['gstin'] ?? '').toString().trim();
-          final taxable = _number(invoice['subtotal']);
+          final taxable = _netTaxable(invoice);
           final tax = _number(invoice['gst_amount']);
           final total = _number(invoice['total']);
           return [
@@ -663,7 +678,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       int b2b = 0;
       int b2c = 0;
       for (final inv in _monthlyInvoices) {
-        final t = _number(inv['subtotal']);
+        final t = _netTaxable(inv);
         final tot = _number(inv['total']);
         final gstAmt = _number(inv['gst_amount']);
         var invCgst = _number(inv['cgst']);
@@ -678,7 +693,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             invSgst = gstAmt / 2;
           }
         }
-        taxable += t > 0 ? t : (tot - gstAmt);
+        taxable += (_number(inv['subtotal']) > 0) ? t : (tot - gstAmt);
         cgst += invCgst;
         sgst += invSgst;
         igst += invIgst;
@@ -1097,7 +1112,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
     final totalTaxable = invoices.fold<double>(
       0,
-      (sum, invoice) => sum + _number(invoice['subtotal']),
+      (sum, invoice) => sum + _netTaxable(invoice),
     );
     final totalTax = invoices.fold<double>(
       0,
@@ -1318,7 +1333,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               const TextStyle(fontSize: 11, color: Colors.grey),
                         ),
                         Text(
-                          'Taxable: ${_money(_number(invoice['subtotal']))} | Tax: ${_money(_number(invoice['gst_amount']))}',
+                          'Taxable: ${_money(_netTaxable(invoice))} | Tax: ${_money(_number(invoice['gst_amount']))}',
                           style:
                               const TextStyle(fontSize: 11, color: Colors.grey),
                         ),

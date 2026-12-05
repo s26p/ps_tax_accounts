@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -25,11 +26,15 @@ import '../widgets/executive_ui.dart';
 class HomeScreen extends StatefulWidget {
   final bool embeddedInShell;
   final ValueChanged<int>? onNavigateTab;
+  final ValueListenable<int>? refreshSignal;
+  final VoidCallback? onQuickExpense;
 
   const HomeScreen({
     super.key,
     this.embeddedInShell = false,
     this.onNavigateTab,
+    this.refreshSignal,
+    this.onQuickExpense,
   });
 
   @override
@@ -52,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   int customerCount = 0;
   int invoiceCount = 0;
+  int _fyInvoiceCount = 0;
 
   double totalBilling = 0.0;
   double totalPaid = 0.0;
@@ -78,9 +84,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadDashboardData();
+    widget.refreshSignal?.addListener(_onRemoteSyncReceived);
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSyncReceived);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (FirebaseAuth.instance.currentUser != null) {
+      if (!FirestoreSyncService.instance.isInitialized &&
+          FirebaseAuth.instance.currentUser != null) {
         FirestoreSyncService.instance.syncAll();
       }
     });
@@ -94,6 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    widget.refreshSignal?.removeListener(_onRemoteSyncReceived);
     FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSyncReceived);
     super.dispose();
   }
@@ -130,6 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         customerCount = customers;
         invoiceCount = invoices;
+        _fyInvoiceCount = (totals['invoiceCount'] ?? invoices.toDouble()).toInt();
         totalBilling = billing;
         totalPaid = paid;
         totalOutstanding = outstanding;
@@ -416,8 +426,9 @@ class _HomeScreenState extends State<HomeScreen> {
       final allCustInvs =
           await DatabaseHelper.instance.getCustomerInvoices(selectedCustomerId);
       customerPendingInvoices = allCustInvs.where((i) {
+        final dt = (i['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
         final st = (i['payment_status'] ?? '').toString().toUpperCase();
-        return st != 'PAID';
+        return (dt.isEmpty || dt == 'INVOICE') && st != 'PAID';
       }).toList();
     } catch (_) {}
 
@@ -429,6 +440,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final notesController = TextEditingController();
     String paymentMode = 'UPI / GPay';
     bool isSavingPayment = false;
+    String? paymentModalError;
 
     if (!mounted) {
       amountController.dispose();
@@ -690,10 +702,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             final allCustInvs = await DatabaseHelper.instance
                                 .getCustomerInvoices(newId);
                             unpaidInvs = allCustInvs.where((i) {
+                              final dt = (i['doc_type'] ?? 'INVOICE')
+                                  .toString()
+                                  .trim()
+                                  .toUpperCase();
                               final st = (i['payment_status'] ?? '')
                                   .toString()
                                   .toUpperCase();
-                              return st != 'PAID';
+                              return (dt.isEmpty || dt == 'INVOICE') && st != 'PAID';
                             }).toList();
                           } catch (_) {}
 
@@ -1018,7 +1034,29 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 22),
+                    if (paymentModalError != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppColors.crimsonSoft,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.crimsonBorder),
+                        ),
+                        child: Text(
+                          paymentModalError!,
+                          style: const TextStyle(
+                            color: AppColors.crimson,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 18),
 
                     // Save Button
                     SizedBox(
@@ -1059,15 +1097,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                         amountController.text.trim()) ??
                                     0.0;
                                 if (amt <= 0) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                        content: Text(
-                                            'Please enter a valid amount')),
-                                  );
+                                  setModalState(() => paymentModalError =
+                                      'Please enter a valid payment amount greater than 0.');
                                   return;
                                 }
 
-                                setModalState(() => isSavingPayment = true);
+                                setModalState(() {
+                                  paymentModalError = null;
+                                  isSavingPayment = true;
+                                });
                                 try {
                                   await DatabaseHelper.instance
                                       .recordQuickPayment(
@@ -1102,16 +1140,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   );
                                 } catch (e) {
                                   if (ctx.mounted) {
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(
-                                        content: Text('Payment save failed: $e'),
-                                        backgroundColor: Colors.red,
-                                      ),
-                                    );
-                                  }
-                                } finally {
-                                  if (ctx.mounted) {
-                                    setModalState(() => isSavingPayment = false);
+                                    setModalState(() {
+                                      isSavingPayment = false;
+                                      paymentModalError = 'Payment save failed: $e';
+                                    });
                                   }
                                 }
                               },
@@ -1965,117 +1997,7 @@ class _HomeScreenState extends State<HomeScreen> {
               // ==================================================
               _buildFestivalShowcaseBanner(),
 
-              const SizedBox(height: 18),
-
-              // ==================================================
-              // QUICK OPERATIONS
-              // ==================================================
-
-              const AppSectionHeader(
-                title: 'Quick Operations',
-                accentColor: AppColors.emerald,
-              ),
-
-              const SizedBox(height: 14),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: _actionCard(
-                      title: 'Add Customer',
-                      subtitle: 'Client setup & GST auto-fetch',
-                      tagText: 'CLIENT KYC',
-                      icon: Icons.person_add_alt_1_rounded,
-                      accentColor: AppColors.sapphire,
-                      onTap: _addCustomer,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _actionCard(
-                      title: 'Create Invoice',
-                      subtitle: 'Custom numbering & MNC billing',
-                      tagText: 'GST BILLING',
-                      icon: Icons.receipt_long_rounded,
-                      accentColor: AppColors.obsidian,
-                      onTap: _quickCreateInvoice,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _actionCard(
-                      title: 'Record Payment',
-                      subtitle: 'Auto-settle pending invoices',
-                      tagText: 'AUTO-SETTLE',
-                      icon: Icons.payments_rounded,
-                      accentColor: AppColors.emerald,
-                      onTap: _openQuickPaymentModal,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _actionCard(
-                      title: 'Tax Reports',
-                      subtitle: 'GSTR-1, tax receipts & ledgers',
-                      tagText: 'TAX & RECEIPT',
-                      icon: Icons.analytics_rounded,
-                      accentColor: const Color(0xFF0F766E),
-                      onTap: _openReports,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _actionCard(
-                      title: 'Greetings & Wishes',
-                      subtitle: () {
-                        final todaySpecials = DailyCalendarEvents
-                                .getEventsForDate(DateTime.now())
-                            .where((e) => e.category != 'Daily Post')
-                            .length;
-                        return todaySpecials > 0
-                            ? 'Today: $todaySpecials Special Days • HD Posters'
-                            : '365-day HD posters & wishes';
-                      }(),
-                      tagText: 'HD STUDIO',
-                      icon: Icons.celebration_rounded,
-                      accentColor: AppColors.amber,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => GreetingStudioScreen(
-                              initialDate: DateTime.now(),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _actionCard(
-                      title: 'Office Settings',
-                      subtitle: 'Backup, cloud sync & security',
-                      tagText: 'GOVERNANCE',
-                      icon: Icons.settings_rounded,
-                      accentColor: AppColors.slate,
-                      onTap: _openSettings,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 24),
-
-              const SizedBox(height: 14),
+              const SizedBox(height: 20),
 
               // ==================================================
               // RECENT INVOICES (PROFESSIONAL BILLING FEED)
@@ -3009,7 +2931,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: 'Total Revenue',
                 subtitle: 'Gross Invoiced Volume',
                 value: isDashboardLoading ? '...' : _money(totalBilling),
-                badgeText: '$invoiceCount Bills',
+                badgeText: '$_fyInvoiceCount Bills',
                 icon: Icons.account_balance_wallet_rounded,
                 isDarkCard: true,
                 accentColor: AppColors.sapphireBright,
@@ -3223,141 +3145,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // QUICK ACTION CARD
-  // ============================================================
-
-  Widget _actionCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback onTap,
-    Color accentColor = AppColors.obsidian,
-    String? tagText,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(
-          colors: [Color(0xFFFFFFFF), Color(0xFFF8FAFC)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        border: Border.all(
-          color: const Color(0xFFE2E8F0),
-          width: 1.15,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0F172A).withValues(alpha: 0.05),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(20),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: accentColor.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(
-                          color: accentColor.withValues(alpha: 0.22),
-                        ),
-                      ),
-                      child: Icon(
-                        icon,
-                        color: accentColor,
-                        size: 21,
-                      ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Icon(
-                        Icons.arrow_outward_rounded,
-                        color: accentColor,
-                        size: 15,
-                      ),
-                    ),
-                  ],
-                ),
-                if (tagText != null && tagText.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accentColor.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: accentColor.withValues(alpha: 0.20),
-                      ),
-                    ),
-                    child: Text(
-                      tagText,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.7,
-                        color: accentColor,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.25,
-                    color: darkBlack,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    height: 1.35,
-                    color: Color(0xFF64748B),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
               ],
             ),
           ),
@@ -3808,19 +3595,19 @@ class _HomeScreenState extends State<HomeScreen> {
         label: '+ Expense',
         icon: Icons.money_off_csred_rounded,
         color: AppColors.crimson,
-        onTap: _openExpensesCashbook,
+        onTap: widget.onQuickExpense ?? _openExpensesCashbook,
+      ),
+      (
+        label: '+ Customer',
+        icon: Icons.person_add_alt_1_rounded,
+        color: AppColors.sapphire,
+        onTap: _addCustomer,
       ),
       (
         label: 'Items Master',
         icon: Icons.inventory_2_rounded,
-        color: AppColors.sapphire,
-        onTap: _openItemCatalog,
-      ),
-      (
-        label: 'Cashbook',
-        icon: Icons.account_balance_wallet_rounded,
         color: const Color(0xFF0F766E),
-        onTap: _openExpensesCashbook,
+        onTap: _openItemCatalog,
       ),
       (
         label: 'GST Reports',

@@ -32,6 +32,7 @@ class _InvoiceDetailsScreenState
     extends State<InvoiceDetailsScreen> {
   Map<String, dynamic>? customer;
   Map<String, dynamic>? _updatedInvoice;
+  List<Map<String, dynamic>> _invoiceItems = [];
 
   bool isLoadingCustomer = true;
   bool isGeneratingPdf = false;
@@ -316,6 +317,19 @@ class _InvoiceDetailsScreenState
       }
     } catch (_) {}
 
+    final currentInv = _updatedInvoice ?? widget.invoice;
+    final invId = int.tryParse('${currentInv['id'] ?? ''}');
+    if (invId != null && invId > 0) {
+      try {
+        final loadedItems = await DatabaseHelper.instance.getInvoiceItems(invId);
+        if (mounted) {
+          setState(() {
+            _invoiceItems = loadedItems;
+          });
+        }
+      } catch (_) {}
+    }
+
     final customerId =
         int.tryParse(
               '${widget.invoice['customer_id'] ?? ''}',
@@ -533,6 +547,14 @@ class _InvoiceDetailsScreenState
       final pdf = await createPdf();
 
       final inv = _updatedInvoice ?? widget.invoice;
+      final docType =
+          (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      final docLabel = docType == 'QUOTATION'
+          ? 'Quotation'
+          : (docType == 'PROFORMA' ? 'Proforma Invoice' : 'Invoice');
+      final docTag = docType == 'QUOTATION'
+          ? 'QUOTATION NO'
+          : (docType == 'PROFORMA' ? 'PROFORMA NO' : 'INVOICE NO');
       final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString().trim();
       final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
       final cleanInv = cleanInvNo.isNotEmpty ? cleanInvNo : '0001';
@@ -543,11 +565,9 @@ class _InvoiceDetailsScreenState
           clientContact != '-' ? clientContact : 'Sir/Madam';
 
       final shareText =
-          'Dear $resolvedContact,\n\nPlease find attached Invoice #$rawInvNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
+          'Dear $resolvedContact,\n\nPlease find attached $docLabel #$rawInvNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
 
-      // Target file name requested by user: PS_TAX_CONSULTANCY - INVOICE NO: ****
-      // Colons are reserved in file systems across Android and Windows, so '-' is used in the filename.
-      final fileName = 'PS_TAX_CONSULTANCY - INVOICE NO - $cleanInv.pdf';
+      final fileName = 'PS_TAX_CONSULTANCY - $docTag - $cleanInv.pdf';
 
       // Write physical file to temporary directory so Android and WhatsApp preserve the exact filename!
       final tempDir = await getTemporaryDirectory();
@@ -679,8 +699,21 @@ class _InvoiceDetailsScreenState
     final total =
         numberValue(invoice['total']);
 
+    final discountAmount =
+        numberValue(invoice['discount_amount']);
+
+    final discountPercent =
+        numberValue(invoice['discount_percent']);
+
+    final roundOff =
+        numberValue(invoice['round_off']);
+
     final paidAmount =
         numberValue(invoice['paid_amount']);
+
+    final docType =
+        (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+    final bool isRealInvoice = docType.isEmpty || docType == 'INVOICE';
 
     // =====================================================
     // GST TYPE
@@ -714,8 +747,12 @@ class _InvoiceDetailsScreenState
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Invoice Details',
+        title: Text(
+          docType == 'QUOTATION'
+              ? 'Quotation Details'
+              : (docType == 'PROFORMA'
+                  ? 'Proforma Invoice Details'
+                  : 'Invoice Details'),
         ),
         actions: [
           IconButton(
@@ -758,20 +795,21 @@ class _InvoiceDetailsScreenState
               }
             },
           ),
-          IconButton(
-            tooltip: 'Send Payment Reminder',
-            icon: const Icon(Icons.notifications_active_outlined),
-            onPressed: () {
-              final due = (total - paidAmount).clamp(0.0, double.infinity);
-              PaymentReminderService.showReminderSheet(
-                context,
-                customer: customer ?? <String, dynamic>{},
-                pendingAmount: due > 0 ? due : total,
-                invoiceNumber: (invoice['invoice_number'] ?? '').toString(),
-                invoiceDate: (invoice['invoice_date'] ?? '').toString(),
-              );
-            },
-          ),
+          if (isRealInvoice)
+            IconButton(
+              tooltip: 'Send Payment Reminder',
+              icon: const Icon(Icons.notifications_active_outlined),
+              onPressed: () {
+                final due = (total - paidAmount).clamp(0.0, double.infinity);
+                PaymentReminderService.showReminderSheet(
+                  context,
+                  customer: customer ?? <String, dynamic>{},
+                  pendingAmount: due > 0 ? due : total,
+                  invoiceNumber: (invoice['invoice_number'] ?? '').toString(),
+                  invoiceDate: (invoice['invoice_date'] ?? '').toString(),
+                );
+              },
+            ),
           IconButton(
             tooltip: 'Office Bank Details & QR',
             icon: const Icon(Icons.account_balance_outlined),
@@ -1064,20 +1102,56 @@ class _InvoiceDetailsScreenState
                               '${invoice['prepared_by']}',
                             ),
 
-                          detailRow(
-                            'Service',
-                            '${invoice['service'] ?? '-'}',
-                          ),
+                          if (_invoiceItems.isNotEmpty) ...[
+                            detailRow(
+                              'Items Count',
+                              '${_invoiceItems.length} item${_invoiceItems.length == 1 ? '' : 's'}',
+                            ),
+                            const Divider(height: 16),
+                            for (final item in _invoiceItems)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${(item['service'] ?? item['description'] ?? 'Service')} '
+                                        '(x${numberValue(item['quantity']).toStringAsFixed(0)} @ ₹${numberValue(item['rate']).toStringAsFixed(2)})',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '₹ ${numberValue(item['subtotal'] ?? item['total']).toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            const Divider(height: 16),
+                          ] else ...[
+                            detailRow(
+                              'Service',
+                              '${invoice['service'] ?? '-'}',
+                            ),
 
-                          detailRow(
-                            'Quantity',
-                            quantity.toString(),
-                          ),
+                            detailRow(
+                              'Quantity',
+                              quantity.toString(),
+                            ),
 
-                          detailRow(
-                            'Rate',
-                            '₹ ${rate.toStringAsFixed(2)}',
-                          ),
+                            detailRow(
+                              'Rate',
+                              '₹ ${rate.toStringAsFixed(2)}',
+                            ),
+                          ],
 
                           detailRow(
                             'GST Type',
@@ -1138,6 +1212,14 @@ class _InvoiceDetailsScreenState
                             '₹ ${subtotal.toStringAsFixed(2)}',
                           ),
 
+                          if (discountAmount > 0.001)
+                            detailRow(
+                              discountPercent > 0
+                                  ? 'Discount (${discountPercent.toStringAsFixed(1)}%)'
+                                  : 'Discount',
+                              '- ₹ ${discountAmount.toStringAsFixed(2)}',
+                            ),
+
                           const SizedBox(
                             height: 4,
                           ),
@@ -1192,6 +1274,12 @@ class _InvoiceDetailsScreenState
                             'Total GST',
                             '₹ ${gstAmount.toStringAsFixed(2)}',
                           ),
+
+                          if (roundOff.abs() > 0.001)
+                            detailRow(
+                              'Round Off',
+                              '${roundOff >= 0 ? '+' : '-'} ₹ ${roundOff.abs().toStringAsFixed(2)}',
+                            ),
 
                           const Divider(
                             height: 25,
@@ -1345,7 +1433,7 @@ class _InvoiceDetailsScreenState
                     ),
                   ),
 
-                  if (paidAmount < total) ...[
+                  if (isRealInvoice && paidAmount < total) ...[
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,

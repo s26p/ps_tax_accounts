@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 
 class ItemCatalogScreen extends StatefulWidget {
@@ -82,9 +83,12 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     final hsnCtrl = TextEditingController(
       text: (existing?['hsn_sac'] ?? '998233').toString(),
     );
+    final rateVal = (existing?['rate'] as num?)?.toDouble();
     final rateCtrl = TextEditingController(
-      text: existing != null
-          ? ((existing['rate'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0)
+      text: rateVal != null
+          ? (rateVal == rateVal.roundToDouble()
+              ? rateVal.toStringAsFixed(0)
+              : rateVal.toStringAsFixed(2))
           : '',
     );
     final descCtrl = TextEditingController(
@@ -95,6 +99,8 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     if (!_units.contains(unit)) unit = _units.first;
     double gstPct = (existing?['gst_percent'] as num?)?.toDouble() ?? 18.0;
     if (!_gstRates.contains(gstPct)) gstPct = 18.0;
+    String? modalError;
+    bool isSaving = false;
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -137,6 +143,26 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                         ),
                       ],
                     ),
+                    if (modalError != null) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppColors.crimsonSoft,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.crimsonBorder),
+                        ),
+                        child: Text(
+                          modalError!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.crimson,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -263,45 +289,79 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        icon: const Icon(Icons.check_rounded),
+                        icon: isSaving
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2),
+                              )
+                            : const Icon(Icons.check_rounded),
                         label: Text(
-                          existing == null ? 'Save to Catalog' : 'Update Item',
+                          isSaving
+                              ? 'Saving...'
+                              : (existing == null ? 'Save to Catalog' : 'Update Item'),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        onPressed: () async {
-                          final cleanName = nameCtrl.text.trim();
-                          final parsedRate =
-                              double.tryParse(rateCtrl.text.trim()) ?? 0.0;
-                          if (cleanName.isEmpty) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text('Please enter an item/service name.'),
-                              ),
-                            );
-                            return;
-                          }
-                          final payload = {
-                            'name': cleanName,
-                            'item_type': itemType,
-                            'hsn_sac': hsnCtrl.text.trim().isEmpty
-                                ? '998233'
-                                : hsnCtrl.text.trim(),
-                            'unit': unit,
-                            'rate': parsedRate,
-                            'gst_percent': gstPct,
-                            'description': descCtrl.text.trim(),
-                            'is_active': 1,
-                          };
-                          if (existing == null) {
-                            await DatabaseHelper.instance.insertCatalogItem(payload);
-                          } else {
-                            final id = (existing['id'] as num?)?.toInt() ?? 0;
-                            if (id > 0) {
-                              await DatabaseHelper.instance.updateCatalogItem(id, payload);
-                            }
-                          }
-                          if (ctx.mounted) Navigator.pop(ctx, true);
-                        },
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final cleanName = nameCtrl.text.trim();
+                                final rawRate = rateCtrl.text.trim();
+                                final parsedRate = rawRate.isEmpty
+                                    ? 0.0
+                                    : double.tryParse(rawRate);
+                                if (cleanName.isEmpty) {
+                                  setModalState(() => modalError =
+                                      'Please enter an item/service name.');
+                                  return;
+                                }
+                                if (parsedRate == null || parsedRate < 0) {
+                                  setModalState(() => modalError =
+                                      'Enter a valid rate (0 or more).');
+                                  return;
+                                }
+
+                                setModalState(() {
+                                  modalError = null;
+                                  isSaving = true;
+                                });
+                                try {
+                                  final payload = {
+                                    'name': cleanName,
+                                    'item_type': itemType,
+                                    'hsn_sac': hsnCtrl.text.trim().isEmpty
+                                        ? '998233'
+                                        : hsnCtrl.text.trim(),
+                                    'unit': unit,
+                                    'rate': parsedRate,
+                                    'gst_percent': gstPct,
+                                    'description': descCtrl.text.trim(),
+                                    'is_active': 1,
+                                  };
+                                  if (existing == null) {
+                                    await DatabaseHelper.instance
+                                        .insertCatalogItem(payload);
+                                  } else {
+                                    final id =
+                                        (existing['id'] as num?)?.toInt() ?? 0;
+                                    if (id > 0) {
+                                      await DatabaseHelper.instance
+                                          .updateCatalogItem(id, payload);
+                                    }
+                                  }
+                                  FirestoreSyncService.instance
+                                      .triggerBackgroundSync();
+                                  if (ctx.mounted) Navigator.pop(ctx, true);
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    setModalState(() {
+                                      isSaving = false;
+                                      modalError = 'Failed to save item: $e';
+                                    });
+                                  }
+                                }
+                              },
                       ),
                     ),
                   ],
@@ -578,7 +638,9 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.end,
                                       children: [
                                         Text(
-                                          '₹${rate.toStringAsFixed(0)}',
+                                          rate == rate.roundToDouble()
+                                              ? '₹${rate.toStringAsFixed(0)}'
+                                              : '₹${rate.toStringAsFixed(2)}',
                                           style: const TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w900,

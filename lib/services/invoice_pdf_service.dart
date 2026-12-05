@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../utils/number_to_words.dart';
 
 class InvoicePdfService {
   // ============================================================
@@ -189,11 +190,23 @@ class InvoicePdfService {
     // INVOICE METADATA
     // ----------------------------------------------------------
     final docType = safeText(invoice['doc_type'], fallback: 'INVOICE').toUpperCase();
+    final isQuoteOrProforma =
+        docType == 'QUOTATION' || docType == 'PROFORMA';
     final docHeading = docType == 'QUOTATION'
         ? 'QUOTATION / ESTIMATE'
         : docType == 'PROFORMA'
             ? 'PROFORMA INVOICE'
             : 'TAX INVOICE';
+    final docSubjectLabel = docType == 'QUOTATION'
+        ? 'Quotation'
+        : docType == 'PROFORMA'
+            ? 'Proforma Invoice'
+            : 'Tax Invoice';
+    final docTagLabel = docType == 'QUOTATION'
+        ? 'QUOTATION NO'
+        : docType == 'PROFORMA'
+            ? 'PROFORMA NO'
+            : 'INVOICE NO';
 
     final invoiceNumber = firstNonEmpty([
       invoice['invoice_number'],
@@ -348,12 +361,24 @@ class InvoicePdfService {
     double subtotal = toDouble(invoice['subtotal']);
     if (subtotal <= 0) {
       subtotal = items.fold(0.0, (acc, item) {
-        final a = toDouble(item['amount']);
-        return acc + (a > 0 ? a : toDouble(item['quantity']) * toDouble(item['rate']));
+        final s = toDouble(item['subtotal']);
+        if (s > 0) return acc + s;
+        final qty = toDouble(item['quantity']);
+        final r = toDouble(item['rate']);
+        return acc + (qty > 0 && r > 0 ? qty * r : toDouble(item['amount']));
       });
     }
 
     final gstPercent = toDouble(invoice['gst_percent']);
+    final discountAmount = toDouble(invoice['discount_amount']);
+    final roundOff = toDouble(invoice['round_off']);
+    final taxableBase =
+        (subtotal - discountAmount).clamp(0.0, double.infinity);
+
+    double cgst = toDouble(invoice['cgst']);
+    double sgst = toDouble(invoice['sgst']);
+    double igst = toDouble(invoice['igst']);
+    final bool hasStoredTax = cgst > 0 || sgst > 0 || igst > 0;
 
     String gstType = safeText(invoice['gst_type'], fallback: 'LOCAL').toUpperCase();
     final isExplicitNoGst = gstType == 'WITHOUT_GST' ||
@@ -361,39 +386,34 @@ class InvoicePdfService {
         gstType == 'NO GST' ||
         gstType == 'WITHOUT GST';
     if (!isExplicitNoGst &&
+        !hasStoredTax &&
         customerGstin.length >= 2 &&
         !customerGstin.startsWith(homeStateCode)) {
       gstType = 'INTERSTATE';
     }
 
-    double cgst = toDouble(invoice['cgst']);
-    double sgst = toDouble(invoice['sgst']);
-    double igst = toDouble(invoice['igst']);
-
-    if (cgst == 0 && sgst == 0 && igst == 0 && gstPercent > 0) {
+    if (cgst == 0 && sgst == 0 && igst == 0 && gstPercent > 0 && !isExplicitNoGst) {
       if (gstType == 'INTERSTATE') {
-        igst = subtotal * (gstPercent / 100.0);
+        igst = taxableBase * (gstPercent / 100.0);
       } else {
-        cgst = subtotal * ((gstPercent / 2.0) / 100.0);
-        sgst = subtotal * ((gstPercent / 2.0) / 100.0);
+        cgst = taxableBase * ((gstPercent / 2.0) / 100.0);
+        sgst = taxableBase * ((gstPercent / 2.0) / 100.0);
       }
     }
 
     double total = toDouble(invoice['total']);
-    final discountAmount = toDouble(invoice['discount_amount']);
-    final roundOff = toDouble(invoice['round_off']);
     if (total <= 0) {
-      total = (subtotal - discountAmount) + cgst + sgst + igst + roundOff;
+      total = taxableBase + cgst + sgst + igst + roundOff;
     }
 
     final paidAmount = toDouble(invoice['paid_amount']);
     final paymentStatus = safeText(invoice['payment_status']).toUpperCase();
     final isPaid = paymentStatus == 'PAID';
-    final payableAmount = isPaid
+    final payableAmount = (isPaid || isQuoteOrProforma)
         ? 0.0
         : ((total - paidAmount) > 0 ? (total - paidAmount) : 0.0);
 
-    final amountInWords = amountToWords(total.round());
+    final amountInWords = NumberToWords.rupees(total);
 
     // ----------------------------------------------------------
     // SAVED TERMS & CONDITIONS
@@ -409,14 +429,14 @@ class InvoicePdfService {
     final cleanCustomerName =
         customerName.replaceAll(RegExp(r'[/\\?%*:|"<>]'), ' ').trim();
     final documentTitle =
-        'PS_TAX_CONSULTANCY - INVOICE NO: $cleanInvoiceNo';
+        'PS_TAX_CONSULTANCY - $docTagLabel: $cleanInvoiceNo';
 
     final pdf = pw.Document(
       title: documentTitle,
       author: businessName,
       creator: 'PS Tax Consultancy',
-      subject: 'Tax Invoice $invoiceNumber for $customerName',
-      keywords: 'Tax Invoice, GST, $cleanInvoiceNo, $cleanCustomerName',
+      subject: '$docSubjectLabel $invoiceNumber for $customerName',
+      keywords: '$docSubjectLabel, GST, $cleanInvoiceNo, $cleanCustomerName',
     );
 
     pdf.addPage(
@@ -430,6 +450,7 @@ class InvoicePdfService {
           return _buildCorporateHeader(
             showLogo: showLogo,
             logoImage: logoImage,
+            docType: docType,
             docHeading: docHeading,
             businessName: businessName,
             ownerName: ownerName,
@@ -545,7 +566,7 @@ class InvoicePdfService {
                 text: pw.TextSpan(
                   children: [
                     pw.TextSpan(
-                      text: 'Total Invoice Value (in words): ',
+                      text: 'Total $docSubjectLabel Value (in words): ',
                       style: pw.TextStyle(
                         font: boldFont,
                         fontSize: 7.2,
@@ -553,7 +574,7 @@ class InvoicePdfService {
                       ),
                     ),
                     pw.TextSpan(
-                      text: 'Indian Rupees $amountInWords Only.',
+                      text: 'Indian $amountInWords.',
                       style: pw.TextStyle(
                         font: regularFont,
                         fontSize: 7.2,
@@ -583,7 +604,7 @@ class InvoicePdfService {
                       swiftCode: swiftCode,
                       upiId: upiId,
                       totalAmount: payableAmount,
-                      isPaid: isPaid,
+                      isPaid: isPaid || isQuoteOrProforma,
                       invoiceNumber: invoiceNumber,
                       businessName: businessName,
                       boldFont: boldFont,
@@ -599,12 +620,12 @@ class InvoicePdfService {
                     subtotal: subtotal,
                     discountAmount: discountAmount,
                     roundOff: roundOff,
-                    cgst: cgst,
-                    sgst: sgst,
-                    igst: igst,
+                    cgst: showGstDetails ? cgst : 0.0,
+                    sgst: showGstDetails ? sgst : 0.0,
+                    igst: showGstDetails ? igst : 0.0,
                     gstPercent: showGstDetails ? gstPercent : 0.0,
                     total: total,
-                    gstType: gstType,
+                    gstType: showGstDetails ? gstType : 'WITHOUT_GST',
                     boldFont: boldFont,
                     regularFont: regularFont,
                   ),
@@ -614,27 +635,21 @@ class InvoicePdfService {
 
             pw.SizedBox(height: 10),
 
-            // 5. STANDARD TERMS & CONDITIONS + AUTHORIZED SIGNATORY (Side-by-side)
-            pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                if (includeTerms) ...[
-                  pw.Expanded(
-                    flex: 60,
-                    child: _buildTermsBox(
-                      savedTerms: savedTerms,
-                      invoiceNumber: invoiceNumber,
-                      businessEmail: businessEmail,
-                      paymentTerms: paymentTerms,
-                      boldFont: boldFont,
-                      regularFont: regularFont,
-                    ),
-                  ),
-                  pw.SizedBox(width: 14),
-                ] else
-                  pw.Spacer(flex: 60),
-                pw.Expanded(
-                  flex: 40,
+            // 5. STANDARD TERMS & CONDITIONS + AUTHORIZED SIGNATORY
+            if (includeTerms && savedTerms.length > 6) ...[
+              _buildTermsBox(
+                savedTerms: savedTerms,
+                invoiceNumber: invoiceNumber,
+                businessEmail: businessEmail,
+                paymentTerms: paymentTerms,
+                boldFont: boldFont,
+                regularFont: regularFont,
+              ),
+              pw.SizedBox(height: 10),
+              pw.Align(
+                alignment: pw.Alignment.centerRight,
+                child: pw.SizedBox(
+                  width: 215,
                   child: _buildSignatureBox(
                     businessName: businessName,
                     ownerName: ownerName,
@@ -644,8 +659,39 @@ class InvoicePdfService {
                     regularFont: regularFont,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ] else
+              pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  if (includeTerms) ...[
+                    pw.Expanded(
+                      flex: 60,
+                      child: _buildTermsBox(
+                        savedTerms: savedTerms,
+                        invoiceNumber: invoiceNumber,
+                        businessEmail: businessEmail,
+                        paymentTerms: paymentTerms,
+                        boldFont: boldFont,
+                        regularFont: regularFont,
+                      ),
+                    ),
+                    pw.SizedBox(width: 14),
+                  ] else
+                    pw.Spacer(flex: 60),
+                  pw.Expanded(
+                    flex: 40,
+                    child: _buildSignatureBox(
+                      businessName: businessName,
+                      ownerName: ownerName,
+                      preparedBy: preparedBy,
+                      signatureImage: signatureImage,
+                      boldFont: boldFont,
+                      regularFont: regularFont,
+                    ),
+                  ),
+                ],
+              ),
           ];
         },
       ),
@@ -660,6 +706,7 @@ class InvoicePdfService {
   static pw.Widget _buildCorporateHeader({
     required bool showLogo,
     required pw.MemoryImage? logoImage,
+    String docType = 'INVOICE',
     String docHeading = 'TAX INVOICE',
     required String businessName,
     required String ownerName,
@@ -851,9 +898,32 @@ class InvoicePdfService {
                     ),
                   ),
                   pw.SizedBox(height: 5),
-                  _metaRow('Invoice Number', invoiceNumber, boldFont, regularFont),
-                  _metaRow('Invoice Date', invoiceDate, boldFont, regularFont),
-                  _metaRow('Payment Terms', paymentTerms, boldFont, regularFont),
+                  _metaRow(
+                    docType == 'QUOTATION'
+                        ? 'Quotation No'
+                        : docType == 'PROFORMA'
+                            ? 'Proforma No'
+                            : 'Invoice Number',
+                    invoiceNumber,
+                    boldFont,
+                    regularFont,
+                  ),
+                  _metaRow(
+                    docType == 'QUOTATION'
+                        ? 'Quotation Date'
+                        : docType == 'PROFORMA'
+                            ? 'Proforma Date'
+                            : 'Invoice Date',
+                    invoiceDate,
+                    boldFont,
+                    regularFont,
+                  ),
+                  _metaRow(
+                    docType == 'QUOTATION' ? 'Validity' : 'Payment Terms',
+                    paymentTerms,
+                    boldFont,
+                    regularFont,
+                  ),
                   if (clientPoNumber.isNotEmpty)
                     _metaRow('Client PO Number', clientPoNumber, boldFont, regularFont),
                   if (placeOfSupply.isNotEmpty)
@@ -1070,9 +1140,10 @@ class InvoicePdfService {
           : (qty > 0 ? '${formatQuantity(qty)} Nos' : '1 Nos');
 
       final rate = toDouble(it['rate']);
-      final amount = toDouble(it['amount']) > 0
-          ? toDouble(it['amount'])
-          : (qty > 0 && rate > 0 ? qty * rate : toDouble(it['subtotal']));
+      final subVal = toDouble(it['subtotal']);
+      final amount = subVal > 0
+          ? subVal
+          : (qty > 0 && rate > 0 ? qty * rate : toDouble(it['amount']));
 
       rows.add(
         pw.TableRow(
@@ -1310,6 +1381,7 @@ class InvoicePdfService {
   }) {
     final halfPercent = gstPercent > 0 ? gstPercent / 2.0 : 0.0;
     final hasAnyStoredTax = cgst > 0 || sgst > 0 || igst > 0;
+    final taxableBase = (subtotal - discountAmount).clamp(0.0, double.infinity);
     final isNoGst = gstType == 'WITHOUT_GST' ||
         gstType == 'NO_GST' ||
         gstType == 'NO GST' ||
@@ -1331,20 +1403,20 @@ class InvoicePdfService {
           _calcRow('SGST (0.0%):', money(0.0), boldFont, regularFont),
           _calcRow(
             'IGST (${formatPercent(gstPercent)}%):',
-            money(igst > 0 ? igst : subtotal * (gstPercent / 100)),
+            money(igst > 0 ? igst : taxableBase * (gstPercent / 100)),
             boldFont,
             regularFont,
           ),
         ] else ...[
           _calcRow(
             'CGST (${formatPercent(halfPercent)}%):',
-            money(cgst > 0 ? cgst : subtotal * (halfPercent / 100)),
+            money(cgst > 0 ? cgst : taxableBase * (halfPercent / 100)),
             boldFont,
             regularFont,
           ),
           _calcRow(
             'SGST (${formatPercent(halfPercent)}%):',
-            money(sgst > 0 ? sgst : subtotal * (halfPercent / 100)),
+            money(sgst > 0 ? sgst : taxableBase * (halfPercent / 100)),
             boldFont,
             regularFont,
           ),
@@ -1569,15 +1641,19 @@ class InvoicePdfService {
     return pw.Padding(
       padding: const pw.EdgeInsets.only(bottom: 2.2),
       child: pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
             '$label:',
             style: pw.TextStyle(font: regular, fontSize: 5.8, color: grey),
           ),
-          pw.Text(
-            value,
-            style: pw.TextStyle(font: bold, fontSize: 5.9, color: darkGrey),
+          pw.SizedBox(width: 6),
+          pw.Expanded(
+            child: pw.Text(
+              value,
+              textAlign: pw.TextAlign.right,
+              style: pw.TextStyle(font: bold, fontSize: 5.9, color: darkGrey),
+            ),
           ),
         ],
       ),
@@ -1794,7 +1870,7 @@ class InvoicePdfService {
   // NUMBER TO WORDS (INDIAN NUMBERING SYSTEM)
   // ============================================================
   static String amountToWords(int number) {
-    if (number == 0) return 'Zero Rupees';
+    if (number == 0) return 'Zero';
     if (number < 0) return 'Minus ${amountToWords(number.abs())}';
 
     final parts = <String>[];
@@ -1914,22 +1990,45 @@ class InvoicePdfService {
       });
     }
 
-    final subtotal = toDouble(invoice['subtotal']);
     final discount = toDouble(invoice['discount_amount']);
     final cgst = toDouble(invoice['cgst']);
     final sgst = toDouble(invoice['sgst']);
     final igst = toDouble(invoice['igst']);
     final roundOff = toDouble(invoice['round_off']);
-    final total = toDouble(invoice['total']);
+    double subtotal = toDouble(invoice['subtotal']);
+    if (subtotal <= 0) {
+      subtotal = items.fold(0.0, (acc, it) {
+        final s = toDouble(it['subtotal']);
+        if (s > 0) return acc + s;
+        final q = toDouble(it['quantity']);
+        final r = toDouble(it['rate']);
+        return acc + (q > 0 && r > 0 ? q * r : toDouble(it['total']));
+      });
+    }
+    double total = toDouble(invoice['total']);
+    if (total <= 0) {
+      total = (subtotal - discount).clamp(0.0, double.infinity) +
+          cgst +
+          sgst +
+          igst +
+          roundOff;
+    }
     final paid = toDouble(invoice['paid_amount']);
-    final due = (total - paid).clamp(0.0, double.infinity);
+    final status = safeText(invoice['payment_status']).toUpperCase();
+    final isPaid = status == 'PAID';
+    final isQuoteOrProforma = docType == 'QUOTATION' || docType == 'PROFORMA';
+    final due = (isPaid || isQuoteOrProforma)
+        ? 0.0
+        : (total - paid).clamp(0.0, double.infinity);
 
-    final upiUri = buildUpiUri(
-      upiId: upiId,
-      businessName: businessName,
-      amount: due > 0 ? due : total,
-      invoiceNumber: invNo,
-    );
+    final upiUri = (!isPaid && !isQuoteOrProforma && upiId.isNotEmpty)
+        ? buildUpiUri(
+            upiId: upiId,
+            businessName: businessName,
+            amount: due > 0 ? due : total,
+            invoiceNumber: invNo,
+          )
+        : '';
 
     final double pageWidth = width58mm
         ? 58 * PdfPageFormat.mm
@@ -2063,7 +2162,12 @@ class InvoicePdfService {
             if (igst > 0)
               _thermalRow('IGST', igst.toStringAsFixed(2), regularFont, baseSize),
             if (roundOff.abs() > 0.001)
-              _thermalRow('Round Off', roundOff.toStringAsFixed(2), regularFont, baseSize),
+              _thermalRow(
+                'Round Off',
+                '${roundOff >= 0 ? '+' : ''}${roundOff.toStringAsFixed(2)}',
+                regularFont,
+                baseSize,
+              ),
             pw.Divider(thickness: 0.6),
             _thermalRow('GRAND TOTAL', 'Rs. ${total.toStringAsFixed(2)}', boldFont, baseSize + 1),
             if (paid > 0)

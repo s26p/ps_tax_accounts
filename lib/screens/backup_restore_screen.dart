@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 
 class BackupRestoreScreen extends StatefulWidget {
   const BackupRestoreScreen({super.key});
@@ -293,6 +294,8 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       // Restore only keys present in the backup.
       // Keys missing from the backup are intentionally left untouched.
       await _restorePreferences(preferences);
+      FirestoreSyncService.instance.resetSyncState();
+      FirestoreSyncService.instance.syncEventNotifier.value++;
 
       _message(
         'Restore completed. Please close and reopen the app.',

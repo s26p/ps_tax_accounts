@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/financial_year.dart';
 import 'item_catalog_screen.dart';
 
 class CreateInvoiceScreen extends StatefulWidget {
@@ -127,11 +128,12 @@ class _CreateInvoiceScreenState
       invoiceNumberController.text = existingInvoiceNumber;
       final rawDate = widget.invoice?['invoice_date']?.toString();
       if (rawDate != null && rawDate.isNotEmpty) {
-        selectedInvoiceDate = DateTime.tryParse(rawDate) ?? DateTime.now();
+        selectedInvoiceDate =
+            FinancialYear.parseDate(rawDate) ?? DateTime.now();
       }
       final rawDue = widget.invoice?['due_date']?.toString();
       if (rawDue != null && rawDue.isNotEmpty) {
-        selectedDueDate = DateTime.tryParse(rawDue) ??
+        selectedDueDate = FinancialYear.parseDate(rawDue) ??
             selectedInvoiceDate.add(const Duration(days: 15));
       }
       final savedDiscPct = (widget.invoice?['discount_percent'] as num?)?.toDouble() ?? 0.0;
@@ -760,7 +762,7 @@ class _CreateInvoiceScreenState
         calcDiscAmt = calculatedSubtotal * calcDiscPct / 100.0;
       } else {
         calcDiscAmt = rawDisc.clamp(0.0, calculatedSubtotal);
-        calcDiscPct = (calcDiscAmt / calculatedSubtotal) * 100.0;
+        calcDiscPct = 0.0;
       }
     }
     final taxableBase =

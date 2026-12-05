@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -14,8 +16,27 @@ class DatabaseHelper {
 
   static Database? _database;
   static Future<Database>? _databaseOpenFuture;
+  static Future<void>? _lifecycleFuture;
   static int _placeholderSeq = 0;
   static Future<void> _remoteSyncChain = Future<void>.value();
+
+  static Future<T> _runWithLifecycleLock<T>(Future<T> Function() action) async {
+    while (_lifecycleFuture != null) {
+      try {
+        await _lifecycleFuture;
+      } catch (_) {}
+    }
+    final completer = Completer<void>();
+    _lifecycleFuture = completer.future;
+    try {
+      return await action();
+    } finally {
+      if (identical(_lifecycleFuture, completer.future)) {
+        _lifecycleFuture = null;
+      }
+      completer.complete();
+    }
+  }
 
   static Future<T> _runRemoteSyncSerialized<T>(Future<T> Function() action) {
     final next = _remoteSyncChain.catchError((_) {}).then((_) => action());
@@ -63,6 +84,11 @@ class DatabaseHelper {
   // ============================================================
 
   Future<Database> get database async {
+    while (_lifecycleFuture != null) {
+      try {
+        await _lifecycleFuture;
+      } catch (_) {}
+    }
     if (_database != null) {
       return _database!;
     }
@@ -94,11 +120,12 @@ class DatabaseHelper {
       // Make sure permanent invoice sequence table exists.
       await _ensureInvoiceSequenceTable(db);
 
+      // Ensure extended business fields & Vyapar/MyBillBook tables exist first
+      // so cloud sync schema attaches cleanly to all tables.
+      await _ensureExtendedBusinessColumns(db);
+
       // Install idempotent local cloud-sync metadata and queue.
       await _ensureCloudSyncSchema(db);
-
-      // Ensure extended business fields (dsc_expiry_date in customers, prepared_by in invoices).
-      await _ensureExtendedBusinessColumns(db);
 
       _database = db;
       return db;
@@ -119,6 +146,8 @@ class DatabaseHelper {
       'invoices',
       'invoice_items',
       'payments',
+      'expenses',
+      'catalog_items',
     ];
 
     const columnDefinitions = <String, String>{
@@ -365,8 +394,13 @@ class DatabaseHelper {
           expense_date TEXT NOT NULL,
           receipt_ref TEXT,
           notes TEXT,
+          sync_id TEXT,
+          cloud_id INTEGER,
+          sync_status TEXT NOT NULL DEFAULT 'pending',
           created_at TEXT,
-          updated_at TEXT
+          updated_at TEXT,
+          deleted_at TEXT,
+          version INTEGER NOT NULL DEFAULT 1
         )
       ''');
 
@@ -381,8 +415,13 @@ class DatabaseHelper {
           gst_percent REAL NOT NULL DEFAULT 18,
           description TEXT,
           is_active INTEGER NOT NULL DEFAULT 1,
+          sync_id TEXT,
+          cloud_id INTEGER,
+          sync_status TEXT NOT NULL DEFAULT 'pending',
           created_at TEXT,
-          updated_at TEXT
+          updated_at TEXT,
+          deleted_at TEXT,
+          version INTEGER NOT NULL DEFAULT 1
         )
       ''');
 
@@ -410,7 +449,9 @@ class DatabaseHelper {
           ('MSME / Udyam Registration', 'SERVICE', '998311', 'Filing', 1000.0, 18.0, 'Udyam certificate & NIC classification'),
           ('Company / LLP Incorporation', 'SERVICE', '998239', 'Filing', 15000.0, 18.0, 'SPICe+ / FiLLiP incorporation, PAN, TAN & MOA/AOA'),
         ];
+        var idx = 0;
         for (final item in defaultCatalog) {
+          idx++;
           await db.insert('catalog_items', {
             'name': item.$1,
             'item_type': item.$2,
@@ -420,6 +461,9 @@ class DatabaseHelper {
             'gst_percent': item.$6,
             'description': item.$7,
             'is_active': 1,
+            'sync_id': 'default_catalog_$idx',
+            'sync_status': 'synced',
+            'version': 1,
             'created_at': nowIso,
             'updated_at': nowIso,
           });
@@ -447,6 +491,8 @@ class DatabaseHelper {
       'invoices',
       'invoice_items',
       'payments',
+      'expenses',
+      'catalog_items',
     };
 
     if (!allowedTables.contains(entityType) ||
@@ -503,10 +549,14 @@ class DatabaseHelper {
                  c.pan AS customer_pan,
                  i.service, i.quantity, i.rate, i.gst_percent, i.gst_type,
                  i.subtotal, i.cgst, i.sgst, i.igst, i.gst_amount, i.total,
+                 i.doc_type, i.discount_amount, i.discount_percent, i.round_off,
+                 i.due_date, i.notes, i.converted_from_id,
+                 conv.sync_id AS converted_from_sync_id,
                  i.payment_status, i.paid_amount, i.payment_date, i.payment_mode,
                  i.prepared_by, i.created_at, i.updated_at, i.version
           FROM invoices i
           LEFT JOIN customers c ON c.id = i.customer_id
+          LEFT JOIN invoices conv ON conv.id = i.converted_from_id
           WHERE i.id = ? AND i.sync_id = ?
           LIMIT 1
           ''',
@@ -549,6 +599,33 @@ class DatabaseHelper {
         );
         break;
 
+      case 'expenses':
+        rows = await db.rawQuery(
+          '''
+          SELECT title, category, vendor_name, amount, gst_amount,
+                 payment_mode, expense_date, receipt_ref, notes,
+                 created_at, updated_at, version
+          FROM expenses
+          WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'catalog_items':
+        rows = await db.rawQuery(
+          '''
+          SELECT name, item_type, hsn_sac, unit, rate, gst_percent,
+                 description, is_active, created_at, updated_at, version
+          FROM catalog_items
+          WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
       default:
         throw StateError('Unsupported local sync entity.');
     }
@@ -585,7 +662,13 @@ class DatabaseHelper {
     required bool forceAll,
   }) async {
     int queued = 0;
-    const tables = ['customers', 'invoices', 'payments'];
+    const tables = [
+      'customers',
+      'invoices',
+      'payments',
+      'expenses',
+      'catalog_items',
+    ];
 
     for (final table in tables) {
       try {
@@ -642,13 +725,15 @@ class DatabaseHelper {
       'customers': 0,
       'invoices': 0,
       'payments': 0,
+      'expenses': 0,
+      'catalog_items': 0,
       'failed': 0,
     };
 
     final pendingRows = await db.rawQuery('''
       SELECT entity_type, COUNT(*) AS cnt
       FROM sync_queue
-      WHERE attempts < 5 AND entity_type IN ('customers', 'invoices', 'payments')
+      WHERE attempts < 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items')
       GROUP BY entity_type
     ''');
     for (final row in pendingRows) {
@@ -660,7 +745,7 @@ class DatabaseHelper {
 
     counts['failed'] = Sqflite.firstIntValue(
           await db.rawQuery(
-            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN ('customers', 'invoices', 'payments')",
+            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items')",
           ),
         ) ??
         0;
@@ -695,12 +780,16 @@ class DatabaseHelper {
                  'Invoice #' || sq.local_id
                )
                WHEN 'payments' THEN 'Payment ₹' || printf('%.2f', COALESCE(p.amount, 0)) || ' (' || COALESCE(NULLIF(p.payment_mode, ''), 'CASH') || ')'
+               WHEN 'expenses' THEN COALESCE(NULLIF(ex.title, ''), 'Expense #' || sq.local_id)
+               WHEN 'catalog_items' THEN COALESCE(NULLIF(ci.name, ''), 'Item #' || sq.local_id)
                ELSE sq.entity_type || ' #' || sq.local_id
              END AS display_label,
              CASE sq.entity_type
                WHEN 'customers' THEN COALESCE(c.mobile, '')
                WHEN 'invoices' THEN COALESCE(NULLIF(ic.business_name, ''), NULLIF(ic.name, ''), '')
                WHEN 'payments' THEN COALESCE(NULLIF(pc.business_name, ''), NULLIF(pc.name, ''), '')
+               WHEN 'expenses' THEN COALESCE(ex.category, '')
+               WHEN 'catalog_items' THEN COALESCE(ci.hsn_sac, '')
                ELSE ''
              END AS secondary_label
       FROM sync_queue sq
@@ -709,7 +798,9 @@ class DatabaseHelper {
       LEFT JOIN customers ic ON sq.entity_type = 'invoices' AND ic.id = i.customer_id
       LEFT JOIN payments p ON sq.entity_type = 'payments' AND p.id = sq.local_id
       LEFT JOIN customers pc ON sq.entity_type = 'payments' AND pc.id = p.customer_id
-      WHERE sq.entity_type IN ('customers', 'invoices', 'payments')
+      LEFT JOIN expenses ex ON sq.entity_type = 'expenses' AND ex.id = sq.local_id
+      LEFT JOIN catalog_items ci ON sq.entity_type = 'catalog_items' AND ci.id = sq.local_id
+      WHERE sq.entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items')
       ORDER BY sq.attempts DESC, sq.id ASC
       LIMIT ?
       ''',
@@ -726,7 +817,7 @@ class DatabaseHelper {
     final safeLimit = limit < 1 ? 1 : (limit > 500 ? 500 : limit);
     return db.query(
       'sync_queue',
-      where: 'attempts < 5',
+      where: "attempts < 5 AND entity_type <> 'invoice_items'",
       orderBy: 'id ASC',
       limit: safeLimit,
     );
@@ -857,7 +948,17 @@ class DatabaseHelper {
         if (existingCust.isNotEmpty) {
           final custId = _safeInt(existingCust.first['id']);
           await db.transaction((txn) async {
+            final maxQ = Sqflite.firstIntValue(
+                  await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
+                ) ??
+                0;
             await _deleteCustomerCascade(txn, custId);
+            await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
+            await txn.delete(
+              'sync_queue',
+              where: "entity_type = 'customers' AND sync_id = ?",
+              whereArgs: [syncId],
+            );
           });
         }
         return;
@@ -929,7 +1030,17 @@ class DatabaseHelper {
         if (existingInv.isNotEmpty) {
           final invId = _safeInt(existingInv.first['id']);
           await db.transaction((txn) async {
+            final maxQ = Sqflite.firstIntValue(
+                  await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
+                ) ??
+                0;
             await _deleteInvoiceCascade(txn, invId);
+            await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
+            await txn.delete(
+              'sync_queue',
+              where: "entity_type = 'invoices' AND sync_id = ?",
+              whereArgs: [syncId],
+            );
           });
         }
         return;
@@ -999,10 +1110,25 @@ class DatabaseHelper {
 
       final remoteVersion = _safeInt(remote['version'], 1);
       final nowIso = DateTime.now().toIso8601String();
+      int? convertedFromId =
+          (remote['converted_from_id'] as num?)?.toInt();
+      final convertedFromSyncId =
+          remote['converted_from_sync_id']?.toString() ?? '';
+      if (convertedFromSyncId.isNotEmpty) {
+        final resolvedId = await getInvoiceIdBySyncId(convertedFromSyncId);
+        if (resolvedId != null && resolvedId > 0) {
+          convertedFromId = resolvedId;
+        }
+      }
+
+      final rawDocType =
+          (remote['doc_type']?.toString() ?? 'INVOICE').trim().toUpperCase();
+      final docType = rawDocType.isEmpty ? 'INVOICE' : rawDocType;
 
       final invoiceData = <String, dynamic>{
         'invoice_number': remote['invoice_number']?.toString() ?? '',
         'invoice_date': _safeIsoString(remote['invoice_date']) ?? '',
+        'due_date': _safeIsoString(remote['due_date']),
         'customer_id': localCustomerId,
         'service': remote['service']?.toString() ?? '',
         'quantity': _safeDouble(remote['quantity'], 1.0),
@@ -1014,7 +1140,13 @@ class DatabaseHelper {
         'sgst': _safeDouble(remote['sgst']),
         'igst': _safeDouble(remote['igst']),
         'gst_amount': _safeDouble(remote['gst_amount']),
+        'discount_amount': _safeDouble(remote['discount_amount']),
+        'discount_percent': _safeDouble(remote['discount_percent']),
+        'round_off': _safeDouble(remote['round_off']),
         'total': _safeDouble(remote['total']),
+        'doc_type': docType,
+        'notes': remote['notes']?.toString(),
+        'converted_from_id': convertedFromId,
         'payment_status': remote['payment_status']?.toString() ?? 'PENDING',
         'paid_amount': _safeDouble(remote['paid_amount']),
         'payment_date': _safeIsoString(remote['payment_date']),
@@ -1062,6 +1194,10 @@ class DatabaseHelper {
             'invoice_items',
             where: 'invoice_id = ?',
             whereArgs: [invoiceId],
+          );
+          await txn.delete(
+            'sync_queue',
+            where: "entity_type = 'invoice_items'",
           );
         } else {
           invoiceId = await txn.insert('invoices', invoiceData);
@@ -1116,7 +1252,17 @@ class DatabaseHelper {
           final linkedInvoiceId = existingPay.isNotEmpty
               ? (existingPay.first['invoice_id'] as num?)?.toInt()
               : null;
+          final maxQ = Sqflite.firstIntValue(
+                await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
+              ) ??
+              0;
           await txn.delete('payments', where: 'sync_id = ?', whereArgs: [syncId]);
+          await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
+          await txn.delete(
+            'sync_queue',
+            where: "entity_type = 'payments' AND sync_id = ?",
+            whereArgs: [syncId],
+          );
           if (linkedInvoiceId != null && linkedInvoiceId > 0) {
             await _recalculateInvoiceFromPayments(
               txn,
@@ -1215,6 +1361,145 @@ class DatabaseHelper {
             localInvoiceId,
             enqueueSync: false,
           );
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteExpense(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final maxQ = Sqflite.firstIntValue(
+                await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
+              ) ??
+              0;
+          await txn.delete('expenses', where: 'sync_id = ?', whereArgs: [syncId]);
+          await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
+          await txn.delete(
+            'sync_queue',
+            where: "entity_type = 'expenses' AND sync_id = ?",
+            whereArgs: [syncId],
+          );
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = DateTime.now().toIso8601String();
+      final expenseData = <String, dynamic>{
+        'title': remote['title']?.toString() ?? '',
+        'category': remote['category']?.toString() ?? 'Office Rent',
+        'vendor_name': remote['vendor_name']?.toString(),
+        'amount': _safeDouble(remote['amount']),
+        'gst_amount': _safeDouble(remote['gst_amount']),
+        'payment_mode': remote['payment_mode']?.toString() ?? 'Cash',
+        'expense_date': _safeIsoString(remote['expense_date']) ?? '',
+        'receipt_ref': remote['receipt_ref']?.toString(),
+        'notes': remote['notes']?.toString(),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'expenses',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final localVersion = _safeInt(existing.first['version']);
+          final localStatus = existing.first['sync_status']?.toString() ?? '';
+          if (localStatus == 'pending' && localVersion > remoteVersion) {
+            return;
+          }
+          await txn.update(
+            'expenses',
+            expenseData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('expenses', expenseData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteCatalogItem(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final maxQ = Sqflite.firstIntValue(
+                await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
+              ) ??
+              0;
+          await txn.delete('catalog_items', where: 'sync_id = ?', whereArgs: [syncId]);
+          await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
+          await txn.delete(
+            'sync_queue',
+            where: "entity_type = 'catalog_items' AND sync_id = ?",
+            whereArgs: [syncId],
+          );
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = DateTime.now().toIso8601String();
+      final itemData = <String, dynamic>{
+        'name': remote['name']?.toString() ?? '',
+        'item_type': remote['item_type']?.toString() ?? 'SERVICE',
+        'hsn_sac': remote['hsn_sac']?.toString() ?? '998233',
+        'unit': remote['unit']?.toString() ?? 'Nos',
+        'rate': _safeDouble(remote['rate']),
+        'gst_percent': _safeDouble(remote['gst_percent'], 18.0),
+        'description': remote['description']?.toString(),
+        'is_active': _safeInt(remote['is_active'], 1),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'catalog_items',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          final localVersion = _safeInt(existing.first['version']);
+          final localStatus = existing.first['sync_status']?.toString() ?? '';
+          if (localStatus == 'pending' && localVersion > remoteVersion) {
+            return;
+          }
+          await txn.update(
+            'catalog_items',
+            itemData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('catalog_items', itemData);
         }
       });
     });
@@ -2402,6 +2687,10 @@ class DatabaseHelper {
         where: 'invoice_id = ?',
         whereArgs: [invoiceId],
       );
+      await txn.delete(
+        'sync_queue',
+        where: "entity_type = 'invoice_items'",
+      );
 
       for (final item in items) {
         final service =
@@ -2633,6 +2922,7 @@ class DatabaseHelper {
              c.mobile as customer_mobile
       FROM invoices i
       LEFT JOIN customers c ON i.customer_id = c.id
+      WHERE $_realInvoiceFilter
       ORDER BY i.id DESC
       LIMIT ?
       ''',
@@ -2859,11 +3149,13 @@ class DatabaseHelper {
         getTotalInvoiceAmount(),
         getTotalPaidAmount(),
         getTotalOutstandingAmount(),
+        getInvoiceCount(),
       ]);
       return {
-        'billing': results[0],
-        'paid': results[1],
-        'outstanding': results[2],
+        'billing': results[0] as double,
+        'paid': results[1] as double,
+        'outstanding': results[2] as double,
+        'invoiceCount': (results[3] as int).toDouble(),
       };
     }
 
@@ -2879,10 +3171,12 @@ class DatabaseHelper {
 
     double billing = 0.0;
     double outstanding = 0.0;
+    int fyInvoiceCount = 0;
     for (final row in invRows) {
       final docType = (row['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
       if (docType.isNotEmpty && docType != 'INVOICE') continue;
       if (FinancialYear.matches(row['invoice_date'], fyLabel)) {
+        fyInvoiceCount++;
         final total = (row['total'] as num?)?.toDouble() ?? 0.0;
         final paidAmt = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
         final status = row['payment_status']?.toString().toUpperCase() ?? '';
@@ -2905,6 +3199,7 @@ class DatabaseHelper {
       'billing': billing,
       'paid': paid,
       'outstanding': outstanding,
+      'invoiceCount': fyInvoiceCount.toDouble(),
     };
   }
 
@@ -2968,7 +3263,7 @@ class DatabaseHelper {
       if (specificInvoiceId != null && specificInvoiceId > 0) {
         final invList = await txn.query(
           'invoices',
-          where: 'id = ? AND customer_id = ?',
+          where: 'id = ? AND customer_id = ? AND $_realInvoiceFilter',
           whereArgs: [specificInvoiceId, customerId],
           limit: 1,
         );
@@ -3282,7 +3577,22 @@ class DatabaseHelper {
   // Even if that invoice is deleted.
   // ============================================================
 
+  Future<String> _resolveInvoicePrefix() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = (prefs.getString('invoice_prefix') ?? '').trim().toUpperCase();
+      if (raw.isEmpty || raw == 'INV' || raw == 'PSTC-INV' || raw == 'PSTC-INV-') {
+        return 'PSTC-INV-';
+      }
+      final sanitized = raw.replaceAll(RegExp(r'-+$'), '');
+      return '$sanitized-';
+    } catch (_) {
+      return 'PSTC-INV-';
+    }
+  }
+
   Future<String> getNextInvoiceNumber() async {
+    final prefix = await _resolveInvoicePrefix();
     final db = await database;
 
     return await db.transaction<String>((txn) async {
@@ -3321,14 +3631,19 @@ class DatabaseHelper {
         );
 
         int highestNumber = 0;
+        final customRegex = RegExp(
+          '^${RegExp.escape(prefix)}(\\d+)\$',
+          caseSensitive: false,
+        );
 
         for (final row in invoices) {
           final value = row['invoice_number']?.toString().trim() ?? '';
 
-          final match = RegExp(
-            r'^PSTC-INV-(\d+)$',
-            caseSensitive: false,
-          ).firstMatch(value);
+          final match = customRegex.firstMatch(value) ??
+              RegExp(
+                r'^PSTC-INV-(\d+)$',
+                caseSensitive: false,
+              ).firstMatch(value);
 
           if (match != null) {
             final number = int.tryParse(match.group(1) ?? '') ?? 0;
@@ -3354,7 +3669,7 @@ class DatabaseHelper {
         }, where: 'id = 1');
       }
 
-      return 'PSTC-INV-${nextNumber.toString().padLeft(4, '0')}';
+      return '$prefix${nextNumber.toString().padLeft(4, '0')}';
     });
   }
 
@@ -3363,6 +3678,7 @@ class DatabaseHelper {
   // ============================================================
 
   Future<String> peekNextInvoiceNumber() async {
+    final prefix = await _resolveInvoicePrefix();
     final db = await database;
     await db.execute('''
       CREATE TABLE IF NOT EXISTS invoice_sequence (
@@ -3393,9 +3709,13 @@ class DatabaseHelper {
     if (repair) {
       final invoices = await db.query('invoices', columns: ['invoice_number']);
       int highest = 0;
+      final customRegex = RegExp(
+        '^${RegExp.escape(prefix)}(\\d+)\$',
+        caseSensitive: false,
+      );
       for (final row in invoices) {
         final val = row['invoice_number']?.toString().trim() ?? '';
-        final m =
+        final m = customRegex.firstMatch(val) ??
             RegExp(r'^PSTC-INV-(\d+)$', caseSensitive: false).firstMatch(val);
         if (m != null) {
           final n = int.tryParse(m.group(1) ?? '') ?? 0;
@@ -3405,7 +3725,7 @@ class DatabaseHelper {
       nextNumber = highest + 1;
     }
 
-    return 'PSTC-INV-${nextNumber.toString().padLeft(4, '0')}';
+    return '$prefix${nextNumber.toString().padLeft(4, '0')}';
   }
 
   // ============================================================
@@ -3463,154 +3783,158 @@ class DatabaseHelper {
   // CREATE DATABASE BACKUP
   // ============================================================
 
-  Future<Uint8List> createBackupBytes() async {
-    final db = await database;
-    final dbPath = db.path;
+  Future<Uint8List> createBackupBytes() {
+    return _runWithLifecycleLock(() async {
+      final db = _database ?? await _openAndVerifyDatabase();
+      final dbPath = db.path;
 
-    await db.rawQuery('PRAGMA wal_checkpoint(FULL)');
-    await db.rawQuery('PRAGMA journal_mode=DELETE');
-    await db.close();
-    _database = null;
-
-    try {
-      final file = File(dbPath);
-
-      if (!await file.exists()) {
-        throw Exception('Database file not found.');
-      }
-
-      final bytes = await file.readAsBytes();
-      await database;
-      return bytes;
-    } catch (_) {
+      await db.rawQuery('PRAGMA wal_checkpoint(FULL)');
+      await db.rawQuery('PRAGMA journal_mode=DELETE');
+      await db.close();
       _database = null;
+
       try {
-        await database;
+        final file = File(dbPath);
+
+        if (!await file.exists()) {
+          throw Exception('Database file not found.');
+        }
+
+        final bytes = await file.readAsBytes();
+        await _openAndVerifyDatabase();
+        return bytes;
       } catch (_) {
         _database = null;
+        try {
+          await _openAndVerifyDatabase();
+        } catch (_) {
+          _database = null;
+        }
+        rethrow;
       }
-      rethrow;
-    }
+    });
   }
 
   // ============================================================
   // RESTORE DATABASE BACKUP
   // ============================================================
 
-  Future<void> restoreBackupBytes(Uint8List bytes) async {
-    if (bytes.length < 100) {
-      throw Exception('Backup file is too small.');
-    }
-
-    if (String.fromCharCodes(bytes.take(16)) != 'SQLite format 3\u0000') {
-      throw Exception('Invalid SQLite backup file.');
-    }
-
-    final directory = await _resolveDatabaseDirectory();
-    final dbPath = join(directory, 'ps_tax_accounts.db');
-    final stagedPath = join(directory, 'restore_staged.db');
-    final validationPath = join(directory, 'restore_validation.db');
-
-    final currentFile = File(dbPath);
-    final stagedFile = File(stagedPath);
-    final validationFile = File(validationPath);
-
-    if (await stagedFile.exists()) await stagedFile.delete();
-    if (await validationFile.exists()) await validationFile.delete();
-
-    await validationFile.writeAsBytes(bytes, flush: true);
-
-    final validationDb = await openDatabase(validationPath, readOnly: true);
-
-    try {
-      final integrity = await validationDb.rawQuery('PRAGMA integrity_check');
-
-      if (integrity.isEmpty ||
-          integrity.first.values.first?.toString() != 'ok') {
-        throw Exception('Backup integrity check failed.');
+  Future<void> restoreBackupBytes(Uint8List bytes) {
+    return _runWithLifecycleLock(() async {
+      if (bytes.length < 100) {
+        throw Exception('Backup file is too small.');
       }
 
-      final rows = await validationDb.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table'",
-      );
-
-      final tables = rows
-          .map((row) => row['name']?.toString())
-          .whereType<String>()
-          .toSet();
-
-      const requiredTables = [
-        'customers',
-        'invoices',
-        'invoice_items',
-        'payments',
-        'invoice_sequence',
-      ];
-
-      for (final table in requiredTables) {
-        if (!tables.contains(table)) {
-          throw Exception('Backup is missing table: $table');
-        }
+      if (String.fromCharCodes(bytes.take(16)) != 'SQLite format 3\u0000') {
+        throw Exception('Invalid SQLite backup file.');
       }
-    } finally {
-      await validationDb.close();
-      if (await validationFile.exists()) {
-        await validationFile.delete();
-      }
-    }
 
-    await stagedFile.writeAsBytes(bytes, flush: true);
+      final directory = await _resolveDatabaseDirectory();
+      final dbPath = join(directory, 'ps_tax_accounts.db');
+      final stagedPath = join(directory, 'restore_staged.db');
+      final validationPath = join(directory, 'restore_validation.db');
 
-    if (_database != null) {
-      final currentDb = _database!;
-      await currentDb.rawQuery('PRAGMA wal_checkpoint(FULL)');
-      await currentDb.rawQuery('PRAGMA journal_mode=DELETE');
-      await currentDb.close();
-      _database = null;
-    }
+      final currentFile = File(dbPath);
+      final stagedFile = File(stagedPath);
+      final validationFile = File(validationPath);
 
-    final hasCurrent = await currentFile.exists();
-    final timestamp = DateTime.now()
-        .toIso8601String()
-        .replaceAll(':', '-')
-        .replaceAll('.', '-');
+      if (await stagedFile.exists()) await stagedFile.delete();
+      if (await validationFile.exists()) await validationFile.delete();
 
-    final safetyFile = File('$dbPath.pre_restore_$timestamp');
-    if (hasCurrent) {
-      await currentFile.copy(safetyFile.path);
-    }
+      await validationFile.writeAsBytes(bytes, flush: true);
 
-    final walFile = File('$dbPath-wal');
-    final shmFile = File('$dbPath-shm');
-
-    try {
-      if (await walFile.exists()) await walFile.delete();
-      if (await shmFile.exists()) await shmFile.delete();
-
-      if (hasCurrent) {
-        await currentFile.delete();
-      }
-      await stagedFile.rename(dbPath);
-
-      _database = null;
-      await database;
-    } catch (_) {
-      _database = null;
+      final validationDb = await openDatabase(validationPath, readOnly: true);
 
       try {
-        if (await currentFile.exists()) await currentFile.delete();
-        if (await safetyFile.exists()) {
-          await safetyFile.copy(dbPath);
+        final integrity = await validationDb.rawQuery('PRAGMA integrity_check');
+
+        if (integrity.isEmpty ||
+            integrity.first.values.first?.toString() != 'ok') {
+          throw Exception('Backup integrity check failed.');
         }
-        if (await walFile.exists()) await walFile.delete();
-        if (await shmFile.exists()) await shmFile.delete();
-        await database;
-      } catch (_) {
+
+        final rows = await validationDb.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table'",
+        );
+
+        final tables = rows
+            .map((row) => row['name']?.toString())
+            .whereType<String>()
+            .toSet();
+
+        const requiredTables = [
+          'customers',
+          'invoices',
+          'invoice_items',
+          'payments',
+          'invoice_sequence',
+        ];
+
+        for (final table in requiredTables) {
+          if (!tables.contains(table)) {
+            throw Exception('Backup is missing table: $table');
+          }
+        }
+      } finally {
+        await validationDb.close();
+        if (await validationFile.exists()) {
+          await validationFile.delete();
+        }
+      }
+
+      await stagedFile.writeAsBytes(bytes, flush: true);
+
+      if (_database != null) {
+        final currentDb = _database!;
+        await currentDb.rawQuery('PRAGMA wal_checkpoint(FULL)');
+        await currentDb.rawQuery('PRAGMA journal_mode=DELETE');
+        await currentDb.close();
         _database = null;
       }
 
-      rethrow;
-    }
+      final hasCurrent = await currentFile.exists();
+      final timestamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .replaceAll('.', '-');
+
+      final safetyFile = File('$dbPath.pre_restore_$timestamp');
+      if (hasCurrent) {
+        await currentFile.copy(safetyFile.path);
+      }
+
+      final walFile = File('$dbPath-wal');
+      final shmFile = File('$dbPath-shm');
+
+      try {
+        if (await walFile.exists()) await walFile.delete();
+        if (await shmFile.exists()) await shmFile.delete();
+
+        if (hasCurrent) {
+          await currentFile.delete();
+        }
+        await stagedFile.rename(dbPath);
+
+        _database = null;
+        await _openAndVerifyDatabase();
+      } catch (_) {
+        _database = null;
+
+        try {
+          if (await currentFile.exists()) await currentFile.delete();
+          if (await safetyFile.exists()) {
+            await safetyFile.copy(dbPath);
+          }
+          if (await walFile.exists()) await walFile.delete();
+          if (await shmFile.exists()) await shmFile.delete();
+          await _openAndVerifyDatabase();
+        } catch (_) {
+          _database = null;
+        }
+
+        rethrow;
+      }
+    });
   }
 
   // ============================================================

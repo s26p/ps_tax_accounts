@@ -92,6 +92,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   late TextEditingController _subtitleController;
   late TextEditingController _recipientNameController;
   late TextEditingController _customMessageController;
+  late TextEditingController _customerSearchController;
 
   @override
   void initState() {
@@ -129,6 +130,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     _titleController = TextEditingController(text: copy.title);
     _subtitleController = TextEditingController(text: copy.subtitle);
     _customMessageController = TextEditingController(text: copy.message);
+    _customerSearchController = TextEditingController();
 
     _loadInitialData();
   }
@@ -139,6 +141,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     _subtitleController.dispose();
     _recipientNameController.dispose();
     _customMessageController.dispose();
+    _customerSearchController.dispose();
     super.dispose();
   }
 
@@ -279,9 +282,11 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       return _upcomingSpecialDays;
     }
 
+    final now = DateTime.now();
+    final anchorDay = DateTime(now.year, now.month, now.day);
     final all = DailyCalendarEvents.getAllAnnualSpecialDays(
-      year: _selectedDate.year,
-      fromDate: _selectedDate,
+      year: now.year,
+      fromDate: anchorDay,
     );
     final filtered = <Map<String, dynamic>>[];
     for (final entry in all) {
@@ -298,10 +303,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       final parts = entry.key.split('-');
       final m = parts.length >= 2 ? (int.tryParse(parts[0]) ?? 1) : 1;
       final d = parts.length >= 2 ? (int.tryParse(parts[1]) ?? 1) : 1;
-      var yr = _selectedDate.year;
+      var yr = now.year;
       final candidate = DateTime(yr, m, d);
-      final anchor = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
-      if (candidate.isBefore(anchor)) yr += 1;
+      if (candidate.isBefore(anchorDay)) yr += 1;
       filtered.add({'date': DateTime(yr, m, d), 'event': evt});
     }
     return filtered.isNotEmpty
@@ -956,13 +960,13 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             if (!selected) return;
             setState(() {
               _activeCategoryFilter = id;
-              if (id == 'Templates') {
-                _selectEventPoster(
-                  GreetingPresets.clientCareTemplates.first,
-                  isBirthday: true,
-                );
-              }
             });
+            if (id == 'Templates') {
+              _selectEventPoster(
+                GreetingPresets.clientCareTemplates.first,
+                isBirthday: true,
+              );
+            }
           },
         );
       }).toList(),
@@ -1169,49 +1173,56 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const Text(
-                'Style:',
-                style: TextStyle(
-                  fontSize: 11.2,
-                  fontWeight: FontWeight.w800,
-                  color: obsidian,
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                const Text(
+                  'Style:',
+                  style: TextStyle(
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w800,
+                    color: obsidian,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              _segmentedPill(
-                label: 'Split',
-                selected: _layoutMode == PosterLayoutMode.splitEditorial,
-                onTap: () => setState(
-                  () => _layoutMode = PosterLayoutMode.splitEditorial,
+                const SizedBox(width: 8),
+                _segmentedPill(
+                  label: 'Split',
+                  selected: _layoutMode == PosterLayoutMode.splitEditorial,
+                  expanded: false,
+                  onTap: () => setState(
+                    () => _layoutMode = PosterLayoutMode.splitEditorial,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              _segmentedPill(
-                label: 'Canva Card',
-                selected: _layoutMode == PosterLayoutMode.canvaShowcase,
-                onTap: () => setState(
-                  () => _layoutMode = PosterLayoutMode.canvaShowcase,
+                const SizedBox(width: 6),
+                _segmentedPill(
+                  label: 'Canva Card',
+                  selected: _layoutMode == PosterLayoutMode.canvaShowcase,
+                  expanded: false,
+                  onTap: () => setState(
+                    () => _layoutMode = PosterLayoutMode.canvaShowcase,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              _segmentedPill(
-                label: 'Full Bleed',
-                selected: _layoutMode == PosterLayoutMode.fullBleedOverlay,
-                onTap: () => setState(
-                  () => _layoutMode = PosterLayoutMode.fullBleedOverlay,
+                const SizedBox(width: 6),
+                _segmentedPill(
+                  label: 'Full Bleed',
+                  selected: _layoutMode == PosterLayoutMode.fullBleedOverlay,
+                  expanded: false,
+                  onTap: () => setState(
+                    () => _layoutMode = PosterLayoutMode.fullBleedOverlay,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              _segmentedPill(
-                label: 'Framed',
-                selected: _layoutMode == PosterLayoutMode.framedExecutive,
-                onTap: () => setState(
-                  () => _layoutMode = PosterLayoutMode.framedExecutive,
+                const SizedBox(width: 6),
+                _segmentedPill(
+                  label: 'Framed',
+                  selected: _layoutMode == PosterLayoutMode.framedExecutive,
+                  expanded: false,
+                  onTap: () => setState(
+                    () => _layoutMode = PosterLayoutMode.framedExecutive,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 8),
           Row(
@@ -1254,32 +1265,35 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     required String label,
     required bool selected,
     required VoidCallback onTap,
+    bool expanded = true,
   }) {
-    return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? obsidian : slateBg,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: selected ? obsidian : slateBorder),
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.8,
-              fontWeight: FontWeight.w700,
-              color: selected ? Colors.white : obsidian,
-            ),
+    final pill = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          vertical: 6,
+          horizontal: expanded ? 6 : 12,
+        ),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? obsidian : slateBg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: selected ? obsidian : slateBorder),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 10.8,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : obsidian,
           ),
         ),
       ),
     );
+    return expanded ? Expanded(child: pill) : pill;
   }
 
   Widget _buildPosterPreviewContainer() {
@@ -1406,9 +1420,13 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
                 icon: const Icon(Icons.copy_rounded, size: 16),
-                label: const Text(
-                  'Copy Caption',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Copy Caption',
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 onPressed: _copyCaptionToClipboard,
               ),
@@ -1426,9 +1444,13 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
                 icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                label: const Text(
-                  'PDF / Print',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'PDF / Print',
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 onPressed: _isExporting ? null : _exportPosterPdf,
               ),
@@ -1592,6 +1614,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         ),
         const SizedBox(height: 8),
         TextField(
+          controller: _customerSearchController,
           decoration: InputDecoration(
             hintText: 'Search client by name, business, or mobile...',
             prefixIcon: const Icon(Icons.search_rounded, size: 19),

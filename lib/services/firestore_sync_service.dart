@@ -106,6 +106,8 @@ class FirestoreSyncService {
   StreamSubscription? _customerSubscription;
   StreamSubscription? _invoiceSubscription;
   StreamSubscription? _paymentSubscription;
+  StreamSubscription? _expenseSubscription;
+  StreamSubscription? _catalogSubscription;
 
   bool _isSyncing = false;
   bool _isInitialized = false;
@@ -138,6 +140,8 @@ class FirestoreSyncService {
     _customerSubscription?.cancel();
     _invoiceSubscription?.cancel();
     _paymentSubscription?.cancel();
+    _expenseSubscription?.cancel();
+    _catalogSubscription?.cancel();
     _isInitialized = false;
     _initializedUid = null;
   }
@@ -146,6 +150,8 @@ class FirestoreSyncService {
     _customerSubscription?.cancel();
     _invoiceSubscription?.cancel();
     _paymentSubscription?.cancel();
+    _expenseSubscription?.cancel();
+    _catalogSubscription?.cancel();
 
     // Listen to customers collection
     _customerSubscription = _firestore
@@ -236,6 +242,66 @@ class FirestoreSyncService {
     }, onError: (error) {
       debugPrint('Payments realtime sync listener error: $error');
     });
+
+    // Listen to expenses collection
+    _expenseSubscription = _firestore
+        .collection('pstc_expenses')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemoteExpense(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemoteExpense({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
+          }
+        } catch (err) {
+          debugPrint('Expense change apply error (${change.doc.id}): $err');
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Expenses realtime sync listener error: $error');
+    });
+
+    // Listen to catalog_items collection
+    _catalogSubscription = _firestore
+        .collection('pstc_catalog_items')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemoteCatalogItem(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemoteCatalogItem({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
+          }
+        } catch (err) {
+          debugPrint('Catalog item change apply error (${change.doc.id}): $err');
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Catalog items realtime sync listener error: $error');
+    });
   }
 
   /// Fire-and-forget background sync. Call after creating/editing records.
@@ -324,7 +390,9 @@ class FirestoreSyncService {
     final initialBreakdown = await _database.getPendingBreakdownByEntity();
     final initialTotal = (initialBreakdown['customers'] ?? 0) +
         (initialBreakdown['invoices'] ?? 0) +
-        (initialBreakdown['payments'] ?? 0);
+        (initialBreakdown['payments'] ?? 0) +
+        (initialBreakdown['expenses'] ?? 0) +
+        (initialBreakdown['catalog_items'] ?? 0);
 
     for (int round = 0; round < 10; round++) {
       final remaining = await _database.getPendingSyncQueue(limit: 1);
@@ -460,6 +528,10 @@ class FirestoreSyncService {
             label = data['invoice_number']?.toString() ?? label;
           } else if (entityType == 'payments') {
             label = 'Payment ₹${data['amount'] ?? 0}';
+          } else if (entityType == 'expenses') {
+            label = data['title']?.toString() ?? label;
+          } else if (entityType == 'catalog_items') {
+            label = data['name']?.toString() ?? label;
           }
 
           await docRef.set(data, SetOptions(merge: true)).timeout(itemTimeout);
@@ -573,13 +645,91 @@ class FirestoreSyncService {
       pullErrors['payments'] = e.toString();
     }
 
+    // 3.5 Pull Expenses & Catalog Items
+    try {
+      final expSnapshot =
+          await _fetchCollectionPreferServer('pstc_expenses', timeout);
+      cloudCounts['expenses'] = expSnapshot.docs.length;
+      for (final doc in expSnapshot.docs) {
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemoteExpense(data);
+        } catch (docErr) {
+          debugPrint('Pull expense doc error (${doc.id}): $docErr');
+        }
+      }
+    } catch (e) {
+      debugPrint('Pull expenses notice/timeout: $e');
+      pullErrors['expenses'] = e.toString();
+    }
+
+    try {
+      final catSnapshot =
+          await _fetchCollectionPreferServer('pstc_catalog_items', timeout);
+      cloudCounts['catalog_items'] = catSnapshot.docs.length;
+      for (final doc in catSnapshot.docs) {
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemoteCatalogItem(data);
+        } catch (docErr) {
+          debugPrint('Pull catalog doc error (${doc.id}): $docErr');
+        }
+      }
+    } catch (e) {
+      debugPrint('Pull catalog notice/timeout: $e');
+      pullErrors['catalog_items'] = e.toString();
+    }
+
     lastCloudCountsNotifier.value = cloudCounts;
     lastPullErrorsNotifier.value = pullErrors;
     _appendActivityLog(
-      'Pulled from Cloud — C:${cloudCounts['customers']} I:${cloudCounts['invoices']} P:${cloudCounts['payments']}',
+      'Pulled from Cloud — C:${cloudCounts['customers']} I:${cloudCounts['invoices']} P:${cloudCounts['payments']} E:${cloudCounts['expenses'] ?? 0} Cat:${cloudCounts['catalog_items'] ?? 0}',
     );
 
-    // 4. Pull Company Profile & Bank Details before surfacing non-fatal entity errors
+    // 4. Push local unsynced business profile if dirty, then pull Company Profile & Bank Details
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isProfileDirty = prefs.getBool('business_profile_dirty') ?? false;
+      final currentUser = _auth.currentUser;
+      if (isProfileDirty && currentUser != null) {
+        final updatedBy =
+            currentUser.email ?? currentUser.phoneNumber ?? currentUser.uid;
+        final nowIso = DateTime.now().toIso8601String();
+        await _firestore
+            .collection('pstc_company_profile')
+            .doc('business_profile')
+            .set({
+          'business_name': prefs.getString('business_name') ?? '',
+          'owner_name': prefs.getString('owner_name') ?? '',
+          'business_mobile': prefs.getString('business_mobile') ?? '',
+          'business_whatsapp': prefs.getString('business_whatsapp') ?? '',
+          'business_email': prefs.getString('business_email') ?? '',
+          'business_address': prefs.getString('business_address') ?? '',
+          'business_gstin': prefs.getString('business_gstin') ?? '',
+          'business_pan': prefs.getString('business_pan') ?? '',
+          'invoice_prefix': prefs.getString('invoice_prefix') ?? 'PSTC-INV',
+          'updated_at': nowIso,
+          'updated_by': updatedBy,
+        }, SetOptions(merge: true)).timeout(timeout);
+        await _firestore
+            .collection('pstc_company_profile')
+            .doc('bank_details')
+            .set({
+          'bank_name': prefs.getString('bank_name') ?? '',
+          'bank_account_number': prefs.getString('bank_account_number') ?? '',
+          'bank_ifsc': prefs.getString('bank_ifsc') ?? '',
+          'bank_branch': prefs.getString('bank_branch') ?? '',
+          'updated_at': nowIso,
+          'updated_by': updatedBy,
+        }, SetOptions(merge: true)).timeout(timeout);
+        await prefs.setBool('business_profile_dirty', false);
+      }
+    } catch (e) {
+      debugPrint('Push dirty business profile notice: $e');
+    }
+
     try {
       final doc = await _firestore
           .collection('pstc_company_profile')
@@ -671,6 +821,10 @@ class FirestoreSyncService {
         return 'pstc_invoices';
       case 'payments':
         return 'pstc_payments';
+      case 'expenses':
+        return 'pstc_expenses';
+      case 'catalog_items':
+        return 'pstc_catalog_items';
       default:
         return 'pstc_$entityType';
     }
@@ -680,6 +834,8 @@ class FirestoreSyncService {
     _customerSubscription?.cancel();
     _invoiceSubscription?.cancel();
     _paymentSubscription?.cancel();
+    _expenseSubscription?.cancel();
+    _catalogSubscription?.cancel();
   }
 }
 

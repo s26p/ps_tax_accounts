@@ -1,17 +1,21 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
 
 class ExpensesCashbookScreen extends StatefulWidget {
   final bool embeddedInShell;
-  final VoidCallback? onAddExpenseCallback;
+  final ValueListenable<int>? refreshSignal;
+  final ValueListenable<int>? addExpenseSignal;
 
   const ExpensesCashbookScreen({
     super.key,
     this.embeddedInShell = false,
-    this.onAddExpenseCallback,
+    this.refreshSignal,
+    this.addExpenseSignal,
   });
 
   @override
@@ -27,6 +31,8 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   bool _isLoading = true;
   double _totalIn = 0.0;
   double _totalOut = 0.0;
+  double _fyTotalIn = 0.0;
+  double _fyTotalOut = 0.0;
   double _totalBilling = 0.0;
   double _totalOutstanding = 0.0;
 
@@ -57,6 +63,29 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   void initState() {
     super.initState();
     _loadData();
+    widget.refreshSignal?.addListener(_onSignalRefresh);
+    widget.addExpenseSignal?.addListener(_onOpenExpenseTrigger);
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onSignalRefresh);
+  }
+
+  void _onSignalRefresh() {
+    if (mounted) {
+      _loadData();
+    }
+  }
+
+  void _onOpenExpenseTrigger() {
+    if (mounted) {
+      _openExpenseModal();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_onSignalRefresh);
+    widget.addExpenseSignal?.removeListener(_onOpenExpenseTrigger);
+    FirestoreSyncService.instance.syncEventNotifier.removeListener(_onSignalRefresh);
+    super.dispose();
   }
 
   Future<void> _loadData() async {
@@ -68,6 +97,12 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         fyLabel: _selectedFy,
         modeFilter: _modeFilter,
       );
+      final unfilteredCashbook = _modeFilter == 'All'
+          ? cashbook
+          : await db.getCashbookData(
+              fyLabel: _selectedFy,
+              modeFilter: 'All',
+            );
       final expenses = await db.getExpenses(
         fyLabel: _selectedFy,
         category: _expenseCategoryFilter,
@@ -83,6 +118,10 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
             (cashbook['entries'] as List).cast<Map<String, dynamic>>();
         _totalIn = (cashbook['totalIn'] as num?)?.toDouble() ?? 0.0;
         _totalOut = (cashbook['totalOut'] as num?)?.toDouble() ?? 0.0;
+        _fyTotalIn =
+            (unfilteredCashbook['totalIn'] as num?)?.toDouble() ?? _totalIn;
+        _fyTotalOut =
+            (unfilteredCashbook['totalOut'] as num?)?.toDouble() ?? _totalOut;
         _expenses = expenses;
         _categoryBreakdown = breakdown;
         _totalBilling = totals['billing'] ?? 0.0;
@@ -136,6 +175,8 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
     if (!_paymentModes.contains(mode)) mode = 'Cash';
     DateTime expenseDate = FinancialYear.parseDate(existing?['expense_date']) ??
         DateTime.now();
+    String? modalError;
+    bool isSaving = false;
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -178,6 +219,26 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                         ),
                       ],
                     ),
+                    if (modalError != null) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: AppColors.crimsonSoft,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.crimsonBorder),
+                        ),
+                        child: Text(
+                          modalError!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.crimson,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     TextField(
                       controller: titleCtrl,
@@ -296,43 +357,88 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        icon: const Icon(Icons.check_circle_outline_rounded),
+                        icon: isSaving
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2),
+                              )
+                            : const Icon(Icons.check_circle_outline_rounded),
                         label: Text(
-                          existing == null ? 'Save Expense' : 'Update Expense',
+                          isSaving
+                              ? 'Saving...'
+                              : (existing == null ? 'Save Expense' : 'Update Expense'),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        onPressed: () async {
-                          final cleanTitle = titleCtrl.text.trim();
-                          final amt = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                          if (cleanTitle.isEmpty || amt <= 0) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text('Enter expense title and valid amount.'),
-                              ),
-                            );
-                            return;
-                          }
-                          final gstAmt = double.tryParse(gstCtrl.text.trim()) ?? 0.0;
-                          final payload = {
-                            'title': cleanTitle,
-                            'category': category,
-                            'vendor_name': vendorCtrl.text.trim(),
-                            'amount': amt,
-                            'gst_amount': gstAmt,
-                            'payment_mode': mode,
-                            'expense_date': expenseDate.toIso8601String().split('T').first,
-                            'notes': notesCtrl.text.trim(),
-                          };
-                          if (existing == null) {
-                            await DatabaseHelper.instance.insertExpense(payload);
-                          } else {
-                            final id = (existing['id'] as num?)?.toInt() ?? 0;
-                            if (id > 0) {
-                              await DatabaseHelper.instance.updateExpense(id, payload);
-                            }
-                          }
-                          if (ctx.mounted) Navigator.pop(ctx, true);
-                        },
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final cleanTitle = titleCtrl.text.trim();
+                                final amt =
+                                    double.tryParse(amountCtrl.text.trim());
+                                final gstRaw = gstCtrl.text.trim();
+                                final gstAmt = gstRaw.isEmpty
+                                    ? 0.0
+                                    : double.tryParse(gstRaw);
+
+                                if (cleanTitle.isEmpty) {
+                                  setModalState(() =>
+                                      modalError = 'Please enter an expense title.');
+                                  return;
+                                }
+                                if (amt == null || amt <= 0) {
+                                  setModalState(() =>
+                                      modalError = 'Enter a valid amount greater than 0.');
+                                  return;
+                                }
+                                if (gstAmt == null || gstAmt < 0) {
+                                  setModalState(() =>
+                                      modalError = 'GST amount cannot be negative.');
+                                  return;
+                                }
+
+                                setModalState(() {
+                                  modalError = null;
+                                  isSaving = true;
+                                });
+                                try {
+                                  final payload = {
+                                    'title': cleanTitle,
+                                    'category': category,
+                                    'vendor_name': vendorCtrl.text.trim(),
+                                    'amount': amt,
+                                    'gst_amount': gstAmt,
+                                    'payment_mode': mode,
+                                    'expense_date': expenseDate
+                                        .toIso8601String()
+                                        .split('T')
+                                        .first,
+                                    'notes': notesCtrl.text.trim(),
+                                  };
+                                  if (existing == null) {
+                                    await DatabaseHelper.instance
+                                        .insertExpense(payload);
+                                  } else {
+                                    final id =
+                                        (existing['id'] as num?)?.toInt() ?? 0;
+                                    if (id > 0) {
+                                      await DatabaseHelper.instance
+                                          .updateExpense(id, payload);
+                                    }
+                                  }
+                                  FirestoreSyncService.instance
+                                      .triggerBackgroundSync();
+                                  if (ctx.mounted) Navigator.pop(ctx, true);
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    setModalState(() {
+                                      isSaving = false;
+                                      modalError = 'Failed to save expense: $e';
+                                    });
+                                  }
+                                }
+                              },
                       ),
                     ),
                   ],
@@ -894,8 +1000,8 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   Widget _buildProfitLossTab() {
-    final double netProfit = _totalBilling - _totalOut;
-    final double realizedSurplus = _totalIn - _totalOut;
+    final double netProfit = _totalBilling - _fyTotalOut;
+    final double realizedSurplus = _fyTotalIn - _fyTotalOut;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -921,10 +1027,10 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
               ),
               const SizedBox(height: 12),
               _plRow('Gross Tax Invoice Billing', _rs(_totalBilling), AppColors.obsidian),
-              _plRow('Realized Receipts (Payments In)', _rs(_totalIn), AppColors.emerald),
+              _plRow('Realized Receipts (Payments In)', _rs(_fyTotalIn), AppColors.emerald),
               _plRow('Pending Receivables', _rs(_totalOutstanding), AppColors.amber),
               const Divider(height: 18),
-              _plRow('Less: Total Operating Expenses', '- ${_rs(_totalOut)}', AppColors.crimson),
+              _plRow('Less: Total Operating Expenses', '- ${_rs(_fyTotalOut)}', AppColors.crimson),
               const Divider(height: 18),
               _plRow(
                 'Net Accrual Profit (Billing - Expenses)',
@@ -969,7 +1075,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                 )
               else
                 ..._categoryBreakdown.entries.map((e) {
-                  final ratio = _totalOut > 0 ? (e.value / _totalOut).clamp(0.0, 1.0) : 0.0;
+                  final ratio = _fyTotalOut > 0
+                      ? (e.value / _fyTotalOut).clamp(0.0, 1.0)
+                      : 0.0;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Column(

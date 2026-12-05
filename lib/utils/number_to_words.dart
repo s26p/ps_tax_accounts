@@ -95,11 +95,14 @@ class NumberToWords {
 
   static String rupees(double amount) {
     final totalPaise = (amount * 100).round();
-    final rupees = totalPaise ~/ 100;
+    if (totalPaise < 0) {
+      return 'Minus ${rupees((-totalPaise) / 100)}';
+    }
+    final rupeesVal = totalPaise ~/ 100;
     final paise = totalPaise % 100;
 
     String result =
-        'Rupees ${convert(rupees)}';
+        'Rupees ${convert(rupeesVal)}';
 
     if (paise > 0) {
       result +=

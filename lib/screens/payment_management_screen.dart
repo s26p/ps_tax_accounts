@@ -99,8 +99,8 @@ class _PaymentManagementScreenState
       final id = (customer['id'] as num?)?.toInt() ?? 0;
       final summary = accountSummaries[id];
       final totalInvoiced = summary?['invoiced'] ?? 0.0;
-      final totalPaid = summary?['paid'] ?? 0.0;
-      final status = statusText(totalInvoiced, totalPaid);
+      final outstanding = summary?['outstanding'] ?? 0.0;
+      final status = statusText(totalInvoiced, outstanding);
 
       if (_selectedStatus != 'ALL' && status != _selectedStatus) {
         return false;
@@ -130,16 +130,16 @@ class _PaymentManagementScreenState
   // STATUS COLOR
   // ============================================================
 
-  Color statusColor(double total, double paid) {
+  Color statusColor(double total, double outstanding) {
     if (total <= 0) {
       return AppColors.textMuted;
     }
 
-    if (paid >= total) {
+    if (outstanding <= 0.01) {
       return AppColors.emerald;
     }
 
-    if (paid > 0) {
+    if (outstanding < total - 0.01) {
       return AppColors.amber;
     }
 
@@ -150,16 +150,16 @@ class _PaymentManagementScreenState
   // STATUS TEXT
   // ============================================================
 
-  String statusText(double total, double paid) {
+  String statusText(double total, double outstanding) {
     if (total <= 0) {
       return 'NO INVOICE';
     }
 
-    if (paid >= total - 0.001) {
+    if (outstanding <= 0.01) {
       return 'PAID';
     }
 
-    if (paid > 0) {
+    if (outstanding < total - 0.01) {
       return 'PARTIALLY PAID';
     }
 
@@ -438,8 +438,8 @@ class _PaymentManagementScreenState
     final totalPaid = summary?['paid'] ?? 0.0;
     final outstanding = summary?['outstanding'] ?? 0.0;
 
-    final color = statusColor(totalInvoiced, totalPaid);
-    final status = statusText(totalInvoiced, totalPaid);
+    final color = statusColor(totalInvoiced, outstanding);
+    final status = statusText(totalInvoiced, outstanding);
 
     return Card(
           margin: const EdgeInsets.only(bottom: 14),

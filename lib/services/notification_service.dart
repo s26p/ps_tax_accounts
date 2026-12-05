@@ -136,6 +136,7 @@ class NotificationService {
     bool sound = true,
     bool vibration = true,
   }) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
     await _initialize();
 
     final permissionGranted = await _requestNotificationPermission();
@@ -147,9 +148,13 @@ class NotificationService {
       int pendingCount = 0;
       double pendingAmount = 0.0;
       final now = DateTime.now();
+      final todayDate = DateTime(now.year, now.month, now.day);
 
       int overdueCount = 0;
       for (final invoice in invoices) {
+        final docType =
+            (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        if (docType.isNotEmpty && docType != 'INVOICE') continue;
         final status =
             (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
         if (status == 'PENDING' || status == 'PARTIAL') {
@@ -162,7 +167,8 @@ class NotificationService {
           if (dueDateStr.isNotEmpty) {
             try {
               final due = DateTime.parse(dueDateStr);
-              if (due.isBefore(now)) overdueCount++;
+              final dueDay = DateTime(due.year, due.month, due.day);
+              if (dueDay.isBefore(todayDate)) overdueCount++;
             } catch (_) {}
           }
         }
@@ -207,6 +213,9 @@ class NotificationService {
       double pendingTotal = 0.0;
 
       for (final invoice in invoices) {
+        final docType =
+            (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        if (docType.isNotEmpty && docType != 'INVOICE') continue;
         final status =
             (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
         if (status == 'PENDING' || status == 'PARTIAL') {
@@ -248,9 +257,13 @@ class NotificationService {
       final invoices = await DatabaseHelper.instance.getInvoices();
       int overdueCount = 0;
       double overdueTotal = 0.0;
-      final today = DateTime.now();
+      final now = DateTime.now();
+      final todayDate = DateTime(now.year, now.month, now.day);
 
       for (final invoice in invoices) {
+        final docType =
+            (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        if (docType.isNotEmpty && docType != 'INVOICE') continue;
         final status =
             (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
         if (status != 'PAID') {
@@ -258,7 +271,8 @@ class NotificationService {
           if (dueDateStr.isNotEmpty) {
             try {
               final dueDate = DateTime.parse(dueDateStr);
-              if (dueDate.isBefore(today)) {
+              final dueDay = DateTime(dueDate.year, dueDate.month, dueDate.day);
+              if (dueDay.isBefore(todayDate)) {
                 overdueCount++;
                 final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
                 final paid =
@@ -296,6 +310,7 @@ class NotificationService {
     int minute = 0,
     bool requestPermission = true,
   }) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
     await _initialize();
 
     if (requestPermission) {

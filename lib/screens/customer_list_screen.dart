@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -13,10 +14,12 @@ import '../services/firestore_sync_service.dart';
 
 class CustomerListScreen extends StatefulWidget {
   final bool embeddedInShell;
+  final ValueListenable<int>? refreshSignal;
 
   const CustomerListScreen({
     super.key,
     this.embeddedInShell = false,
+    this.refreshSignal,
   });
 
   @override
@@ -36,6 +39,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   void initState() {
     super.initState();
     loadCustomers();
+    widget.refreshSignal?.addListener(_onRemoteSync);
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
   }
 
@@ -47,6 +51,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
   @override
   void dispose() {
+    widget.refreshSignal?.removeListener(_onRemoteSync);
     FirestoreSyncService.instance.syncEventNotifier.removeListener(_onRemoteSync);
     searchController.dispose();
     super.dispose();
