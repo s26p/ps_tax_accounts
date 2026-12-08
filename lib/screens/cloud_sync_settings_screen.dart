@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
@@ -114,19 +115,31 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       _checking = true;
     });
 
-    await _loadPendingQueue();
+    try {
+      await _loadPendingQueue();
 
-    final user = FirebaseAuth.instance.currentUser;
-    final isAuth = user != null;
+      final user =
+          Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
+      final isAuth = user != null;
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() {
-      _connected = isAuth;
-      _userAccount = user?.email ?? user?.phoneNumber ?? user?.uid;
-      _statusTitle = isAuth ? 'Connected (Online)' : 'Not Signed In';
-      _checking = false;
-    });
+      setState(() {
+        _connected = isAuth;
+        _userAccount = user?.email ?? user?.phoneNumber ?? user?.uid;
+        _statusTitle = Firebase.apps.isEmpty
+            ? 'Offline / Firebase Unavailable'
+            : (isAuth ? 'Connected (Online)' : 'Not Signed In');
+        _checking = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _connected = false;
+        _statusTitle = 'Status Unavailable';
+        _checking = false;
+      });
+    }
   }
 
   Future<void> _syncNow() async {
@@ -247,16 +260,18 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   }
 
   void _handleSyncOutcome(String successText) {
+    final hasUser =
+        Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null;
     final syncErr = FirestoreSyncService.instance.lastErrorNotifier.value;
     if (syncErr != null && syncErr.isNotEmpty) {
       setState(() {
-        _connected = FirebaseAuth.instance.currentUser != null;
+        _connected = hasUser;
         _statusTitle = 'Sync Incomplete';
       });
       _showSnack('Sync notice: $syncErr', isNeutral: false);
     } else {
       setState(() {
-        _connected = FirebaseAuth.instance.currentUser != null;
+        _connected = hasUser;
         _statusTitle = _connected ? 'Connected (Online)' : 'Not Signed In';
       });
       _showSnack(successText, isNeutral: true);
@@ -264,6 +279,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   }
 
   void _showSnack(String message, {required bool isNeutral}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -690,6 +706,38 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             localCount: _localCounts['payments'] ?? 0,
             cloudCount: _cloudCounts['payments'] ?? 0,
             pendingCount: _pendingBreakdown['payments'] ?? 0,
+          ),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          _matrixRow(
+            icon: Icons.account_balance_wallet_outlined,
+            label: 'Expenses',
+            localCount: _localCounts['expenses'] ?? 0,
+            cloudCount: _cloudCounts['expenses'] ?? 0,
+            pendingCount: _pendingBreakdown['expenses'] ?? 0,
+          ),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          _matrixRow(
+            icon: Icons.inventory_2_outlined,
+            label: 'Catalog Items',
+            localCount: _localCounts['catalog_items'] ?? 0,
+            cloudCount: _cloudCounts['catalog_items'] ?? 0,
+            pendingCount: _pendingBreakdown['catalog_items'] ?? 0,
+          ),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          _matrixRow(
+            icon: Icons.event_note_outlined,
+            label: 'Compliance Filings',
+            localCount: _localCounts['compliance_filings'] ?? 0,
+            cloudCount: _cloudCounts['compliance_filings'] ?? 0,
+            pendingCount: _pendingBreakdown['compliance_filings'] ?? 0,
+          ),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          _matrixRow(
+            icon: Icons.autorenew_rounded,
+            label: 'Retainers',
+            localCount: _localCounts['recurring_retainers'] ?? 0,
+            cloudCount: _cloudCounts['recurring_retainers'] ?? 0,
+            pendingCount: _pendingBreakdown['recurring_retainers'] ?? 0,
           ),
           if (_lastSyncError != null && _lastSyncError!.isNotEmpty) ...[
             const SizedBox(height: 12),

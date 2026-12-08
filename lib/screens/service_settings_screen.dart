@@ -13,10 +13,10 @@ class ConsultancyService {
   String toStorageString() => '$name|$sacCode';
 
   factory ConsultancyService.fromStorageString(String str) {
-    if (str.contains('|')) {
-      final parts = str.split('|');
-      final name = parts[0].trim();
-      final sac = parts.length > 1 ? parts[1].trim() : '998233';
+    final sep = str.lastIndexOf('|');
+    if (sep > 0) {
+      final name = str.substring(0, sep).trim();
+      final sac = str.substring(sep + 1).trim();
       return ConsultancyService(
         name: name,
         sacCode: sac.isNotEmpty ? sac : defaultSacForService(name),
@@ -153,12 +153,13 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       final prefs = await SharedPreferences.getInstance();
       final savedStrings = prefs.getStringList('consultancy_services');
 
-      if (savedStrings == null || savedStrings.isEmpty) {
+      if (savedStrings == null) {
         services = List<ConsultancyService>.from(defaultServices);
         await saveServices();
       } else {
         services = savedStrings
             .map((s) => ConsultancyService.fromStorageString(s))
+            .where((s) => s.name.isNotEmpty)
             .toList();
       }
     } catch (_) {
@@ -171,10 +172,20 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
     });
   }
 
-  Future<void> saveServices() async {
-    final prefs = await SharedPreferences.getInstance();
-    final strings = services.map((s) => s.toStorageString()).toList();
-    await prefs.setStringList('consultancy_services', strings);
+  Future<bool> saveServices() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final strings = services.map((s) => s.toStorageString()).toList();
+      await prefs.setStringList('consultancy_services', strings);
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save services: $e')),
+        );
+      }
+      return false;
+    }
   }
 
   Future<void> addService() async {
@@ -316,13 +327,14 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       return;
     }
 
+    if (!mounted) return;
     setState(() {
       services.add(result);
     });
 
-    await saveServices();
+    final saved = await saveServices();
 
-    if (!mounted) return;
+    if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Service and SAC code added successfully'),
@@ -448,15 +460,27 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
     nameController.dispose();
     sacController.dispose();
 
-    if (result == null) return;
+    if (result == null || !mounted) return;
+
+    final duplicate = services.asMap().entries.any(
+          (entry) =>
+              entry.key != index &&
+              entry.value.name.toLowerCase() == result.name.toLowerCase(),
+        );
+    if (duplicate) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This service name already exists')),
+      );
+      return;
+    }
 
     setState(() {
       services[index] = result;
     });
 
-    await saveServices();
+    final saved = await saveServices();
 
-    if (!mounted) return;
+    if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Service updated successfully'),
@@ -494,9 +518,9 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       services.removeAt(index);
     });
 
-    await saveServices();
+    final saved = await saveServices();
 
-    if (!mounted) return;
+    if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Service removed')),
     );
@@ -533,9 +557,9 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       services = List<ConsultancyService>.from(defaultServices);
     });
 
-    await saveServices();
+    final saved = await saveServices();
 
-    if (!mounted) return;
+    if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Default services and SAC codes restored'),

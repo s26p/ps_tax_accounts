@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import '../database/database_helper.dart';
 import 'customer_list_screen.dart';
@@ -14,14 +15,20 @@ import 'create_invoice_screen.dart';
 import 'invoice_details_screen.dart';
 import 'customer_details_screen.dart';
 import 'greeting_studio_screen.dart';
+import 'gstr3b_itc_screen.dart';
 import 'festivals_screen.dart';
 import 'item_catalog_screen.dart';
 import 'expenses_cashbook_screen.dart';
+import 'compliance_retainer_screen.dart';
+import 'pdf_invoice_design_settings_screen.dart';
 import '../data/daily_calendar_events.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
+import '../widgets/bulk_reminder_sheet.dart';
 import '../widgets/executive_ui.dart';
+import '../widgets/global_search_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
   final bool embeddedInShell;
@@ -58,6 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int customerCount = 0;
   int invoiceCount = 0;
   int _fyInvoiceCount = 0;
+  int _dashboardLoadSeq = 0;
 
   double totalBilling = 0.0;
   double totalPaid = 0.0;
@@ -72,6 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _monthlySeries = [];
   List<Map<String, dynamic>> expiringDscCustomers = [];
   List<Map<String, dynamic>> _todayBirthdays = [];
+  List<Map<String, dynamic>> _lowStockItems = [];
   String selectedFy = FinancialYear.allTime;
 
   bool isDashboardLoading = true;
@@ -88,6 +97,7 @@ class _HomeScreenState extends State<HomeScreen> {
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSyncReceived);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!FirestoreSyncService.instance.isInitialized &&
+          Firebase.apps.isNotEmpty &&
           FirebaseAuth.instance.currentUser != null) {
         FirestoreSyncService.instance.syncAll();
       }
@@ -112,13 +122,15 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   Future<void> _loadDashboardData() async {
+    final reqSeq = ++_dashboardLoadSeq;
+    final requestFy = selectedFy;
     try {
       final database = DatabaseHelper.instance;
 
       final customers = await database.getCustomerCount();
       final invoices = await database.getInvoiceCount();
 
-      final totals = await database.getDashboardTotals(fyLabel: selectedFy);
+      final totals = await database.getDashboardTotals(fyLabel: requestFy);
       final billing = totals['billing'] ?? 0.0;
       final paid = totals['paid'] ?? 0.0;
       final outstanding = totals['outstanding'] ?? 0.0;
@@ -126,15 +138,18 @@ class _HomeScreenState extends State<HomeScreen> {
       final tSales = await database.getTodaySales();
       final mSales = await database.getThisMonthSales();
       final tColl = await database.getTodayCollected();
-      final fyExpenses = await database.getTotalExpenses(fyLabel: selectedFy);
+      final fyExpenses = await database.getTotalExpenses(fyLabel: requestFy);
       final rInvoices = await database.getRecentInvoices(limit: 5);
       final overdue = await database.getOverdueInvoices(limit: 8);
       final monthlySeries = await database.getMonthlyRevenueVsExpense(months: 6);
       final expiring =
           await database.getExpiringDscCustomers(daysThreshold: 30);
       final birthdays = await database.getTodayBirthdays();
+      final lowStock = await database.getLowStockCatalogItems();
 
-      if (!mounted) return;
+      if (!mounted || reqSeq != _dashboardLoadSeq || requestFy != selectedFy) {
+        return;
+      }
 
       setState(() {
         customerCount = customers;
@@ -152,10 +167,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _monthlySeries = monthlySeries;
         expiringDscCustomers = expiring;
         _todayBirthdays = birthdays;
+        _lowStockItems = lowStock;
         isDashboardLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqSeq != _dashboardLoadSeq) return;
 
       setState(() {
         isDashboardLoading = false;
@@ -212,6 +228,65 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
   // DSC EXPIRY ALERT MODAL & BANNER
   // ============================================================
+
+  Widget _buildLowStockAlertBanner() {
+    return InkWell(
+      onTap: _openItemCatalog,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.crimsonSoft,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.crimsonBorder, width: 1.2),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.crimson,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.inventory_2_rounded,
+                  color: Colors.white, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_lowStockItems.length} Product(s) Low on Stock',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: AppColors.crimson,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _lowStockItems
+                        .take(3)
+                        .map((e) => '${e['name']} (${e['stock_qty']})')
+                        .join(', '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded,
+                size: 14, color: AppColors.crimson),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildDscAlertBanner() {
     return InkWell(
@@ -362,7 +437,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             builder: (context) =>
                                 CustomerDetailsScreen(customer: c),
                           ),
-                        ).then((_) => _loadDashboardData());
+                        ).then((_) {
+                          if (mounted) _loadDashboardData();
+                        });
                       },
                     );
                   },
@@ -380,24 +457,33 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   Future<void> _openQuickPaymentModal() async {
-    final customers = await DatabaseHelper.instance.getCustomers();
-    if (customers.isEmpty) {
+    final List<Map<String, dynamic>> customers;
+    final Map<int, double> customerBalances = <int, double>{};
+    try {
+      customers = await DatabaseHelper.instance.getCustomers();
+      if (customers.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content:
+                  Text('No customers found. Please add a customer first.')),
+        );
+        return;
+      }
+
+      for (final c in customers) {
+        final id = int.tryParse('${c['id'] ?? ''}') ?? 0;
+        if (id > 0) {
+          customerBalances[id] =
+              await DatabaseHelper.instance.getCustomerOutstanding(id);
+        }
+      }
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content:
-                Text('No customers found. Please add a customer first.')),
+        SnackBar(content: Text('Unable to load customer balances: $e')),
       );
       return;
-    }
-
-    final customerBalances = <int, double>{};
-    for (final c in customers) {
-      final id = int.tryParse('${c['id'] ?? ''}') ?? 0;
-      if (id > 0) {
-        customerBalances[id] =
-            await DatabaseHelper.instance.getCustomerOutstanding(id);
-      }
     }
 
     if (!mounted) return;
@@ -1191,7 +1277,16 @@ class _HomeScreenState extends State<HomeScreen> {
             ? 'Proforma Invoice'
             : 'Tax Invoice';
 
-    final customers = await DatabaseHelper.instance.getCustomers();
+    final List<Map<String, dynamic>> customers;
+    try {
+      customers = await DatabaseHelper.instance.getCustomers();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to load customers: $e')),
+      );
+      return;
+    }
     if (!mounted) return;
 
     if (customers.isEmpty) {
@@ -1263,18 +1358,27 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           );
                           if (added == true && mounted) {
-                            await _loadDashboardData();
-                            final updatedCustomers = await DatabaseHelper.instance.getCustomers();
-                            if (updatedCustomers.isNotEmpty && mounted) {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => CreateInvoiceScreen(
-                                    customer: updatedCustomers.first,
-                                    initialDocType: docType,
+                            try {
+                              await _loadDashboardData();
+                              final updatedCustomers = await DatabaseHelper.instance.getCustomers();
+                              if (updatedCustomers.isNotEmpty && mounted) {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => CreateInvoiceScreen(
+                                      customer: updatedCustomers.first,
+                                      initialDocType: docType,
+                                    ),
                                   ),
-                                ),
-                              );
+                                );
+                                if (mounted) await _loadDashboardData();
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Unable to open billing: $e')),
+                                );
+                              }
                             }
                           }
                         },
@@ -1358,7 +1462,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
-      _loadDashboardData();
+      if (mounted) await _loadDashboardData();
     }
   }
 
@@ -1477,8 +1581,15 @@ class _HomeScreenState extends State<HomeScreen> {
         expiringDscCustomers.isNotEmpty ||
         _todayBirthdays.isNotEmpty;
 
-    return CallbackShortcuts(
+    return ValueListenableBuilder<String>(
+      valueListenable: AppStrings.locale,
+      builder: (context, _, _) => CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () async {
+          if (await GlobalSearchDialog.open(context) && mounted) {
+            _loadDashboardData();
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.keyN, control: true):
             _quickCreateInvoice,
         const SingleActivator(LogicalKeyboardKey.keyP, control: true):
@@ -1557,6 +1668,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Text(
                     'PS Tax Consultancy',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -1567,6 +1680,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   SizedBox(height: 3),
                   Text(
                     'CORPORATE TAX & ADVISORY ERP',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10,
                       color: Colors.white70,
@@ -1581,6 +1696,30 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
 
         actions: [
+          IconButton(
+            tooltip: 'Quick Search (Ctrl+K)',
+            onPressed: () async {
+              if (await GlobalSearchDialog.open(context) && mounted) {
+                _loadDashboardData();
+              }
+            },
+            icon: const Icon(Icons.search_rounded, size: 24),
+          ),
+          TextButton(
+            onPressed: AppStrings.toggleLocale,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.champagneGold,
+              minimumSize: const Size(40, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            ),
+            child: Text(
+              AppStrings.isTamil ? 'EN' : 'தமிழ்',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
           ValueListenableBuilder<SyncState>(
             valueListenable: FirestoreSyncService.instance.stateNotifier,
             builder: (context, syncState, _) {
@@ -1722,14 +1861,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
               _buildMncHeroBanner(),
 
-              const SizedBox(height: 22),
+              const SizedBox(height: 14),
+
+              _buildHybridBillingBar(),
+
+              const SizedBox(height: 20),
 
               // ==================================================
               // EXECUTIVE FINANCIAL MATRIX
               // ==================================================
 
               AppSectionHeader(
-                title: 'Executive Financial Matrix',
+                title: AppStrings.hybridOverviewTitle,
                 accentColor: AppColors.sapphire,
                 trailing: IconButton(
                   tooltip: 'Refresh metrics',
@@ -1775,20 +1918,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.insights_rounded, color: Color(0xFFE2E8F0), size: 20),
-                            SizedBox(width: 8),
-                            Text(
-                              'Sales & Collection Pulse',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
+                        const Expanded(
+                          child: Row(
+                            children: [
+                              Icon(Icons.insights_rounded, color: Color(0xFFE2E8F0), size: 20),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Sales & Collection Pulse',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         InkWell(
                           onTap: _chooseFinancialYear,
                           borderRadius: BorderRadius.circular(8),
@@ -1922,17 +2072,22 @@ class _HomeScreenState extends State<HomeScreen> {
                                 const Icon(Icons.money_off_csred_rounded,
                                     color: Color(0xFFFCA5A5), size: 15),
                                 const SizedBox(width: 6),
-                                Text(
-                                  'Expenses ($selectedFy): ${_money(_totalExpenses)}',
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
+                                Expanded(
+                                  child: Text(
+                                    'Expenses ($selectedFy): ${_money(_totalExpenses)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Builder(
                             builder: (_) {
                               final netProfit = totalBilling - _totalExpenses;
@@ -1983,6 +2138,11 @@ class _HomeScreenState extends State<HomeScreen> {
               if (_overdueInvoices.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 _buildOverdueBillsStrip(),
+              ],
+
+              if (_lowStockItems.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                _buildLowStockAlertBanner(),
               ],
 
               const SizedBox(height: 16),
@@ -2075,7 +2235,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   InvoiceDetailsScreen(invoice: inv),
                             ),
                           );
-                          _loadDashboardData();
+                          if (mounted) _loadDashboardData();
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -2124,20 +2284,28 @@ class _HomeScreenState extends State<HomeScreen> {
                                     const SizedBox(height: 3),
                                     Row(
                                       children: [
-                                        Text(
-                                          invNo,
-                                          style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.grey.shade800),
+                                        Flexible(
+                                          child: Text(
+                                            invNo,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: Colors.grey.shade800),
+                                          ),
                                         ),
                                         if (dateText.isNotEmpty &&
                                             dateText != '-') ...[
-                                          Text(
-                                            '  •  $dateText',
-                                            style: TextStyle(
-                                                fontSize: 11.5,
-                                                color: Colors.grey.shade500),
+                                          Flexible(
+                                            child: Text(
+                                              '  •  $dateText',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: Colors.grey.shade500),
+                                            ),
                                           ),
                                         ],
                                       ],
@@ -2437,9 +2605,10 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
     ),
-  ),
-);
-}
+      ),
+    ),
+    );
+  }
 
   Widget _buildDesktopSidebar() {
     Widget navTile({
@@ -2928,7 +3097,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Expanded(
               child: _mncKpiCard(
-                title: 'Total Revenue',
+                title: AppStrings.totalRevenue,
                 subtitle: 'Gross Invoiced Volume',
                 value: isDashboardLoading ? '...' : _money(totalBilling),
                 badgeText: '$_fyInvoiceCount Bills',
@@ -2941,7 +3110,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: _mncKpiCard(
-                title: 'Realized Collections',
+                title: AppStrings.realizedCollections,
                 subtitle: 'Settled Payments',
                 value: isDashboardLoading ? '...' : _money(totalPaid),
                 badgeText: '$collectionPct% Realized',
@@ -2959,8 +3128,8 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Expanded(
               child: _mncKpiCard(
-                title: 'Outstanding Dues',
-                subtitle: 'Pending Receivables',
+                title: AppStrings.pendingReceivables,
+                subtitle: 'To Collect From Parties',
                 value: isDashboardLoading ? '...' : _money(totalOutstanding),
                 badgeText: totalOutstanding > 0 ? 'Settle Dues' : 'Zero Due',
                 icon: Icons.pending_actions_rounded,
@@ -2972,8 +3141,8 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: _mncKpiCard(
-                title: 'Corporate Portfolio',
-                subtitle: 'Active Client Companies',
+                title: AppStrings.registeredClients,
+                subtitle: 'Active Parties & Companies',
                 value: isDashboardLoading ? '...' : '$customerCount Clients',
                 badgeText: 'Directory',
                 icon: Icons.corporate_fare_rounded,
@@ -3538,6 +3707,229 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildHybridBillingBar() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: _openPaymentManagement,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.emeraldSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.emerald.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.south_west_rounded,
+                          size: 18,
+                          color: AppColors.emerald,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                AppStrings.toCollect,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              Text(
+                                isDashboardLoading
+                                    ? '...'
+                                    : _money(totalOutstanding),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.emerald,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  onTap: _openExpensesCashbook,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.crimsonSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.crimson.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.north_east_rounded,
+                          size: 18,
+                          color: AppColors.crimson,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${AppStrings.expensesOut} ($selectedFy)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              Text(
+                                isDashboardLoading
+                                    ? '...'
+                                    : _money(_totalExpenses),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.crimson,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: ElevatedButton.icon(
+                  onPressed: () => _quickCreateInvoice(docType: 'INVOICE'),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  label: Text(
+                    AppStrings.newSaleBill,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.obsidian,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 4,
+                child: OutlinedButton.icon(
+                  onPressed: _openQuickPaymentModal,
+                  icon: const Icon(Icons.payments_outlined, size: 17),
+                  label: Text(
+                    AppStrings.actPaymentIn,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.emerald,
+                    side: const BorderSide(color: AppColors.emerald),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: 'Invoice PDF Themes & POS Print',
+                child: InkWell(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const PdfInvoiceDesignSettingsScreen(),
+                      ),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.sapphireSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.sapphire.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.palette_rounded,
+                      size: 20,
+                      color: AppColors.sapphire,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openExpensesCashbook() async {
     if (widget.embeddedInShell && widget.onNavigateTab != null) {
       widget.onNavigateTab!(3);
@@ -3574,49 +3966,90 @@ class _HomeScreenState extends State<HomeScreen> {
       VoidCallback onTap,
     })>[
       (
-        label: '+ Tax Bill',
+        label: AppStrings.actTaxBill,
         icon: Icons.receipt_long_rounded,
         color: AppColors.obsidian,
         onTap: () => _quickCreateInvoice(docType: 'INVOICE'),
       ),
       (
-        label: '+ Quotation',
+        label: AppStrings.actQuotation,
         icon: Icons.request_quote_rounded,
         color: const Color(0xFF4338CA),
         onTap: () => _quickCreateInvoice(docType: 'QUOTATION'),
       ),
       (
-        label: '+ Payment In',
+        label: AppStrings.actCreditNote,
+        icon: Icons.assignment_return_rounded,
+        color: const Color(0xFF0369A1),
+        onTap: () => _quickCreateInvoice(docType: 'CREDIT_NOTE'),
+      ),
+      (
+        label: AppStrings.actPaymentIn,
         icon: Icons.payments_rounded,
         color: AppColors.emerald,
         onTap: _openQuickPaymentModal,
       ),
       (
-        label: '+ Expense',
+        label: AppStrings.actExpense,
         icon: Icons.money_off_csred_rounded,
         color: AppColors.crimson,
         onTap: widget.onQuickExpense ?? _openExpensesCashbook,
       ),
       (
-        label: '+ Customer',
-        icon: Icons.person_add_alt_1_rounded,
-        color: AppColors.sapphire,
-        onTap: _addCustomer,
+        label: AppStrings.actCompliance,
+        icon: Icons.fact_check_rounded,
+        color: const Color(0xFFD97706),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const ComplianceRetainerScreen(),
+            ),
+          ).then((_) {
+            if (mounted) _loadDashboardData();
+          });
+        },
       ),
       (
-        label: 'Items Master',
-        icon: Icons.inventory_2_rounded,
+        label: AppStrings.actGstr3b,
+        icon: Icons.calculate_rounded,
         color: const Color(0xFF0F766E),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const Gstr3bItcScreen(),
+            ),
+          );
+        },
+      ),
+      (
+        label: AppStrings.actItems,
+        icon: Icons.inventory_2_rounded,
+        color: AppColors.sapphire,
         onTap: _openItemCatalog,
       ),
       (
-        label: 'GST Reports',
+        label: AppStrings.actReports,
         icon: Icons.analytics_rounded,
         color: const Color(0xFF0369A1),
         onTap: _openReports,
       ),
       (
-        label: 'Greetings',
+        label: AppStrings.actBillThemes,
+        icon: Icons.palette_rounded,
+        color: const Color(0xFF7E22CE),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const PdfInvoiceDesignSettingsScreen(),
+            ),
+          );
+        },
+      ),
+      (
+        label: AppStrings.actGreetings,
         icon: Icons.celebration_rounded,
         color: AppColors.amber,
         onTap: () {
@@ -3653,21 +4086,28 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.bolt_rounded,
-                      size: 18, color: AppColors.obsidian),
-                  SizedBox(width: 6),
-                  Text(
-                    'Quick Billing & Cashbook Actions',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.bolt_rounded,
+                        size: 18, color: AppColors.obsidian),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        AppStrings.quickBillingTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 'Ctrl+N Bill • Ctrl+P Pay',
                 style: TextStyle(
@@ -3773,10 +4213,14 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               const Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.bar_chart_rounded,
                       size: 19, color: AppColors.sapphire),
@@ -3792,6 +4236,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   _legendDot(AppColors.sapphire, 'Billed'),
                   const SizedBox(width: 10),
@@ -3917,6 +4362,20 @@ class _HomeScreenState extends State<HomeScreen> {
                     fontWeight: FontWeight.w800,
                     color: AppColors.crimson,
                   ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () =>
+                    BulkReminderSheet.open(context, _overdueInvoices),
+                icon: const Icon(Icons.chat_rounded, size: 14),
+                label: Text(
+                  AppStrings.t('Bulk Remind', 'நினைவூட்டு'),
+                  style: const TextStyle(
+                      fontSize: 11.5, fontWeight: FontWeight.bold),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF047857),
+                  visualDensity: VisualDensity.compact,
                 ),
               ),
               TextButton(

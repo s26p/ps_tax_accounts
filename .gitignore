@@ -107,3 +107,15 @@ database_helper_before_fix.txt
 *.pre-*
 *.old
 *.bak
+
+# Exclude local Dart server, IDE, and root runtime/build binaries
+.dart-tool/
+.dartServer/
+.vscode/
+/data/
+*.apk
+*.dll
+*.lib
+*.exp
+*.exe
+*.lnk

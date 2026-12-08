@@ -42,18 +42,22 @@ class Invoice {
   }
 
   factory Invoice.fromMap(Map<String, dynamic> map) {
+    int? asInt(dynamic v) =>
+        v is num ? v.toInt() : int.tryParse('${v ?? ''}'.trim());
+    num asNum(dynamic v) =>
+        v is num ? v : num.tryParse('${v ?? ''}'.trim()) ?? 0;
     return Invoice(
-      id: map['id'],
-      invoiceNumber: map['invoice_number'] ?? '',
-      invoiceDate: map['invoice_date'] ?? '',
-      customerId: map['customer_id'] ?? 0,
-      service: map['service'] ?? '',
-      quantity: map['quantity'] ?? 0,
-      rate: map['rate'] ?? 0,
-      gstPercent: map['gst_percent'] ?? 0,
-      subtotal: map['subtotal'] ?? 0,
-      gstAmount: map['gst_amount'] ?? 0,
-      total: map['total'] ?? 0,
+      id: asInt(map['id']),
+      invoiceNumber: (map['invoice_number'] ?? '').toString(),
+      invoiceDate: (map['invoice_date'] ?? '').toString(),
+      customerId: asInt(map['customer_id']) ?? 0,
+      service: (map['service'] ?? '').toString(),
+      quantity: asNum(map['quantity']),
+      rate: asNum(map['rate']),
+      gstPercent: asNum(map['gst_percent']),
+      subtotal: asNum(map['subtotal']),
+      gstAmount: asNum(map['gst_amount']),
+      total: asNum(map['total']),
     );
   }
 }

@@ -6,7 +6,26 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../utils/financial_year.dart';
+
 class PaymentReminderService {
+  static Future<String> _shareSubject() async {
+    final prefs = await SharedPreferences.getInstance();
+    final biz = (prefs.getString('business_name') ?? '').trim();
+    return 'Payment Reminder - ${biz.isNotEmpty ? biz : 'PS Tax Consultancy'}';
+  }
+
+  static Future<bool> _shareFallback(String message) async {
+    try {
+      final subject = await _shareSubject();
+      final result = await SharePlus.instance.share(
+        ShareParams(text: message, subject: subject),
+      );
+      return result.status != ShareResultStatus.dismissed;
+    } catch (_) {
+      return false;
+    }
+  }
   /// Builds the complete payment reminder text including office bank details and UPI ID.
   static Future<String> buildReminderMessage({
     required Map<String, dynamic> customer,
@@ -17,35 +36,50 @@ class PaymentReminderService {
     final prefs = await SharedPreferences.getInstance();
 
     final businessName =
-        prefs.getString('business_name') ?? 'PS TAX CONSULTANCY';
-    final businessPhone = prefs.getString('business_phone') ??
-        prefs.getString('business_mobile') ??
-        '7339533148 / 7010309360';
-    final businessEmail = prefs.getString('business_email') ??
-        'pskumarconsultant@gmail.com';
+        (prefs.getString('business_name') ?? 'PS TAX CONSULTANCY').trim();
+    final businessPhone = (prefs.getString('business_phone') ??
+            prefs.getString('business_mobile') ??
+            '7339533148 / 7010309360')
+        .trim();
+    final businessEmail = (prefs.getString('business_email') ??
+            'pskumarconsultant@gmail.com')
+        .trim();
 
     // Bank Details
-    final bankName =
-        prefs.getString('bank_name') ?? 'STATE BANK OF INDIA';
+    final bankName = (prefs.getString('bank_name') ?? '').trim();
     final bankHolder =
-        prefs.getString('bank_account_holder') ?? businessName;
-    final bankAcc = prefs.getString('bank_account_number') ??
-        prefs.getString('account_number') ??
-        '';
-    final bankIfsc = prefs.getString('bank_ifsc') ??
-        prefs.getString('ifsc_code') ??
-        '';
-    final bankBranch = prefs.getString('bank_branch') ??
-        prefs.getString('branch') ??
-        '';
-    final upiId = prefs.getString('bank_upi') ??
-        prefs.getString('upi_id') ??
-        '';
+        (prefs.getString('bank_account_holder') ?? businessName).trim();
+    final bankAcc = (prefs.getString('bank_account_number') ??
+            prefs.getString('account_number') ??
+            '')
+        .trim();
+    final bankIfsc = (prefs.getString('bank_ifsc') ??
+            prefs.getString('ifsc_code') ??
+            '')
+        .trim();
+    final bankBranch = (prefs.getString('bank_branch') ??
+            prefs.getString('branch') ??
+            '')
+        .trim();
+    final upiId = (prefs.getString('bank_upi') ??
+            prefs.getString('upi_id') ??
+            '')
+        .trim();
 
     final name = (customer['name'] ?? customer['customer_name'] ?? 'Sir/Madam')
         .toString();
-    final business = customer['business_name']?.toString() ?? '';
+    final business = (customer['business_name'] ?? '').toString().trim();
     final amountFormatted = '₹${pendingAmount.toStringAsFixed(2)}';
+    String formattedDate = '';
+    if (invoiceDate != null && invoiceDate.trim().isNotEmpty) {
+      final parsed = FinancialYear.parseDate(invoiceDate);
+      if (parsed != null) {
+        formattedDate =
+            '${parsed.day.toString().padLeft(2, '0')}-${parsed.month.toString().padLeft(2, '0')}-${parsed.year}';
+      } else {
+        formattedDate = invoiceDate.trim();
+      }
+    }
 
     final buffer = StringBuffer();
     buffer.writeln('Dear $name${business.isNotEmpty ? ' ($business)' : ''},');
@@ -55,7 +89,7 @@ class PaymentReminderService {
 
     if (invoiceNumber != null && invoiceNumber.isNotEmpty) {
       buffer.writeln(
-        'This is a gentle reminder that payment for Tax Invoice #$invoiceNumber${invoiceDate != null ? ' dated $invoiceDate' : ''} for the amount of $amountFormatted is due for payment.',
+        'This is a gentle reminder that payment for Tax Invoice #$invoiceNumber${formattedDate.isNotEmpty ? ' dated $formattedDate' : ''} for the amount of $amountFormatted is due for payment.',
       );
     } else {
       buffer.writeln(
@@ -68,9 +102,9 @@ class PaymentReminderService {
     buffer.writeln();
 
     // Bank section
-    if (bankAcc.isNotEmpty || bankName.isNotEmpty) {
+    if (bankAcc.isNotEmpty || bankName.isNotEmpty || bankIfsc.isNotEmpty) {
       buffer.writeln('🏦 BANK ACCOUNT DETAILS:');
-      buffer.writeln('• Account Name: $bankHolder');
+      if (bankHolder.isNotEmpty) buffer.writeln('• Account Name: $bankHolder');
       if (bankName.isNotEmpty) buffer.writeln('• Bank: $bankName');
       if (bankAcc.isNotEmpty) buffer.writeln('• Account No: $bankAcc');
       if (bankIfsc.isNotEmpty) buffer.writeln('• IFSC Code: $bankIfsc');
@@ -167,13 +201,7 @@ class PaymentReminderService {
     }
 
     // Fallback: system share sheet
-    await SharePlus.instance.share(
-      ShareParams(
-        text: message,
-        subject: 'Payment Reminder - PS Tax Consultancy',
-      ),
-    );
-    return true;
+    return _shareFallback(message);
   }
 
   /// Sends reminder directly via SMS.
@@ -184,13 +212,10 @@ class PaymentReminderService {
     final phone = formatPhoneForSms(rawPhone);
 
     try {
-      final Uri smsUri = Uri(
-        scheme: 'sms',
-        path: phone,
-        queryParameters: <String, String>{
-          'body': message,
-        },
-      );
+      // Encode body with %20 instead of '+' so Android/iOS SMS apps do not render '+'
+      final encodedPhone = Uri.encodeComponent(phone);
+      final encodedBody = Uri.encodeComponent(message);
+      final Uri smsUri = Uri.parse('sms:$encodedPhone?body=$encodedBody');
 
       if (await canLaunchUrl(smsUri)) {
         final launched = await launchUrl(
@@ -204,13 +229,7 @@ class PaymentReminderService {
     }
 
     // Fallback to native share
-    await SharePlus.instance.share(
-      ShareParams(
-        text: message,
-        subject: 'Payment Reminder - PS Tax Consultancy',
-      ),
-    );
-    return true;
+    return _shareFallback(message);
   }
 
   /// Opens the interactive Reminder Sheet allowing staff to choose WhatsApp, SMS, or Share.
@@ -233,6 +252,7 @@ class PaymentReminderService {
     );
 
     if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
 
     await showModalBottomSheet(
       context: context,
@@ -419,10 +439,19 @@ class PaymentReminderService {
                         ),
                         onPressed: () async {
                           Navigator.pop(ctx);
-                          await sendWhatsApp(
+                          final ok = await sendWhatsApp(
                             rawPhone: mobile,
                             message: message,
                           );
+                          if (!ok) {
+                            messenger?.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not open WhatsApp or share sheet.',
+                                ),
+                              ),
+                            );
+                          }
                         },
                       ),
                     ),
@@ -448,10 +477,19 @@ class PaymentReminderService {
                         ),
                         onPressed: () async {
                           Navigator.pop(ctx);
-                          await sendSms(
+                          final ok = await sendSms(
                             rawPhone: mobile,
                             message: message,
                           );
+                          if (!ok) {
+                            messenger?.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not open SMS app or share sheet.',
+                                ),
+                              ),
+                            );
+                          }
                         },
                       ),
                     ),
@@ -475,12 +513,16 @@ class PaymentReminderService {
                         label: const Text('Share Other Apps'),
                         onPressed: () async {
                           Navigator.pop(ctx);
-                          await SharePlus.instance.share(
-                            ShareParams(
-                              text: message,
-                              subject: 'Payment Reminder - PS Tax Consultancy',
-                            ),
-                          );
+                          final ok = await _shareFallback(message);
+                          if (!ok) {
+                            messenger?.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not open share sheet on this device.',
+                                ),
+                              ),
+                            );
+                          }
                         },
                       ),
                     ),

@@ -118,24 +118,60 @@ class _CustomerDetailsScreenState
     if (picked == null || !mounted) return;
 
     final formattedDate = picked.toIso8601String().split('T').first;
-    final customerId = int.tryParse(_customerData['id'].toString()) ?? 0;
+    final customerId = int.tryParse(_customerData['id']?.toString() ?? '') ?? 0;
+    if (customerId <= 0) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to update DSC Expiry: invalid customer ID.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
 
-    await DatabaseHelper.instance.updateCustomer(
-      customerId,
-      {
-        'dsc_expiry_date': formattedDate,
-      },
-    );
+    try {
+      await DatabaseHelper.instance.updateCustomer(
+        customerId,
+        {
+          'dsc_expiry_date': formattedDate,
+        },
+      );
 
-    FirestoreSyncService.instance.triggerBackgroundSync();
-    await loadPaymentSummary();
+      FirestoreSyncService.instance.triggerBackgroundSync();
+      await loadPaymentSummary();
 
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('DSC Expiry updated to $formattedDate'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update DSC Expiry: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _launchExternal(
+    Uri uri, {
+    LaunchMode mode = LaunchMode.platformDefault,
+    required String errorText,
+  }) async {
+    try {
+      if (await canLaunchUrl(uri) && await launchUrl(uri, mode: mode)) {
+        return;
+      }
+    } catch (_) {}
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('DSC Expiry updated to $formattedDate'),
-        backgroundColor: Colors.green,
-      ),
+      SnackBar(content: Text(errorText)),
     );
   }
 
@@ -648,17 +684,14 @@ class _CustomerDetailsScreenState
     required VoidCallback onTap,
     required bool primary,
   }) {
-    return Expanded(
-      child: InkWell(
-        borderRadius:
-            BorderRadius.circular(15),
-        onTap: onTap,
-        child: Container(
-          padding:
-              const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 14,
-          ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 14,
+        ),
           decoration: BoxDecoration(
             color: primary
                 ? const Color(0xFF0F172A)
@@ -731,8 +764,7 @@ class _CustomerDetailsScreenState
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 
   // ============================================================
@@ -815,7 +847,9 @@ class _CustomerDetailsScreenState
                         customer: _customerData,
                       ),
                     ),
-                  ).then((_) => loadPaymentSummary());
+                  ).then((_) {
+                    if (mounted) loadPaymentSummary();
+                  });
                 },
               ),
             ],
@@ -883,7 +917,9 @@ class _CustomerDetailsScreenState
                       MaterialPageRoute(
                         builder: (_) => InvoiceDetailsScreen(invoice: fullInv),
                       ),
-                    ).then((_) => loadPaymentSummary());
+                    ).then((_) {
+                      if (mounted) loadPaymentSummary();
+                    });
                   },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
@@ -1261,12 +1297,10 @@ class _CustomerDetailsScreenState
                                   tooltip: 'Call Customer',
                                   constraints: const BoxConstraints(),
                                   padding: const EdgeInsets.all(6),
-                                  onPressed: () async {
-                                    final uri = Uri(scheme: 'tel', path: mobile.trim());
-                                    if (await canLaunchUrl(uri)) {
-                                      await launchUrl(uri);
-                                    }
-                                  },
+                                  onPressed: () => _launchExternal(
+                                    Uri(scheme: 'tel', path: mobile.trim()),
+                                    errorText: 'Unable to open phone dialer.',
+                                  ),
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.chat_rounded,
@@ -1274,13 +1308,14 @@ class _CustomerDetailsScreenState
                                   tooltip: 'WhatsApp Customer',
                                   constraints: const BoxConstraints(),
                                   padding: const EdgeInsets.all(6),
-                                  onPressed: () async {
+                                  onPressed: () {
                                     final phoneDigits = PaymentReminderService.formatPhoneForWhatsApp(mobile);
                                     if (phoneDigits.isEmpty) return;
-                                    final waUrl = Uri.parse('https://wa.me/$phoneDigits');
-                                    if (await canLaunchUrl(waUrl)) {
-                                      await launchUrl(waUrl, mode: LaunchMode.externalApplication);
-                                    }
+                                    _launchExternal(
+                                      Uri.parse('https://wa.me/$phoneDigits'),
+                                      mode: LaunchMode.externalApplication,
+                                      errorText: 'Unable to open WhatsApp.',
+                                    );
                                   },
                                 ),
                               ],
@@ -1300,12 +1335,10 @@ class _CustomerDetailsScreenState
                               tooltip: 'Send Email',
                               constraints: const BoxConstraints(),
                               padding: const EdgeInsets.all(6),
-                              onPressed: () async {
-                                final uri = Uri(scheme: 'mailto', path: email.trim());
-                                if (await canLaunchUrl(uri)) {
-                                  await launchUrl(uri);
-                                }
-                              },
+                              onPressed: () => _launchExternal(
+                                Uri(scheme: 'mailto', path: email.trim()),
+                                errorText: 'Unable to open email app.',
+                              ),
                             )
                           : null,
                     ),
@@ -1611,30 +1644,26 @@ class _CustomerDetailsScreenState
 
                     Row(
                       children: [
-                        paymentActionButton(
-                          icon:
-                              Icons.add_card_rounded,
-                          title:
-                              'Add Payment',
-                          subtitle:
-                              'Record a customer payment',
-                          onTap:
-                              openAddPayment,
-                          primary: true,
+                        Expanded(
+                          child: paymentActionButton(
+                            icon: Icons.add_card_rounded,
+                            title: 'Add Payment',
+                            subtitle: 'Record a customer payment',
+                            onTap: openAddPayment,
+                            primary: true,
+                          ),
                         ),
 
                         const SizedBox(width: 10),
 
-                        paymentActionButton(
-                          icon:
-                              Icons.history_rounded,
-                          title:
-                              'Payment History',
-                          subtitle:
-                              'View all payment records',
-                          onTap:
-                              openPaymentHistory,
-                          primary: false,
+                        Expanded(
+                          child: paymentActionButton(
+                            icon: Icons.history_rounded,
+                            title: 'Payment History',
+                            subtitle: 'View all payment records',
+                            onTap: openPaymentHistory,
+                            primary: false,
+                          ),
                         ),
                       ],
                     ),

@@ -96,11 +96,14 @@ class _PaymentManagementScreenState
     final query = _searchController.text.trim().toLowerCase();
 
     return customers.where((customer) {
-      final id = (customer['id'] as num?)?.toInt() ?? 0;
+      final id = (customer['id'] as num?)?.toInt() ??
+          int.tryParse('${customer['id'] ?? ''}') ??
+          0;
       final summary = accountSummaries[id];
       final totalInvoiced = summary?['invoiced'] ?? 0.0;
+      final totalPaid = summary?['paid'] ?? 0.0;
       final outstanding = summary?['outstanding'] ?? 0.0;
-      final status = statusText(totalInvoiced, outstanding);
+      final status = statusText(totalInvoiced, outstanding, totalPaid: totalPaid);
 
       if (_selectedStatus != 'ALL' && status != _selectedStatus) {
         return false;
@@ -130,7 +133,7 @@ class _PaymentManagementScreenState
   // STATUS COLOR
   // ============================================================
 
-  Color statusColor(double total, double outstanding) {
+  Color statusColor(double total, double outstanding, {double totalPaid = -1}) {
     if (total <= 0) {
       return AppColors.textMuted;
     }
@@ -139,7 +142,7 @@ class _PaymentManagementScreenState
       return AppColors.emerald;
     }
 
-    if (outstanding < total - 0.01) {
+    if (outstanding < total - 0.01 && (totalPaid < 0 || totalPaid > 0.01)) {
       return AppColors.amber;
     }
 
@@ -150,7 +153,7 @@ class _PaymentManagementScreenState
   // STATUS TEXT
   // ============================================================
 
-  String statusText(double total, double outstanding) {
+  String statusText(double total, double outstanding, {double totalPaid = -1}) {
     if (total <= 0) {
       return 'NO INVOICE';
     }
@@ -159,7 +162,7 @@ class _PaymentManagementScreenState
       return 'PAID';
     }
 
-    if (outstanding < total - 0.01) {
+    if (outstanding < total - 0.01 && (totalPaid < 0 || totalPaid > 0.01)) {
       return 'PARTIALLY PAID';
     }
 
@@ -223,35 +226,61 @@ class _PaymentManagementScreenState
                 color: Color(0xFF0F172A),
               ),
             )
-          : customers.isEmpty
-              ? _buildEmptyState()
-              : Column(
+          : Builder(
+              builder: (_) {
+                if (customers.isEmpty) {
+                  return RefreshIndicator(
+                    onRefresh: loadCustomers,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        SizedBox(
+                          height: MediaQuery.of(context).size.height * 0.65,
+                          child: _buildEmptyState(),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final filtered = _filteredCustomers;
+                return Column(
                   children: [
                     _buildMncCollectionBanner(),
                     _buildSearchAndFilters(),
                     Expanded(
-                      child: _filteredCustomers.isEmpty
-                          ? Center(
-                              child: Text(
-                                'No matching customers found.',
-                                style: TextStyle(color: Colors.grey.shade600),
-                              ),
-                            )
-                          : RefreshIndicator(
-                              onRefresh: loadCustomers,
-                              child: ListView.builder(
-                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                                itemCount: _filteredCustomers.length,
+                      child: RefreshIndicator(
+                        onRefresh: loadCustomers,
+                        child: filtered.isEmpty
+                            ? ListView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                children: [
+                                  SizedBox(
+                                    height: MediaQuery.of(context).size.height *
+                                        0.45,
+                                    child: Center(
+                                      child: Text(
+                                        'No matching customers found.',
+                                        style: TextStyle(
+                                            color: Colors.grey.shade600),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : ListView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                                itemCount: filtered.length,
                                 itemBuilder: (context, index) {
-                                  return _buildCustomerCard(
-                                    _filteredCustomers[index],
-                                  );
+                                  return _buildCustomerCard(filtered[index]);
                                 },
                               ),
-                            ),
+                      ),
                     ),
                   ],
-                ),
+                );
+              },
+            ),
     );
   }
 
@@ -438,8 +467,8 @@ class _PaymentManagementScreenState
     final totalPaid = summary?['paid'] ?? 0.0;
     final outstanding = summary?['outstanding'] ?? 0.0;
 
-    final color = statusColor(totalInvoiced, outstanding);
-    final status = statusText(totalInvoiced, outstanding);
+    final color = statusColor(totalInvoiced, outstanding, totalPaid: totalPaid);
+    final status = statusText(totalInvoiced, outstanding, totalPaid: totalPaid);
 
     return Card(
           margin: const EdgeInsets.only(bottom: 14),
@@ -702,13 +731,13 @@ class _PaymentManagementScreenState
           Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
+              color: accentColor.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(7),
             ),
             child: Icon(
               icon,
               size: 16,
-              color: const Color(0xFF0F172A),
+              color: accentColor,
             ),
           ),
           const SizedBox(height: 6),
@@ -727,10 +756,10 @@ class _PaymentManagementScreenState
             alignment: Alignment.centerLeft,
             child: Text(
               money(amount),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF0F172A),
+                color: accentColor,
               ),
             ),
           ),

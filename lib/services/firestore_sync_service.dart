@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -67,8 +68,9 @@ class FirestoreSyncService {
   FirestoreSyncService._internal();
   static final FirestoreSyncService instance = FirestoreSyncService._internal();
 
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  bool get isFirebaseReady => Firebase.apps.isNotEmpty;
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+  FirebaseAuth get _auth => FirebaseAuth.instance;
   final DatabaseHelper _database = DatabaseHelper.instance;
 
   final ValueNotifier<SyncState> stateNotifier =
@@ -82,6 +84,10 @@ class FirestoreSyncService {
     'customers': 0,
     'invoices': 0,
     'payments': 0,
+    'expenses': 0,
+    'catalog_items': 0,
+    'compliance_filings': 0,
+    'recurring_retainers': 0,
   });
   final ValueNotifier<Map<String, String>> lastPullErrorsNotifier =
       ValueNotifier<Map<String, String>>({});
@@ -108,17 +114,25 @@ class FirestoreSyncService {
   StreamSubscription? _paymentSubscription;
   StreamSubscription? _expenseSubscription;
   StreamSubscription? _catalogSubscription;
+  StreamSubscription? _complianceSubscription;
+  StreamSubscription? _retainerSubscription;
 
   bool _isSyncing = false;
   bool _isInitialized = false;
   String? _initializedUid;
   Future<int>? _inFlightQueueSync;
+  int _lastBatchFailureCount = 0;
+  String? _lastBatchFailureError;
 
   bool get isInitialized => _isInitialized;
 
-  /// Starts real-time cloud sync listeners and executes initial pull & push.
+  /// Starts real-time cloud sync listeners after initial ordered pull & push.
   Future<void> initialize() async {
+    if (!isFirebaseReady) return;
     final currentUid = _auth.currentUser?.uid;
+    if (currentUid == null) {
+      return;
+    }
     if (_isInitialized && _initializedUid == currentUid) {
       return;
     }
@@ -126,11 +140,14 @@ class FirestoreSyncService {
     _initializedUid = currentUid;
 
     try {
-      // Setup real-time listeners for live multi-user syncing
-      _setupRealtimeListeners();
-
-      // Perform initial push & pull in background
-      unawaited(syncAll());
+      // Finish initial ordered push & pull before attaching live listeners
+      // so child collections never arrive before parent customers/invoices.
+      await syncAll();
+      if (_initializedUid == currentUid &&
+          isFirebaseReady &&
+          _auth.currentUser != null) {
+        _setupRealtimeListeners();
+      }
     } catch (e) {
       debugPrint('FirestoreSyncService initialize error: $e');
     }
@@ -142,6 +159,8 @@ class FirestoreSyncService {
     _paymentSubscription?.cancel();
     _expenseSubscription?.cancel();
     _catalogSubscription?.cancel();
+    _complianceSubscription?.cancel();
+    _retainerSubscription?.cancel();
     _isInitialized = false;
     _initializedUid = null;
   }
@@ -152,6 +171,8 @@ class FirestoreSyncService {
     _paymentSubscription?.cancel();
     _expenseSubscription?.cancel();
     _catalogSubscription?.cancel();
+    _complianceSubscription?.cancel();
+    _retainerSubscription?.cancel();
 
     // Listen to customers collection
     _customerSubscription = _firestore
@@ -302,11 +323,76 @@ class FirestoreSyncService {
     }, onError: (error) {
       debugPrint('Catalog items realtime sync listener error: $error');
     });
+
+    // Listen to compliance_filings collection
+    _complianceSubscription = _firestore
+        .collection('pstc_compliance_filings')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemoteComplianceFiling(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemoteComplianceFiling({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
+          }
+        } catch (err) {
+          debugPrint('Compliance filing apply error (${change.doc.id}): $err');
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Compliance filings realtime sync listener error: $error');
+    });
+
+    // Listen to recurring_retainers collection
+    _retainerSubscription = _firestore
+        .collection('pstc_recurring_retainers')
+        .snapshots()
+        .listen((snapshot) async {
+      for (final change in snapshot.docChanges) {
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await _database.applyRemoteRecurringRetainer(map);
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await _database.applyRemoteRecurringRetainer({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toIso8601String(),
+            });
+          }
+        } catch (err) {
+          debugPrint('Retainer apply error (${change.doc.id}): $err');
+        }
+      }
+      syncEventNotifier.value++;
+    }, onError: (error) {
+      debugPrint('Recurring retainers realtime sync listener error: $error');
+    });
   }
 
   /// Fire-and-forget background sync. Call after creating/editing records.
   void triggerBackgroundSync() {
-    if (_isSyncing || _inFlightQueueSync != null) return;
+    if (!isFirebaseReady ||
+        _isSyncing ||
+        _inFlightQueueSync != null ||
+        _auth.currentUser == null) {
+      return;
+    }
     unawaited(syncPendingQueue());
   }
 
@@ -318,8 +404,20 @@ class FirestoreSyncService {
   }
 
   /// Complete 2-way sync: push pending local changes, then pull remote changes.
-  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 60)}) async {
+  Future<void> syncAll({Duration overallTimeout = const Duration(seconds: 90)}) async {
     if (_isSyncing) return;
+    if (!isFirebaseReady || _auth.currentUser == null) {
+      const msg = 'Please sign in with your Cloud account before syncing.';
+      lastErrorNotifier.value = msg;
+      stateNotifier.value = SyncState.error;
+      progressNotifier.value = const SyncProgress(
+        phase: 'Sign-in Required',
+        isActive: false,
+      );
+      _appendActivityLog('Sync skipped: not signed in to Cloud');
+      syncEventNotifier.value++;
+      return;
+    }
     _isSyncing = true;
     stateNotifier.value = SyncState.syncing;
     lastErrorNotifier.value = null;
@@ -339,7 +437,7 @@ class FirestoreSyncService {
         isActive: false,
       );
       _appendActivityLog(
-        'Sync completed (Uploaded C:${current.uploadedCustomers} I:${current.uploadedInvoices} P:${current.uploadedPayments})',
+        'Sync completed (Uploaded C:${current.uploadedCustomers} I:${current.uploadedInvoices} P:${current.uploadedPayments}, Total:${current.completed})',
       );
       syncEventNotifier.value++;
     } catch (e) {
@@ -351,6 +449,7 @@ class FirestoreSyncService {
         isActive: false,
       );
       _appendActivityLog('Sync issue: $e');
+      syncEventNotifier.value++;
     } finally {
       _isSyncing = false;
       if (stateNotifier.value == SyncState.syncing) {
@@ -392,7 +491,12 @@ class FirestoreSyncService {
         (initialBreakdown['invoices'] ?? 0) +
         (initialBreakdown['payments'] ?? 0) +
         (initialBreakdown['expenses'] ?? 0) +
-        (initialBreakdown['catalog_items'] ?? 0);
+        (initialBreakdown['catalog_items'] ?? 0) +
+        (initialBreakdown['compliance_filings'] ?? 0) +
+        (initialBreakdown['recurring_retainers'] ?? 0);
+
+    int uploadFailures = 0;
+    String? uploadFailureMsg;
 
     for (int round = 0; round < 10; round++) {
       final remaining = await _database.getPendingSyncQueue(limit: 1);
@@ -415,6 +519,11 @@ class FirestoreSyncService {
           );
         },
       );
+      if (_lastBatchFailureCount > 0) {
+        uploadFailures += _lastBatchFailureCount;
+        uploadFailureMsg ??= _lastBatchFailureError;
+        break;
+      }
       if (pushed == 0) break;
     }
 
@@ -424,14 +533,21 @@ class FirestoreSyncService {
       isActive: true,
     );
     await pullFromCloud();
+
+    if (uploadFailures > 0) {
+      throw StateError(
+        'Upload incomplete ($uploadFailures item(s) failed): ${uploadFailureMsg ?? 'Check Cloud permissions and network'}',
+      );
+    }
   }
 
   /// Push all local pending changes from sync_queue to Firestore (serialized).
   Future<int> syncPendingQueue({
     int batchLimit = 300,
-    Duration itemTimeout = const Duration(seconds: 5),
+    Duration itemTimeout = const Duration(seconds: 15),
     void Function(String entityType, String label)? onProgress,
   }) async {
+    if (!isFirebaseReady || _auth.currentUser == null) return 0;
     if (_inFlightQueueSync != null) {
       return await _inFlightQueueSync!;
     }
@@ -452,14 +568,18 @@ class FirestoreSyncService {
 
   Future<int> _executeSyncPendingQueue({
     int batchLimit = 300,
-    Duration itemTimeout = const Duration(seconds: 5),
+    Duration itemTimeout = const Duration(seconds: 15),
     void Function(String entityType, String label)? onProgress,
   }) async {
+    _lastBatchFailureCount = 0;
+    _lastBatchFailureError = null;
+    final user = _auth.currentUser;
+    if (user == null) return 0;
+
     final queue = await _database.getPendingSyncQueue(limit: batchLimit);
     if (queue.isEmpty) return 0;
 
-    final user = _auth.currentUser;
-    final updatedBy = user?.email ?? user?.phoneNumber ?? user?.uid ?? 'unknown_user';
+    final updatedBy = user.email ?? user.phoneNumber ?? user.uid;
     int syncedCount = 0;
 
     for (final queueItem in queue) {
@@ -532,6 +652,10 @@ class FirestoreSyncService {
             label = data['title']?.toString() ?? label;
           } else if (entityType == 'catalog_items') {
             label = data['name']?.toString() ?? label;
+          } else if (entityType == 'compliance_filings') {
+            label = '${data['filing_type'] ?? 'Filing'} (${data['period_label'] ?? ''})';
+          } else if (entityType == 'recurring_retainers') {
+            label = data['service_name']?.toString() ?? label;
           }
 
           await docRef.set(data, SetOptions(merge: true)).timeout(itemTimeout);
@@ -549,6 +673,8 @@ class FirestoreSyncService {
         onProgress?.call(entityType, label);
         _appendActivityLog('Uploaded $entityType: $label');
       } catch (err) {
+        _lastBatchFailureCount++;
+        _lastBatchFailureError ??= err.toString();
         debugPrint('Error syncing queue item $queueId ($entityType $syncId): $err');
         await _database.recordSyncFailure(
           queueId: queueId,
@@ -581,11 +707,16 @@ class FirestoreSyncService {
 
   /// Pull all documents from Firestore collections into local SQLite with safe per-collection timeouts.
   Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 20)}) async {
+    if (!isFirebaseReady) return;
     final pullErrors = <String, String>{};
     final cloudCounts = <String, int>{
       'customers': 0,
       'invoices': 0,
       'payments': 0,
+      'expenses': 0,
+      'catalog_items': 0,
+      'compliance_filings': 0,
+      'recurring_retainers': 0,
     };
 
     // 1. Pull Customers
@@ -682,49 +813,101 @@ class FirestoreSyncService {
       pullErrors['catalog_items'] = e.toString();
     }
 
+    try {
+      final compSnapshot =
+          await _fetchCollectionPreferServer('pstc_compliance_filings', timeout);
+      cloudCounts['compliance_filings'] = compSnapshot.docs.length;
+      for (final doc in compSnapshot.docs) {
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemoteComplianceFiling(data);
+        } catch (docErr) {
+          debugPrint('Pull compliance doc error (${doc.id}): $docErr');
+        }
+      }
+    } catch (e) {
+      debugPrint('Pull compliance notice/timeout: $e');
+      pullErrors['compliance_filings'] = e.toString();
+    }
+
+    try {
+      final retSnapshot =
+          await _fetchCollectionPreferServer('pstc_recurring_retainers', timeout);
+      cloudCounts['recurring_retainers'] = retSnapshot.docs.length;
+      for (final doc in retSnapshot.docs) {
+        try {
+          final data = Map<String, dynamic>.from(doc.data());
+          data['sync_id'] = doc.id;
+          await _database.applyRemoteRecurringRetainer(data);
+        } catch (docErr) {
+          debugPrint('Pull retainer doc error (${doc.id}): $docErr');
+        }
+      }
+    } catch (e) {
+      debugPrint('Pull retainers notice/timeout: $e');
+      pullErrors['recurring_retainers'] = e.toString();
+    }
+
     lastCloudCountsNotifier.value = cloudCounts;
     lastPullErrorsNotifier.value = pullErrors;
     _appendActivityLog(
       'Pulled from Cloud — C:${cloudCounts['customers']} I:${cloudCounts['invoices']} P:${cloudCounts['payments']} E:${cloudCounts['expenses'] ?? 0} Cat:${cloudCounts['catalog_items'] ?? 0}',
     );
 
-    // 4. Push local unsynced business profile if dirty, then pull Company Profile & Bank Details
+    // 4. Push local unsynced business profile / bank details if dirty, then pull Company Profile & Bank Details
     try {
       final prefs = await SharedPreferences.getInstance();
       final isProfileDirty = prefs.getBool('business_profile_dirty') ?? false;
+      final isBankDirty = prefs.getBool('bank_details_dirty') ?? false;
       final currentUser = _auth.currentUser;
-      if (isProfileDirty && currentUser != null) {
+      if ((isProfileDirty || isBankDirty) && currentUser != null) {
         final updatedBy =
             currentUser.email ?? currentUser.phoneNumber ?? currentUser.uid;
         final nowIso = DateTime.now().toIso8601String();
-        await _firestore
-            .collection('pstc_company_profile')
-            .doc('business_profile')
-            .set({
-          'business_name': prefs.getString('business_name') ?? '',
-          'owner_name': prefs.getString('owner_name') ?? '',
-          'business_mobile': prefs.getString('business_mobile') ?? '',
-          'business_whatsapp': prefs.getString('business_whatsapp') ?? '',
-          'business_email': prefs.getString('business_email') ?? '',
-          'business_address': prefs.getString('business_address') ?? '',
-          'business_gstin': prefs.getString('business_gstin') ?? '',
-          'business_pan': prefs.getString('business_pan') ?? '',
-          'invoice_prefix': prefs.getString('invoice_prefix') ?? 'PSTC-INV',
-          'updated_at': nowIso,
-          'updated_by': updatedBy,
-        }, SetOptions(merge: true)).timeout(timeout);
-        await _firestore
-            .collection('pstc_company_profile')
-            .doc('bank_details')
-            .set({
-          'bank_name': prefs.getString('bank_name') ?? '',
-          'bank_account_number': prefs.getString('bank_account_number') ?? '',
-          'bank_ifsc': prefs.getString('bank_ifsc') ?? '',
-          'bank_branch': prefs.getString('bank_branch') ?? '',
-          'updated_at': nowIso,
-          'updated_by': updatedBy,
-        }, SetOptions(merge: true)).timeout(timeout);
-        await prefs.setBool('business_profile_dirty', false);
+        if (isProfileDirty) {
+          await _firestore
+              .collection('pstc_company_profile')
+              .doc('business_profile')
+              .set({
+            'business_name': prefs.getString('business_name') ?? '',
+            'owner_name': prefs.getString('owner_name') ?? '',
+            'business_mobile': prefs.getString('business_mobile') ?? '',
+            'business_whatsapp': prefs.getString('business_whatsapp') ?? '',
+            'business_email': prefs.getString('business_email') ?? '',
+            'business_address': prefs.getString('business_address') ?? '',
+            'business_gstin': prefs.getString('business_gstin') ?? '',
+            'business_pan': prefs.getString('business_pan') ?? '',
+            'invoice_prefix': prefs.getString('invoice_prefix') ?? 'PSTC-INV',
+            'updated_at': nowIso,
+            'updated_by': updatedBy,
+          }, SetOptions(merge: true)).timeout(timeout);
+          await prefs.setBool('business_profile_dirty', false);
+        }
+
+        if (isBankDirty) {
+          final bankPayload = <String, dynamic>{
+            'bank_name': prefs.getString('bank_name') ?? '',
+            'bank_account_number': prefs.getString('bank_account_number') ?? '',
+            'bank_ifsc': prefs.getString('bank_ifsc') ?? '',
+            'bank_branch': prefs.getString('bank_branch') ?? '',
+            'updated_at': nowIso,
+            'updated_by': updatedBy,
+          };
+          if (prefs.containsKey('bank_account_holder')) {
+            bankPayload['bank_account_holder'] =
+                prefs.getString('bank_account_holder') ?? '';
+          }
+          if (prefs.containsKey('bank_upi')) {
+            bankPayload['bank_upi'] = prefs.getString('bank_upi') ?? '';
+          }
+          await _firestore
+              .collection('pstc_company_profile')
+              .doc('bank_details')
+              .set(bankPayload, SetOptions(merge: true))
+              .timeout(timeout);
+          await prefs.setBool('bank_details_dirty', false);
+        }
       }
     } catch (e) {
       debugPrint('Push dirty business profile notice: $e');
@@ -825,6 +1008,10 @@ class FirestoreSyncService {
         return 'pstc_expenses';
       case 'catalog_items':
         return 'pstc_catalog_items';
+      case 'compliance_filings':
+        return 'pstc_compliance_filings';
+      case 'recurring_retainers':
+        return 'pstc_recurring_retainers';
       default:
         return 'pstc_$entityType';
     }
@@ -836,6 +1023,8 @@ class FirestoreSyncService {
     _paymentSubscription?.cancel();
     _expenseSubscription?.cancel();
     _catalogSubscription?.cancel();
+    _complianceSubscription?.cancel();
+    _retainerSubscription?.cancel();
   }
 }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
@@ -29,6 +30,14 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   DateTime selectedDate = DateTime.now();
 
   String selectedPaymentMode = 'UPI';
+  List<String> availablePaymentModes = [
+    'UPI',
+    'Cash',
+    'Bank Transfer',
+    'Card',
+    'Cheque',
+    'Other',
+  ];
 
   bool isSaving = false;
   bool isLoading = true;
@@ -68,14 +77,36 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       final paid =
           await database.getCustomerTotalPaid(customerId);
 
-      final balance = invoiced - paid;
+      final netOutstanding =
+          await database.getCustomerOutstanding(customerId);
+
+      final prefs = await SharedPreferences.getInstance();
+      final defaultMode = prefs.getString('default_payment_method') ?? 'UPI';
+      final upiOn = prefs.getBool('payment_upi_enabled') ?? true;
+      final cashOn = prefs.getBool('payment_cash_enabled') ?? true;
+      final bankOn = prefs.getBool('payment_bank_enabled') ?? true;
+      final cardOn = prefs.getBool('payment_card_enabled') ?? true;
+
+      final enabledModes = <String>[
+        if (upiOn) 'UPI',
+        if (cashOn) 'Cash',
+        if (bankOn) 'Bank Transfer',
+        if (cardOn) 'Card',
+        'Cheque',
+        'Other',
+      ];
+      if (enabledModes.isEmpty) enabledModes.add('Cash');
 
       if (!mounted) return;
 
       setState(() {
+        availablePaymentModes = enabledModes;
+        selectedPaymentMode = enabledModes.contains(defaultMode)
+            ? defaultMode
+            : enabledModes.first;
         totalInvoiced = invoiced;
         totalPaid = paid;
-        outstanding = balance < 0 ? 0 : balance;
+        outstanding = netOutstanding < 0 ? 0 : netOutstanding;
         isLoading = false;
       });
     } catch (e) {
@@ -207,7 +238,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
           await database.getCustomerTotalPaid(customerId);
 
       final updatedOutstanding =
-          totalInvoiced - updatedPaid;
+          await database.getCustomerOutstanding(customerId);
 
       if (!mounted) return;
 
@@ -262,6 +293,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     String message, {
     bool isError = false,
   }) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
@@ -658,7 +690,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
-                          value: selectedPaymentMode,
+                          value: availablePaymentModes.contains(selectedPaymentMode)
+                              ? selectedPaymentMode
+                              : availablePaymentModes.first,
 
                           isExpanded: true,
 
@@ -668,29 +702,14 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                             color: Colors.grey,
                           ),
 
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'UPI',
-                              child: Text('UPI'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Cash',
-                              child: Text('Cash'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Bank Transfer',
-                              child:
-                                  Text('Bank Transfer'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Cheque',
-                              child: Text('Cheque'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Other',
-                              child: Text('Other'),
-                            ),
-                          ],
+                          items: availablePaymentModes
+                              .map(
+                                (mode) => DropdownMenuItem<String>(
+                                  value: mode,
+                                  child: Text(mode),
+                                ),
+                              )
+                              .toList(),
 
                           onChanged: (value) {
                             if (value == null) return;

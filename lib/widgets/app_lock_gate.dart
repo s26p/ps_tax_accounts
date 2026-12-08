@@ -278,9 +278,12 @@ class _AppLockGateState extends State<AppLockGate>
                   onPressed: () async {
                     try {
                       FirestoreSyncService.instance.cancelListeners();
-                      await FirebaseAuth.instance.signOut();
+                      if (Firebase.apps.isNotEmpty) {
+                        await FirebaseAuth.instance.signOut();
+                      }
                     } catch (_) {}
                     final preferences = await SharedPreferences.getInstance();
+                    await preferences.setBool('is_offline_mode', false);
                     await preferences.setBool('is_logged_in', false);
                     if (!context.mounted) return;
                     Navigator.pushAndRemoveUntil(

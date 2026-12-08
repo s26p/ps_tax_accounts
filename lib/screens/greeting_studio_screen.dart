@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:pdf/pdf.dart' as pw_pdf;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/daily_calendar_events.dart';
@@ -83,6 +85,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   bool _showWebsite = false;
   bool _isExporting = false;
   double _posterFontScale = 1.0;
+  Color? _accentColorOverride;
 
   int _activeEditorTab = 0; // 0: Client & Language, 1: Design & Art, 2: Edit Copy, 3: Brand
 
@@ -93,6 +96,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   late TextEditingController _recipientNameController;
   late TextEditingController _customMessageController;
   late TextEditingController _customerSearchController;
+  late TextEditingController _websiteController;
 
   @override
   void initState() {
@@ -101,7 +105,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     _selectedDate = widget.initialDate ?? DateTime.now();
     _language = widget.initialLanguage ?? GreetingLanguage.english;
 
-    if (widget.initialOccasion == GreetingOccasion.birthday) {
+    if (widget.initialOccasion == GreetingOccasion.birthday ||
+        widget.initialEventId == DailyCalendarEvents.birthdayPoster.id ||
+        widget.initialEventId == 'birthday_poster') {
       _isBirthdayMode = true;
       _activeCategoryFilter = 'Templates';
       _eventsForDate = DailyCalendarEvents.getEventsForDate(_selectedDate);
@@ -114,7 +120,14 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       _eventsForDate = DailyCalendarEvents.getEventsForDate(_selectedDate);
       if (widget.initialEventId != null) {
         final match = _eventsForDate.where((e) => e.id == widget.initialEventId);
-        _currentEvent = match.isNotEmpty ? match.first : _eventsForDate.first;
+        if (match.isNotEmpty) {
+          _currentEvent = match.first;
+        } else {
+          final tmplMatch = GreetingPresets.clientCareTemplates
+              .where((e) => e.id == widget.initialEventId);
+          _currentEvent =
+              tmplMatch.isNotEmpty ? tmplMatch.first : _eventsForDate.first;
+        }
       } else {
         _currentEvent = _eventsForDate.first;
       }
@@ -131,6 +144,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     _subtitleController = TextEditingController(text: copy.subtitle);
     _customMessageController = TextEditingController(text: copy.message);
     _customerSearchController = TextEditingController();
+    _websiteController = TextEditingController();
 
     _loadInitialData();
   }
@@ -142,6 +156,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     _recipientNameController.dispose();
     _customMessageController.dispose();
     _customerSearchController.dispose();
+    _websiteController.dispose();
     super.dispose();
   }
 
@@ -178,6 +193,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       );
 
       if (!mounted) return;
+      _websiteController.text = profile.website;
       setState(() {
         _brandProfile = profile;
         _customers = customers;
@@ -188,6 +204,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       try {
         final profile = await BusinessBrandProfile.loadFromPreferences();
         if (!mounted) return;
+        _websiteController.text = profile.website;
         setState(() => _brandProfile = profile);
       } catch (_) {}
     }
@@ -234,9 +251,19 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     });
   }
 
+  bool _isBirthdayEvent(DailyEventPoster evt) =>
+      evt.id == DailyCalendarEvents.birthdayPoster.id ||
+      evt.id == 'birthday_poster';
+
+  DateTime _safeMonthDay(int year, int month, int day) {
+    final m = month.clamp(1, 12);
+    final maxDay = DateTime(year, m + 1, 0).day;
+    return DateTime(year, m, day.clamp(1, maxDay));
+  }
+
   void _selectEventPoster(DailyEventPoster evt, {bool isBirthday = false}) {
     setState(() {
-      _isBirthdayMode = isBirthday || evt.id == 'birthday_poster';
+      _isBirthdayMode = isBirthday || _isBirthdayEvent(evt);
       if (_isBirthdayMode) {
         _showRecipientBanner = true;
       }
@@ -304,9 +331,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       final m = parts.length >= 2 ? (int.tryParse(parts[0]) ?? 1) : 1;
       final d = parts.length >= 2 ? (int.tryParse(parts[1]) ?? 1) : 1;
       var yr = now.year;
-      final candidate = DateTime(yr, m, d);
+      final candidate = _safeMonthDay(yr, m, d);
       if (candidate.isBefore(anchorDay)) yr += 1;
-      filtered.add({'date': DateTime(yr, m, d), 'event': evt});
+      filtered.add({'date': _safeMonthDay(yr, m, d), 'event': evt});
     }
     return filtered.isNotEmpty
         ? filtered
@@ -361,16 +388,34 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           initialCustomer: _selectedCustomer,
           initialDate: _selectedDate,
           initialLanguage: _language,
+          selectMode: true,
         ),
       ),
     );
     if (selection != null && mounted) {
       final dt = selection['date'] as DateTime? ?? _selectedDate;
       final evt = selection['event'] as DailyEventPoster?;
+      final occ = selection['occasion'] as GreetingOccasion?;
+      final cust = selection['customer'] as Map<String, dynamic>?;
       final lang = selection['language'] as GreetingLanguage?;
       if (lang != null) _language = lang;
-      if (evt != null) {
-        _applyDate(dt, specificEvent: evt);
+      if (cust != null) {
+        _selectCustomer(cust, birthdayWish: occ == GreetingOccasion.birthday);
+        if (evt != null && occ != GreetingOccasion.birthday) {
+          _applyDate(dt, specificEvent: evt);
+        }
+      } else if (occ == GreetingOccasion.birthday) {
+        _selectEventPoster(DailyCalendarEvents.birthdayPoster, isBirthday: true);
+      } else if (evt != null) {
+        if (evt.id.startsWith('template_') || _isBirthdayEvent(evt)) {
+          _selectEventPoster(evt, isBirthday: _isBirthdayEvent(evt));
+        } else {
+          _applyDate(dt, specificEvent: evt);
+        }
+      } else if (dt != _selectedDate) {
+        _applyDate(dt);
+      } else if (lang != null) {
+        _applyLanguage(lang);
       }
     }
   }
@@ -439,7 +484,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             'https://wa.me/$cleanPhone?text=${Uri.encodeComponent(caption)}',
           );
           if (await canLaunchUrl(waUri)) {
+            await Clipboard.setData(ClipboardData(text: caption));
             await launchUrl(waUri, mode: LaunchMode.externalApplication);
+            if (mounted) {
+              _showToast('Opened WhatsApp chat! Use Share Poster to attach PNG.');
+            }
+            return;
           }
         }
       }
@@ -473,8 +523,14 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         allowedExtensions: const ['png'],
         bytes: bytes,
       );
-      if (!mounted) return;
       if (savedUri != null) {
+        if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+          final file = File(savedUri.toFilePath());
+          if (!await file.exists() || await file.length() == 0) {
+            await file.writeAsBytes(bytes, flush: true);
+          }
+        }
+        if (!mounted) return;
         _showToast('3x HD Poster saved cleanly!');
       }
     } catch (e) {
@@ -491,7 +547,24 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       final pngBytes = await _capturePosterPng();
       if (pngBytes == null) throw Exception('Could not render poster image');
 
-      final doc = pw.Document();
+      pw.Font regularFont;
+      pw.Font boldFont;
+      try {
+        regularFont =
+            pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
+        boldFont =
+            pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'));
+      } catch (_) {
+        regularFont = pw.Font.helvetica();
+        boldFont = pw.Font.helveticaBold();
+      }
+
+      final doc = pw.Document(
+        theme: pw.ThemeData.withFont(
+          base: regularFont,
+          bold: boldFont,
+        ),
+      );
       final pwImage = pw.MemoryImage(pngBytes);
       doc.addPage(
         pw.Page(
@@ -544,6 +617,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   void _showToast(String msg, {bool isError = false}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1018,8 +1092,8 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
 
               return GestureDetector(
                 onTap: () {
-                  if (evt.id.startsWith('template_') || evt.id == 'birthday_poster') {
-                    _selectEventPoster(evt, isBirthday: evt.id == 'birthday_poster');
+                  if (evt.id.startsWith('template_') || _isBirthdayEvent(evt)) {
+                    _selectEventPoster(evt, isBirthday: _isBirthdayEvent(evt));
                   } else if (itemDate.year == _selectedDate.year &&
                       itemDate.month == _selectedDate.month &&
                       itemDate.day == _selectedDate.day) {
@@ -1326,6 +1400,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               showWebsite: _showWebsite,
               fontScale: _posterFontScale,
               language: _language,
+              accentColorOverride: _accentColorOverride,
             ),
           );
           if (constraints.maxWidth < 360) {
@@ -1772,6 +1847,62 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        const Text(
+          'Accent Highlight Color',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            (null, 'Auto'),
+            (const Color(0xFFF5C84C), 'Royal Gold'),
+            (const Color(0xFFEF4444), 'Festive Crimson'),
+            (const Color(0xFF10B981), 'Emerald'),
+            (const Color(0xFF38BDF8), 'Sky Sapphire'),
+            (const Color(0xFFF97316), 'Saffron'),
+            (const Color(0xFFE2E8F0), 'Platinum'),
+          ].map((entry) {
+            final (col, name) = entry;
+            final isSel = _accentColorOverride?.toARGB32() == col?.toARGB32();
+            return Tooltip(
+              message: name,
+              child: InkWell(
+                onTap: () => setState(() => _accentColorOverride = col),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: col ?? slateBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isSel ? obsidian : slateBorder,
+                      width: isSel ? 2.4 : 1.2,
+                    ),
+                  ),
+                  child: col == null
+                      ? Center(
+                          child: Text(
+                            'A',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: isSel ? obsidian : slateText,
+                            ),
+                          ),
+                        )
+                      : (isSel
+                          ? const Icon(Icons.check_rounded,
+                              size: 16, color: Colors.white)
+                          : null),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 14),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1848,6 +1979,8 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                     label.contains('karthigai') ||
                     label.contains('new year') ||
                     label.contains('birthday') ||
+                    label.contains('wedding') ||
+                    label.contains('housewarming') ||
                     label.contains('family') ||
                     label.contains('childrens') ||
                     label.contains('mandala'),
@@ -1868,6 +2001,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                     label.contains('heritage'),
                 'Tax & Biz' => label.contains('tax') ||
                     label.contains('corporate') ||
+                    label.contains('business') ||
+                    label.contains('financial') ||
+                    label.contains('morning') ||
                     label.contains('black friday') ||
                     label.contains('consumer') ||
                     label.contains('transport') ||
@@ -2089,6 +2225,48 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 10),
+        const Text(
+          'Canva / Festival Wordings (1-Tap):',
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: obsidian,
+          ),
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: GreetingPresets.copyVariationsFor(_currentEvent, _language)
+                .map((v) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ActionChip(
+                  avatar: const Icon(Icons.auto_awesome_rounded,
+                      size: 13, color: obsidian),
+                  label: Text(
+                    v.label,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: obsidian,
+                    ),
+                  ),
+                  backgroundColor: slateBg,
+                  side: const BorderSide(color: slateBorder),
+                  onPressed: () {
+                    setState(() {
+                      _titleController.text = v.title;
+                      _subtitleController.text = v.subtitle;
+                      _customMessageController.text = v.message;
+                    });
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
         const SizedBox(height: 12),
         TextField(
           controller: _titleController,
@@ -2213,6 +2391,61 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             _toggleChip('Email', _showEmail, (v) => _showEmail = v),
             _toggleChip('Address', _showAddress, (v) => _showAddress = v),
             _toggleChip('Website', _showWebsite, (v) => _showWebsite = v),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _websiteController,
+                decoration: InputDecoration(
+                  labelText: 'Website / Tagline URL',
+                  hintText: 'e.g. www.pstaxconsultancy.in',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.language_rounded, size: 18),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onChanged: (val) {
+                  setState(() {
+                    _brandProfile = BusinessBrandProfile(
+                      businessName: _brandProfile.businessName,
+                      ownerName: _brandProfile.ownerName,
+                      mobile: _brandProfile.mobile,
+                      email: _brandProfile.email,
+                      address: _brandProfile.address,
+                      website: val.trim(),
+                      gstin: _brandProfile.gstin,
+                    );
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: obsidian,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: () async {
+                final cleanWeb = _websiteController.text.trim();
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString('business_website', cleanWeb);
+                if (!mounted) return;
+                setState(() => _showWebsite = cleanWeb.isNotEmpty);
+                _showToast('Website updated for posters & bills!');
+              },
+              child: const Text(
+                'Save',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
           ],
         ),
       ],

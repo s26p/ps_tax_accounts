@@ -14,6 +14,7 @@ import '../services/payment_reminder_service.dart';
 import 'bank_details_screen.dart';
 import 'create_invoice_screen.dart';
 import 'customer_details_screen.dart';
+import 'pdf_invoice_design_settings_screen.dart';
 
 class InvoiceDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> invoice;
@@ -36,6 +37,12 @@ class _InvoiceDetailsScreenState
 
   bool isLoadingCustomer = true;
   bool isGeneratingPdf = false;
+  bool _isConverting = false;
+  bool _isDuplicating = false;
+
+  InvoicePdfTheme _pdfTheme = InvoicePdfTheme.classic;
+  int _pdfAccentArgb = 0xFFB91C1C;
+  bool _defaultThermal58mm = false;
 
   String _bizName = 'PS TAX CONSULTANCY';
   String _bizAddress = 'VV COMPLEX, UDAIYARPALAYAM MAIN ROAD, SENDURAI';
@@ -46,7 +53,153 @@ class _InvoiceDetailsScreenState
   void initState() {
     super.initState();
     _initCustomerFromInvoice();
+    _loadPdfDesignPrefs();
     loadCustomer();
+  }
+
+  Future<void> _loadPdfDesignPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _pdfTheme = InvoicePdfTheme.fromId(
+          prefs.getString(InvoicePdfService.prefThemeKey),
+        );
+        _pdfAccentArgb =
+            prefs.getInt(InvoicePdfService.prefAccentKey) ?? 0xFFB91C1C;
+        _defaultThermal58mm =
+            prefs.getBool(InvoicePdfService.prefThermal58Key) ?? false;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveQuickPdfTheme({
+    InvoicePdfTheme? theme,
+    int? accentArgb,
+  }) async {
+    final nextTheme = theme ?? _pdfTheme;
+    final nextAccent = accentArgb ?? _pdfAccentArgb;
+    setState(() {
+      _pdfTheme = nextTheme;
+      _pdfAccentArgb = nextAccent;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(InvoicePdfService.prefThemeKey, nextTheme.id);
+      await prefs.setInt(InvoicePdfService.prefAccentKey, nextAccent);
+    } catch (_) {}
+  }
+
+  Widget _buildQuickThemeBar() {
+    final accent = Color(_pdfAccentArgb);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 17, color: accent),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'Bill PDF Theme & Accent',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PdfInvoiceDesignSettingsScreen(),
+                    ),
+                  );
+                  await _loadPdfDesignPrefs();
+                },
+                icon: const Icon(Icons.tune_rounded, size: 14),
+                label: const Text(
+                  'Design Studio',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: InvoicePdfTheme.values.map((t) {
+                final isSel = t == _pdfTheme;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(t.label),
+                    selected: isSel,
+                    selectedColor: accent.withValues(alpha: 0.14),
+                    side: BorderSide(
+                      color: isSel ? accent : const Color(0xFFCBD5E1),
+                    ),
+                    labelStyle: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
+                      color: isSel ? accent : const Color(0xFF334155),
+                    ),
+                    onSelected: (_) => _saveQuickPdfTheme(theme: t),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: InvoicePdfService.accentPresets.map((preset) {
+              final c = Color(preset.argb);
+              final isSel = _pdfAccentArgb == preset.argb;
+              return Tooltip(
+                message: preset.name,
+                child: InkWell(
+                  onTap: () => _saveQuickPdfTheme(accentArgb: preset.argb),
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: c,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isSel ? const Color(0xFF0F172A) : Colors.white,
+                        width: isSel ? 2.2 : 1.2,
+                      ),
+                    ),
+                    child: isSel
+                        ? const Icon(Icons.check, color: Colors.white, size: 14)
+                        : null,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
   }
 
   void _initCustomerFromInvoice() {
@@ -88,6 +241,7 @@ class _InvoiceDetailsScreenState
     String paymentMode = 'UPI';
     DateTime paymentDate = DateTime.now();
     bool isSaving = false;
+    String? modalError;
 
     await showModalBottomSheet(
       context: context,
@@ -140,6 +294,26 @@ class _InvoiceDetailsScreenState
                           fontWeight: FontWeight.w600,
                           color: Colors.grey.shade700),
                     ),
+                    if (modalError != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Text(
+                          modalError!,
+                          style: const TextStyle(
+                            color: Color(0xFFB91C1C),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     TextField(
                       controller: amountController,
@@ -231,56 +405,70 @@ class _InvoiceDetailsScreenState
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 16),
                         ),
-                        onPressed: isSaving
-                            ? null
-                            : () async {
-                                final amt = double.tryParse(
-                                        amountController.text.trim()) ??
-                                    0.0;
-                                if (amt <= 0) return;
+                            onPressed: isSaving
+                                ? null
+                                : () async {
+                                    final amt = double.tryParse(
+                                            amountController.text.trim()) ??
+                                        0.0;
+                                    if (amt <= 0) {
+                                      setModalState(() => modalError =
+                                          'Enter a valid payment amount greater than ₹0.');
+                                      return;
+                                    }
+                                    if (amt > pendingDue + 0.01) {
+                                      setModalState(() => modalError =
+                                          'Amount cannot exceed pending due of ₹${pendingDue.toStringAsFixed(2)}.');
+                                      return;
+                                    }
 
-                                setModalState(() => isSaving = true);
-                                try {
-                                  await DatabaseHelper.instance.recordInvoicePayment(
-                                    invoiceId: invId,
-                                    amount: amt,
-                                    paymentMode: paymentMode,
-                                    notes: notesController.text.trim(),
-                                    paymentDate: paymentDate,
-                                  );
-                                  FirestoreSyncService.instance.triggerBackgroundSync();
+                                    setModalState(() {
+                                      isSaving = true;
+                                      modalError = null;
+                                    });
+                                    try {
+                                      await DatabaseHelper.instance
+                                          .recordInvoicePayment(
+                                        invoiceId: invId,
+                                        amount: amt,
+                                        paymentMode: paymentMode,
+                                        notes: notesController.text.trim(),
+                                        paymentDate: paymentDate,
+                                      );
+                                      FirestoreSyncService.instance
+                                          .triggerBackgroundSync();
 
-                                  final refreshed = await DatabaseHelper.instance
-                                      .getInvoiceById(invId);
-                                  if (ctx.mounted) Navigator.pop(ctx);
-                                  if (!mounted) return;
+                                      final refreshed = await DatabaseHelper
+                                          .instance
+                                          .getInvoiceById(invId);
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      if (!mounted) return;
 
-                                  setState(() {
-                                    _updatedInvoice = refreshed;
-                                  });
+                                      setState(() {
+                                        _updatedInvoice = refreshed;
+                                      });
 
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                          'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully'),
-                                      backgroundColor: Colors.green,
-                                    ),
-                                  );
-                                } catch (e) {
-                                  if (ctx.mounted) {
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(
-                                        content: Text('Unable to record payment: $e'),
-                                        backgroundColor: Colors.red,
-                                      ),
-                                    );
-                                  }
-                                } finally {
-                                  if (ctx.mounted) {
-                                    setModalState(() => isSaving = false);
-                                  }
-                                }
-                              },
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                              'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully'),
+                                          backgroundColor: Colors.green,
+                                        ),
+                                      );
+                                    } catch (e) {
+                                      if (ctx.mounted) {
+                                        setModalState(() {
+                                          isSaving = false;
+                                          modalError =
+                                              'Unable to record payment: $e';
+                                        });
+                                      }
+                                    } finally {
+                                      if (ctx.mounted) {
+                                        setModalState(() => isSaving = false);
+                                      }
+                                    }
+                                  },
                       ),
                     ),
                   ],
@@ -428,6 +616,8 @@ class _InvoiceDetailsScreenState
     return await InvoicePdfService.createPdf(
       inv,
       cust,
+      themeOverride: _pdfTheme,
+      accentColorOverride: _pdfAccentArgb,
     );
   }
 
@@ -506,9 +696,11 @@ class _InvoiceDetailsScreenState
   }
 
   Future<void> _convertQuotationToTaxInvoice() async {
+    if (_isConverting) return;
     final inv = _updatedInvoice ?? widget.invoice;
     final id = (inv['id'] as num?)?.toInt();
     if (id == null) return;
+    setState(() => _isConverting = true);
     try {
       final newId = await DatabaseHelper.instance.convertQuotationToInvoice(id);
       FirestoreSyncService.instance.triggerBackgroundSync();
@@ -529,6 +721,8 @@ class _InvoiceDetailsScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Convert failed: $e'), backgroundColor: Colors.red),
       );
+    } finally {
+      if (mounted) setState(() => _isConverting = false);
     }
   }
 
@@ -711,6 +905,9 @@ class _InvoiceDetailsScreenState
     final paidAmount =
         numberValue(invoice['paid_amount']);
 
+    final status =
+        (invoice['payment_status'] ?? 'PENDING').toString().trim().toUpperCase();
+
     final docType =
         (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
     final bool isRealInvoice = docType.isEmpty || docType == 'INVOICE';
@@ -752,9 +949,54 @@ class _InvoiceDetailsScreenState
               ? 'Quotation Details'
               : (docType == 'PROFORMA'
                   ? 'Proforma Invoice Details'
-                  : 'Invoice Details'),
+                  : (docType == 'CREDIT_NOTE'
+                      ? 'Credit Note Details'
+                      : 'Invoice Details')),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Duplicate / Clone Bill',
+            icon: const Icon(Icons.copy_all_rounded),
+            onPressed: _isDuplicating
+                ? null
+                : () async {
+                    final currentInv = _updatedInvoice ?? widget.invoice;
+                    final invId = int.tryParse('${currentInv['id'] ?? ''}');
+                    if (invId == null) return;
+                    setState(() => _isDuplicating = true);
+                    try {
+                      final clonedId =
+                          await DatabaseHelper.instance.duplicateInvoice(invId);
+                      FirestoreSyncService.instance.triggerBackgroundSync();
+                      final fresh = await DatabaseHelper.instance
+                          .getInvoiceById(clonedId);
+                      if (!context.mounted) return;
+                      if (fresh != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                                'Cloned as ${fresh['invoice_number']}! Opening copy...'),
+                            backgroundColor: const Color(0xFF0F172A),
+                          ),
+                        );
+                        Navigator.pushReplacement(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                InvoiceDetailsScreen(invoice: fresh),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Duplicate failed: $e')),
+                      );
+                    } finally {
+                      if (mounted) setState(() => _isDuplicating = false);
+                    }
+                  },
+          ),
           IconButton(
             tooltip: 'Edit Invoice',
             icon: const Icon(Icons.edit_outlined),
@@ -840,7 +1082,7 @@ class _InvoiceDetailsScreenState
 
                 children: [
 
-                  if ((invoice['doc_type'] ?? 'INVOICE').toString().toUpperCase() != 'INVOICE') ...[
+                  if (docType == 'QUOTATION' || docType == 'PROFORMA') ...[
                     Container(
                       margin: const EdgeInsets.only(bottom: 14),
                       padding: const EdgeInsets.all(14),
@@ -858,7 +1100,7 @@ class _InvoiceDetailsScreenState
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${(invoice['doc_type'] ?? 'QUOTATION').toString().toUpperCase()} VOUCHER',
+                                  '$docType VOUCHER',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 12.5,
@@ -878,8 +1120,14 @@ class _InvoiceDetailsScreenState
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             ),
-                            onPressed: _convertQuotationToTaxInvoice,
-                            child: const Text('Convert', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                            onPressed: _isConverting
+                                ? null
+                                : _convertQuotationToTaxInvoice,
+                            child: Text(
+                              _isConverting ? 'Converting...' : 'Convert',
+                              style: const TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ],
                       ),
@@ -1027,7 +1275,7 @@ class _InvoiceDetailsScreenState
                               ),
                               icon: const Icon(Icons.person_search_rounded, size: 16),
                               label: const Text('View Customer Profile', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              onPressed: () {
+                              onPressed: () async {
                                 final currentInv = _updatedInvoice ?? widget.invoice;
                                 final custPayload = customer ?? <String, dynamic>{
                                   'id': currentInv['customer_id'],
@@ -1039,12 +1287,21 @@ class _InvoiceDetailsScreenState
                                   'gstin': _getCustomerField('gstin', ['customer_gstin', 'gstin']),
                                   'pan': _getCustomerField('pan', ['customer_pan', 'pan']),
                                 };
-                                Navigator.push(
+                                await Navigator.push(
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => CustomerDetailsScreen(customer: custPayload),
                                   ),
-                                ).then((_) => loadCustomer());
+                                );
+                                if (!mounted) return;
+                                final invId = int.tryParse('${currentInv['id'] ?? ''}');
+                                if (invId != null) {
+                                  final fresh = await DatabaseHelper.instance.getInvoiceById(invId);
+                                  if (fresh != null && mounted) {
+                                    setState(() => _updatedInvoice = fresh);
+                                  }
+                                }
+                                if (mounted) await loadCustomer();
                               },
                             ),
                           ),
@@ -1116,8 +1373,14 @@ class _InvoiceDetailsScreenState
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        '${(item['service'] ?? item['description'] ?? 'Service')} '
-                                        '(x${numberValue(item['quantity']).toStringAsFixed(0)} @ ₹${numberValue(item['rate']).toStringAsFixed(2)})',
+                                        () {
+                                          final q = numberValue(item['quantity']);
+                                          final qLabel = q == q.roundToDouble()
+                                              ? q.toStringAsFixed(0)
+                                              : q.toStringAsFixed(2);
+                                          return '${(item['service'] ?? item['description'] ?? 'Service')} '
+                                              '(x$qLabel @ ₹${numberValue(item['rate']).toStringAsFixed(2)})';
+                                        }(),
                                         style: const TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w600,
@@ -1126,7 +1389,13 @@ class _InvoiceDetailsScreenState
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
-                                      '₹ ${numberValue(item['subtotal'] ?? item['total']).toStringAsFixed(2)}',
+                                      () {
+                                        final sub = numberValue(item['subtotal']);
+                                        final amt = sub > 0
+                                            ? sub
+                                            : numberValue(item['total']);
+                                        return '₹ ${amt.toStringAsFixed(2)}';
+                                      }(),
                                       style: const TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.bold,
@@ -1300,7 +1569,13 @@ class _InvoiceDetailsScreenState
                   ),
 
                   const SizedBox(
-                    height: 25,
+                    height: 18,
+                  ),
+
+                  _buildQuickThemeBar(),
+
+                  const SizedBox(
+                    height: 14,
                   ),
 
                   // =================================================
@@ -1345,8 +1620,17 @@ class _InvoiceDetailsScreenState
                           height: 46,
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
-                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              foregroundColor: !_defaultThermal58mm
+                                  ? Color(_pdfAccentArgb)
+                                  : const Color(0xFF0F172A),
+                              backgroundColor: !_defaultThermal58mm
+                                  ? Color(_pdfAccentArgb).withValues(alpha: 0.06)
+                                  : null,
+                              side: BorderSide(
+                                color: !_defaultThermal58mm
+                                    ? Color(_pdfAccentArgb)
+                                    : const Color(0xFFCBD5E1),
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -1355,9 +1639,9 @@ class _InvoiceDetailsScreenState
                                 ? null
                                 : () => generatePdf(thermal: true, width58mm: false),
                             icon: const Icon(Icons.receipt_long_rounded, size: 17),
-                            label: const Text(
-                              'POS 80mm',
-                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            label: Text(
+                              !_defaultThermal58mm ? 'POS 80mm ★' : 'POS 80mm',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                             ),
                           ),
                         ),
@@ -1368,8 +1652,17 @@ class _InvoiceDetailsScreenState
                           height: 46,
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
-                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              foregroundColor: _defaultThermal58mm
+                                  ? Color(_pdfAccentArgb)
+                                  : const Color(0xFF0F172A),
+                              backgroundColor: _defaultThermal58mm
+                                  ? Color(_pdfAccentArgb).withValues(alpha: 0.06)
+                                  : null,
+                              side: BorderSide(
+                                color: _defaultThermal58mm
+                                    ? Color(_pdfAccentArgb)
+                                    : const Color(0xFFCBD5E1),
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -1378,9 +1671,9 @@ class _InvoiceDetailsScreenState
                                 ? null
                                 : () => generatePdf(thermal: true, width58mm: true),
                             icon: const Icon(Icons.print_outlined, size: 17),
-                            label: const Text(
-                              'POS 58mm',
-                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                            label: Text(
+                              _defaultThermal58mm ? 'POS 58mm ★' : 'POS 58mm',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                             ),
                           ),
                         ),
@@ -1433,7 +1726,9 @@ class _InvoiceDetailsScreenState
                     ),
                   ),
 
-                  if (isRealInvoice && paidAmount < total) ...[
+                  if (isRealInvoice &&
+                      status != 'PAID' &&
+                      (total - paidAmount) > 0.001) ...[
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
@@ -1477,7 +1772,7 @@ class _InvoiceDetailsScreenState
                         onPressed: () {
                           PaymentReminderService.showReminderSheet(
                             context,
-                            customer: customer ?? <String, dynamic>{},
+                            customer: _resolvedCustomerMap(invoice),
                             pendingAmount: (total - paidAmount)
                                 .clamp(0.0, double.infinity),
                             invoiceNumber:

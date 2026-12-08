@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
+import '../services/csv_export_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bulk_reminder_sheet.dart';
 import '../widgets/executive_ui.dart';
 import 'add_customer_screen.dart';
 import 'create_invoice_screen.dart';
@@ -33,6 +35,8 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   List<Map<String, dynamic>> filteredCustomers = [];
   Map<int, double> customerBalances = {};
   bool isLoading = true;
+  String _partyFilter = 'ALL'; // ALL | DUE | SETTLED | GST
+  bool _sortByHighestDue = false;
   final TextEditingController searchController = TextEditingController();
 
   @override
@@ -58,27 +62,40 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   void filterCustomers(String query) {
-    if (query.trim().isEmpty) {
-      setState(() {
-        filteredCustomers = customers;
+    final lower = query.trim().toLowerCase();
+    var list = customers.where((c) {
+      final id = (c['id'] as num?)?.toInt() ?? 0;
+      final bal = customerBalances[id] ?? 0.0;
+      final gstin = (c['gstin'] ?? '').toString().trim();
+
+      if (_partyFilter == 'DUE' && bal <= 0.01) return false;
+      if (_partyFilter == 'SETTLED' && bal > 0.01) return false;
+      if (_partyFilter == 'GST' && gstin.isEmpty) return false;
+
+      if (lower.isEmpty) return true;
+      final name = (c['name'] ?? '').toString().toLowerCase();
+      final bName = (c['business_name'] ?? '').toString().toLowerCase();
+      final mobile = (c['mobile'] ?? '').toString().toLowerCase();
+      final pan = (c['pan'] ?? '').toString().toLowerCase();
+      return name.contains(lower) ||
+          bName.contains(lower) ||
+          mobile.contains(lower) ||
+          gstin.toLowerCase().contains(lower) ||
+          pan.contains(lower);
+    }).toList();
+
+    if (_sortByHighestDue) {
+      list.sort((a, b) {
+        final idA = (a['id'] as num?)?.toInt() ?? 0;
+        final idB = (b['id'] as num?)?.toInt() ?? 0;
+        final balA = customerBalances[idA] ?? 0.0;
+        final balB = customerBalances[idB] ?? 0.0;
+        return balB.compareTo(balA);
       });
-      return;
     }
 
-    final lower = query.toLowerCase();
     setState(() {
-      filteredCustomers = customers.where((c) {
-        final name = (c['name'] ?? '').toString().toLowerCase();
-        final bName = (c['business_name'] ?? '').toString().toLowerCase();
-        final mobile = (c['mobile'] ?? '').toString().toLowerCase();
-        final gstin = (c['gstin'] ?? '').toString().toLowerCase();
-        final pan = (c['pan'] ?? '').toString().toLowerCase();
-        return name.contains(lower) ||
-            bName.contains(lower) ||
-            mobile.contains(lower) ||
-            gstin.contains(lower) ||
-            pan.contains(lower);
-      }).toList();
+      filteredCustomers = list;
     });
   }
 
@@ -204,13 +221,21 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     }
 
     try {
-      final customerId = customer['id'];
+      final rawId = customer['id'];
+      final customerId = rawId is int
+          ? rawId
+          : (int.tryParse(rawId?.toString() ?? '') ?? 0);
+      if (customerId <= 0) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to delete: invalid customer ID.'),
+          ),
+        );
+        return;
+      }
 
-      await db.deleteCustomer(
-        customerId is int
-            ? customerId
-            : (int.tryParse(customerId?.toString() ?? '') ?? 0),
-      );
+      await db.deleteCustomer(customerId);
 
       FirestoreSyncService.instance.triggerBackgroundSync();
 
@@ -250,28 +275,52 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       ),
     );
 
+    if (!mounted) return;
     await loadCustomers();
   }
 
   Future<void> _sendCustomerReminder(Map<String, dynamic> customer) async {
     final id = int.tryParse('${customer['id'] ?? ''}') ?? 0;
     if (id <= 0) return;
-    final due = await DatabaseHelper.instance.getCustomerOutstanding(id);
-    if (!mounted) return;
+    try {
+      final due = await DatabaseHelper.instance.getCustomerOutstanding(id);
+      if (!mounted) return;
 
-    if (due <= 0.009) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('This customer has no outstanding balance.'),
-        ),
+      if (due <= 0.009) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('This customer has no outstanding balance.'),
+          ),
+        );
+        return;
+      }
+
+      await PaymentReminderService.showReminderSheet(
+        context,
+        customer: customer,
+        pendingAmount: due,
       );
-      return;
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to load balance for reminder: $e')),
+      );
     }
+  }
 
-    await PaymentReminderService.showReminderSheet(
-      context,
-      customer: customer,
-      pendingAmount: due,
+  Future<void> _launchExternalUrl(
+    Uri uri, {
+    LaunchMode mode = LaunchMode.platformDefault,
+    required String errorMessage,
+  }) async {
+    try {
+      if (await canLaunchUrl(uri) && await launchUrl(uri, mode: mode)) {
+        return;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(errorMessage)),
     );
   }
 
@@ -320,7 +369,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 builder: (_) => CustomerDetailsScreen(customer: customer),
               ),
             );
-            loadCustomers();
+            if (mounted) loadCustomers();
           },
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -392,12 +441,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         const SizedBox(height: 5),
                         InkWell(
                           borderRadius: BorderRadius.circular(6),
-                          onTap: () async {
-                            final uri = Uri(scheme: 'tel', path: mobile.trim());
-                            if (await canLaunchUrl(uri)) {
-                              await launchUrl(uri);
-                            }
-                          },
+                          onTap: () => _launchExternalUrl(
+                            Uri(scheme: 'tel', path: mobile.trim()),
+                            errorMessage: 'Unable to open phone dialer.',
+                          ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -467,15 +514,22 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     } else if (value == 'reminder') {
                       _sendCustomerReminder(customer);
                     } else if (value == 'call') {
-                      final uri = Uri(scheme: 'tel', path: mobile.trim());
-                      canLaunchUrl(uri).then((ok) {
-                        if (ok) launchUrl(uri);
-                      });
+                      _launchExternalUrl(
+                        Uri(scheme: 'tel', path: mobile.trim()),
+                        errorMessage: 'Unable to open phone dialer.',
+                      );
                     } else if (value == 'whatsapp') {
                       final phoneDigits = PaymentReminderService.formatPhoneForWhatsApp(mobile);
                       if (phoneDigits.isNotEmpty) {
-                        final waUrl = Uri.parse('https://wa.me/$phoneDigits');
-                        launchUrl(waUrl, mode: LaunchMode.externalApplication);
+                        _launchExternalUrl(
+                          Uri.parse('https://wa.me/$phoneDigits'),
+                          mode: LaunchMode.externalApplication,
+                          errorMessage: 'Unable to open WhatsApp.',
+                        );
+                      } else if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('No valid mobile number for WhatsApp.')),
+                        );
                       }
                     } else if (value == 'greeting') {
                       Navigator.push(
@@ -797,6 +851,54 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
               '₹${totalDues.toStringAsFixed(0)}',
             ),
           ),
+          if (totalDues > 0) ...[
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () async {
+                try {
+                  final overdue = await db.getOverdueInvoices(limit: 50);
+                  if (!mounted) return;
+                  if (overdue.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('No pending overdue bills found for bulk reminder.'),
+                      ),
+                    );
+                    return;
+                  }
+                  await BulkReminderSheet.open(context, overdue);
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Unable to load overdue invoices: $e')),
+                  );
+                }
+              },
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppColors.emerald,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.send_rounded, size: 13, color: Colors.white),
+                    SizedBox(width: 4),
+                    Text(
+                      'Remind',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -872,6 +974,36 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           child: Divider(height: 1, color: Color(0xFFE2E8F0)),
         ),
         actions: [
+          IconButton(
+            onPressed: customers.isEmpty
+                ? null
+                : () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    try {
+                      final summaries = await db.getAllCustomerAccountSummaries();
+                      if (!context.mounted) return;
+                      await CsvExportService.saveOrShareCsv(
+                        context: context,
+                        fileName:
+                            'PSTC_Parties_Ledger_${DateTime.now().toIso8601String().split('T').first}.csv',
+                        csvContent: CsvExportService.buildPartiesCsv(
+                          customers,
+                          summaries,
+                        ),
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      messenger.showSnackBar(
+                        SnackBar(content: Text('Export failed: $e')),
+                      );
+                    }
+                  },
+            tooltip: 'Export Parties CSV',
+            icon: const Icon(
+              Icons.download_rounded,
+              color: Color(0xFF0F172A),
+            ),
+          ),
           IconButton(
             onPressed: loadCustomers,
             tooltip: 'Refresh',
@@ -954,7 +1086,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                   children: [
                     _buildClientPortfolioBanner(),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                       child: TextField(
                         controller: searchController,
                         onChanged: filterCustomers,
@@ -988,6 +1120,78 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                             borderRadius: BorderRadius.circular(14),
                             borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
                           ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final f in const [
+                              ('ALL', 'All'),
+                              ('DUE', 'To Collect'),
+                              ('SETTLED', 'Settled'),
+                              ('GST', 'GST Registered'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(
+                                    f.$2,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: _partyFilter == f.$1
+                                          ? Colors.white
+                                          : const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  selected: _partyFilter == f.$1,
+                                  selectedColor: f.$1 == 'DUE'
+                                      ? AppColors.amber
+                                      : const Color(0xFF0F172A),
+                                  backgroundColor: Colors.white,
+                                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                                  showCheckmark: false,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (_) {
+                                    _partyFilter = f.$1;
+                                    filterCustomers(searchController.text);
+                                  },
+                                ),
+                              ),
+                            FilterChip(
+                              avatar: Icon(
+                                Icons.sort_rounded,
+                                size: 15,
+                                color: _sortByHighestDue
+                                    ? Colors.white
+                                    : const Color(0xFF0F172A),
+                              ),
+                              label: Text(
+                                'Highest Due',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _sortByHighestDue
+                                      ? Colors.white
+                                      : const Color(0xFF0F172A),
+                                ),
+                              ),
+                              selected: _sortByHighestDue,
+                              selectedColor: const Color(0xFF0F172A),
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: Color(0xFFE2E8F0)),
+                              showCheckmark: false,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (v) {
+                                _sortByHighestDue = v;
+                                filterCustomers(searchController.text);
+                              },
+                            ),
+                          ],
                         ),
                       ),
                     ),

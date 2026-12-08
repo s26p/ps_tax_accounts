@@ -100,6 +100,9 @@ class _NotificationSettingsScreenState
       if (!mounted) return;
 
       if (!success && value) {
+        await prefs.setBool(key, previousValue);
+        if (!mounted) return;
+        setState(() => update(previousValue));
         _showMessage(
           'Notification permission not granted. Please allow in device Settings.',
         );
@@ -141,22 +144,34 @@ class _NotificationSettingsScreenState
     );
 
     if (mounted && picked != null && picked != _reminderTime) {
+      final previousTime = _reminderTime;
       setState(() {
         _reminderTime = picked;
       });
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('notification_reminder_hour', picked.hour);
-      await prefs.setInt('notification_reminder_minute', picked.minute);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt('notification_reminder_hour', picked.hour);
+        await prefs.setInt('notification_reminder_minute', picked.minute);
 
-      await NotificationService.instance.syncAllPreferencesFromStorage(
-        requestPermission: true,
-      );
+        final success = await NotificationService.instance
+            .syncAllPreferencesFromStorage(requestPermission: true);
 
-      if (!mounted) return;
-      _showMessage(
-        'Daily reminder scheduled for ${picked.format(context)}',
-      );
+        if (!mounted) return;
+        if (!success) {
+          _showMessage(
+            'Time saved (${picked.format(context)}), but notification permission is disabled.',
+          );
+        } else {
+          _showMessage(
+            'Daily reminder scheduled for ${picked.format(context)}',
+          );
+        }
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _reminderTime = previousTime);
+        _showMessage('Failed to update reminder time: $e');
+      }
     }
   }
 

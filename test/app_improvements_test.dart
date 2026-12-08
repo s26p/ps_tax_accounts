@@ -3,8 +3,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ps_tax_accounts/database/database_helper.dart';
+import 'package:ps_tax_accounts/models/invoice.dart';
+import 'package:ps_tax_accounts/services/csv_export_service.dart';
+import 'package:ps_tax_accounts/services/customer_ledger_pdf_service.dart';
 import 'package:ps_tax_accounts/services/firestore_sync_service.dart';
 import 'package:ps_tax_accounts/services/invoice_pdf_service.dart';
+import 'package:ps_tax_accounts/theme/app_theme.dart';
 import 'package:ps_tax_accounts/services/payment_reminder_service.dart';
 import 'package:ps_tax_accounts/utils/financial_year.dart';
 import 'package:ps_tax_accounts/utils/number_to_words.dart';
@@ -1036,6 +1040,698 @@ void main() {
       await DatabaseHelper.resetForTesting();
       await dir.delete(recursive: true);
       DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('adjustStockForInvoiceItems deducts on INVOICE, restores on CREDIT_NOTE, and flags low stock', () async {
+      await DatabaseHelper.resetForTesting();
+      final dir = await Directory.systemTemp.createTemp('pstc_stock_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      final helper = DatabaseHelper.instance;
+
+      final itemId = await helper.insertCatalogItem({
+        'name': 'DSC USB Token',
+        'item_type': 'PRODUCT',
+        'hsn_sac': '85235100',
+        'unit': 'Nos',
+        'rate': 1800.0,
+        'purchase_price': 1100.0,
+        'gst_percent': 18.0,
+        'track_stock': 1,
+        'stock_qty': 6.0,
+        'low_stock_alert': 3.0,
+      });
+
+      expect(await helper.getLowStockCatalogItems(), isEmpty);
+
+      await helper.adjustStockForInvoiceItems(
+        items: [
+          {'service': 'DSC USB Token', 'quantity': 4.0},
+        ],
+        docType: 'INVOICE',
+      );
+
+      final lowAfterSale = await helper.getLowStockCatalogItems();
+      expect(lowAfterSale.length, 1);
+      expect((lowAfterSale.first['stock_qty'] as num).toDouble(), closeTo(2.0, 0.01));
+
+      await helper.adjustStockForInvoiceItems(
+        items: [
+          {'service': 'DSC USB Token', 'quantity': 2.0},
+        ],
+        docType: 'CREDIT_NOTE',
+      );
+      expect(await helper.getLowStockCatalogItems(), isEmpty);
+
+      await helper.adjustCatalogItemStock(itemId, -3.0);
+      final lowAfterManual = await helper.getLowStockCatalogItems();
+      expect(lowAfterManual.length, 1);
+      expect((lowAfterManual.first['stock_qty'] as num).toDouble(), closeTo(1.0, 0.01));
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('reconciles tracked stock cleanly on updateInvoiceWithItems and deleteInvoice', () async {
+      await DatabaseHelper.resetForTesting();
+      final dir = await Directory.systemTemp.createTemp('pstc_stock_edit_del_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      final helper = DatabaseHelper.instance;
+
+      await helper.insertCatalogItem({
+        'name': 'Tax Filing Kit',
+        'item_type': 'PRODUCT',
+        'hsn_sac': '4901',
+        'unit': 'Nos',
+        'rate': 500.0,
+        'purchase_price': 200.0,
+        'gst_percent': 18.0,
+        'track_stock': 1,
+        'stock_qty': 10.0,
+        'low_stock_alert': 2.0,
+      });
+
+      final customerId = await helper.insertCustomer({
+        'name': 'Stock Check Client',
+        'mobile': '9876543210',
+      });
+
+      final invId = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-STK-1',
+          'customer_id': customerId,
+          'service': 'Tax Filing Kit',
+          'quantity': 4.0,
+          'rate': 500.0,
+          'doc_type': 'INVOICE',
+          'invoice_date': '2026-08-10',
+          'gst_type': 'LOCAL',
+          'gst_percent': 18.0,
+          'subtotal': 2000.0,
+          'cgst': 180.0,
+          'sgst': 180.0,
+          'igst': 0.0,
+          'gst_amount': 360.0,
+          'total': 2360.0,
+          'payment_status': 'PENDING',
+        },
+        items: [
+          {'service': 'Tax Filing Kit', 'quantity': 4.0, 'rate': 500.0, 'total': 2360.0},
+        ],
+      );
+
+      await helper.adjustStockForInvoiceItems(
+        items: [
+          {'service': 'Tax Filing Kit', 'quantity': 4.0},
+        ],
+        docType: 'INVOICE',
+      );
+
+      var catalog = await helper.getCatalogItems();
+      var kit = catalog.firstWhere((e) => e['name'] == 'Tax Filing Kit');
+      expect((kit['stock_qty'] as num).toDouble(), closeTo(6.0, 0.01));
+
+      // Edit invoice qty from 4 -> 2: stock should reconcile to 10 - 2 = 8
+      await helper.updateInvoiceWithItems(
+        invoiceId: invId,
+        invoice: {
+          'service': 'Tax Filing Kit',
+          'quantity': 2.0,
+          'rate': 500.0,
+          'doc_type': 'INVOICE',
+          'gst_type': 'LOCAL',
+          'gst_percent': 18.0,
+          'subtotal': 1000.0,
+          'cgst': 90.0,
+          'sgst': 90.0,
+          'igst': 0.0,
+          'gst_amount': 180.0,
+          'total': 1180.0,
+        },
+        items: [
+          {'service': 'Tax Filing Kit', 'quantity': 2.0, 'rate': 500.0, 'total': 1180.0},
+        ],
+      );
+
+      catalog = await helper.getCatalogItems();
+      kit = catalog.firstWhere((e) => e['name'] == 'Tax Filing Kit');
+      expect((kit['stock_qty'] as num).toDouble(), closeTo(8.0, 0.01));
+
+      // Delete invoice: stock should restore back to 10
+      await helper.deleteInvoice(invId);
+
+      catalog = await helper.getCatalogItems();
+      kit = catalog.firstWhere((e) => e['name'] == 'Tax Filing Kit');
+      expect((kit['stock_qty'] as num).toDouble(), closeTo(10.0, 0.01));
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('cloud upload queue & acknowledgeSyncQueueItem work for all 7 synced entities and updates', () async {
+      await DatabaseHelper.resetForTesting();
+      final dir = await Directory.systemTemp.createTemp('pstc_cloud_all_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      final helper = DatabaseHelper.instance;
+      final db = await helper.database;
+
+      final custId = await helper.insertCustomer({
+        'name': 'Cloud Test Client',
+        'mobile': '9876543211',
+      });
+      final invId = await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-CLD-1',
+          'customer_id': custId,
+          'service': 'GST Monthly Return (GSTR-1 / 3B)',
+          'quantity': 1.0,
+          'rate': 2000.0,
+          'doc_type': 'INVOICE',
+          'invoice_date': '2026-08-12',
+          'gst_type': 'LOCAL',
+          'gst_percent': 18.0,
+          'subtotal': 2000.0,
+          'cgst': 180.0,
+          'sgst': 180.0,
+          'igst': 0.0,
+          'gst_amount': 360.0,
+          'total': 2360.0,
+          'payment_status': 'PENDING',
+        },
+        items: [
+          {
+            'service': 'GST Monthly Return (GSTR-1 / 3B)',
+            'quantity': 1.0,
+            'rate': 2000.0,
+            'total': 2360.0,
+          },
+        ],
+      );
+      final expId = await helper.insertExpense({
+        'title': 'Internet Fiber',
+        'category': 'Electricity & Internet',
+        'amount': 1200.0,
+        'expense_date': '2026-08-12',
+      });
+      final catId = await helper.insertCatalogItem({
+        'name': 'DSC Hardware Token',
+        'item_type': 'PRODUCT',
+        'rate': 1500.0,
+        'track_stock': 1,
+        'stock_qty': 5.0,
+      });
+      final compId = await helper.insertComplianceFiling({
+        'customer_id': custId,
+        'filing_type': 'GSTR-3B',
+        'period_label': 'Aug 2026',
+        'due_date': '2026-09-20',
+      });
+      final retId = await helper.insertRecurringRetainer({
+        'customer_id': custId,
+        'service_name': 'Monthly GST Filing',
+        'rate': 2000.0,
+        'next_due_date': '2026-09-01',
+      });
+
+      final diag = await helper.getSyncDiagnosticsCounts();
+      expect(diag['customers'], 1);
+      expect(diag['invoices'], 1);
+      expect(diag['expenses'], 1);
+      expect(diag['compliance_filings'], 1);
+      expect(diag['recurring_retainers'], 1);
+      expect(diag['catalog_items'], greaterThanOrEqualTo(1));
+
+      // Verify all pending queue items build payloads and acknowledge cleanly
+      var queue = await helper.getPendingSyncQueue(limit: 500);
+      final entityTypesSeen = queue.map((q) => q['entity_type'].toString()).toSet();
+      expect(
+        entityTypesSeen,
+        containsAll([
+          'customers',
+          'invoices',
+          'expenses',
+          'catalog_items',
+          'compliance_filings',
+          'recurring_retainers',
+        ]),
+      );
+
+      for (final item in queue) {
+        final payload = await helper.buildSyncQueuePayload(item);
+        expect(payload, isNotNull);
+        if (item['entity_type'] == 'invoices') {
+          expect(payload!['data']['items'], isA<List<Map<String, dynamic>>>());
+        }
+        await helper.acknowledgeSyncQueueItem(
+          queueId: (item['id'] as num).toInt(),
+          entityType: item['entity_type'].toString(),
+          localId: (item['local_id'] as num).toInt(),
+          syncId: item['sync_id'].toString(),
+          recordVersion: (item['record_version'] as num).toInt(),
+          cloudId: 1,
+        );
+      }
+
+      expect(await helper.getPendingSyncQueue(limit: 500), isEmpty);
+
+      // Edits on expenses, catalog_items, stock, compliance_filings, and retainers
+      // must re-enqueue into sync_queue (previously broken by Dart setting updated_at).
+      await helper.updateExpense(expId, {'amount': 1350.0});
+      await helper.updateCatalogItem(catId, {'rate': 1650.0});
+      await helper.adjustCatalogItemStock(catId, -1.0);
+      await helper.updateComplianceFiling(compId, {'status': 'FILED'});
+      await helper.updateRecurringRetainer(retId, {'rate': 2500.0});
+
+      queue = await helper.getPendingSyncQueue(limit: 500);
+      expect(
+        queue.map((q) => q['entity_type'].toString()).toSet(),
+        containsAll([
+          'expenses',
+          'catalog_items',
+          'compliance_filings',
+          'recurring_retainers',
+        ]),
+      );
+
+      // Deletes must produce tombstones and acknowledge cleanly for extended tables
+      await helper.deleteExpense(expId);
+      await helper.deleteCatalogItem(catId);
+      await helper.deleteComplianceFiling(compId);
+      await helper.deleteRecurringRetainer(retId);
+      await helper.deleteInvoice(invId);
+
+      queue = await helper.getPendingSyncQueue(limit: 500);
+      for (final item in queue) {
+        await helper.acknowledgeSyncQueueItem(
+          queueId: (item['id'] as num).toInt(),
+          entityType: item['entity_type'].toString(),
+          localId: (item['local_id'] as num).toInt(),
+          syncId: item['sync_id'].toString(),
+          recordVersion: (item['record_version'] as num).toInt(),
+          cloudId: 0,
+        );
+      }
+      expect(
+        await db.query('sync_queue', where: "entity_type <> 'invoice_items'"),
+        isEmpty,
+      );
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+  });
+
+  group('Regression tests for FY, models, formatting & PDF ledger', () {
+    test('FinancialYear validates ranges, rejects invalid leap/month dates, and checks inclusive FY bounds', () {
+      final range = FinancialYear.getRange('FY 2025-26');
+      expect(range, isNotNull);
+      expect(range!.start, DateTime(2025, 4, 1));
+      expect(FinancialYear.getRange('FY 2025-99'), isNull);
+      expect(FinancialYear.getRange('All'), isNull);
+
+      expect(FinancialYear.parseDate('2026-02-29'), isNull);
+      expect(FinancialYear.parseDate('2024-02-29'), DateTime(2024, 2, 29));
+      expect(FinancialYear.parseDate('15/01/2026'), DateTime(2026, 1, 15));
+
+      expect(FinancialYear.matches('2026-03-31 18:45:00', 'FY 2025-26'), isTrue);
+      expect(FinancialYear.matches('2026-04-01', 'FY 2025-26'), isFalse);
+      expect(FinancialYear.matches('2026-04-01', 'FY 2025-99'), isFalse);
+    });
+
+    test('NumberToWords.rupees handles non-finite inputs gracefully', () {
+      expect(NumberToWords.rupees(double.nan), 'Rupees Zero Only');
+      expect(NumberToWords.rupees(double.infinity), 'Rupees Zero Only');
+    });
+
+    test('Invoice.fromMap safely coerces stringified numeric fields', () {
+      final inv = Invoice.fromMap({
+        'id': '42',
+        'invoice_number': 'PST-042',
+        'invoice_date': '2026-03-10',
+        'customer_id': '7',
+        'service': 'GST Return',
+        'quantity': '2',
+        'rate': '1500.5',
+        'gst_percent': '18',
+        'subtotal': '3001',
+        'gst_amount': '540.18',
+        'total': '3541.18',
+      });
+
+      expect(inv.id, 42);
+      expect(inv.customerId, 7);
+      expect(inv.quantity, 2);
+      expect(inv.rate, 1500.5);
+      expect(inv.total, 3541.18);
+    });
+
+    test('CustomerLedgerPdfService does not mutate input transactions and generates PDF for advance credit balance', () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({'business_name': 'PS TAX CONSULTANCY'});
+
+      final tx1 = <String, dynamic>{
+        'type': 'INVOICE',
+        'date_str': '2026-02-10',
+        'particulars': 'Tax Consultation',
+        'ref_no': 'INV-10',
+        'debit': 1000.0,
+        'credit': 0.0,
+      };
+      final tx2 = <String, dynamic>{
+        'type': 'PAYMENT',
+        'date_str': '2026-02-12',
+        'particulars': 'UPI Advance',
+        'ref_no': 'PAY-1',
+        'debit': 0.0,
+        'credit': 1500.0,
+      };
+
+      final bytes = await CustomerLedgerPdfService.generateLedgerPdf(
+        ledgerData: {
+          'customer': {'name': 'Arun', 'business_name': 'Arun Traders'},
+          'transactions': [tx1, tx2],
+        },
+        fyFilter: 'FY 2025-26',
+      );
+
+      expect(bytes.length, greaterThan(500));
+      expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+      expect(tx1.containsKey('running_balance'), isFalse);
+      expect(tx2.containsKey('running_balance'), isFalse);
+    });
+  });
+
+  group('Deep audit fixes: sync safety, GST/CreditNote math, CSV & UI theme', () {
+    test('Remote pull skips idempotent echo, blocks deleted resurrection, preserves unrelated queue, and links out-of-order payments', () async {
+      await DatabaseHelper.resetForTesting();
+      final dir = await Directory.systemTemp.createTemp('pstc_sync_hard_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      final helper = DatabaseHelper.instance;
+      final db = await helper.database;
+
+      // 1. Out-of-order remote payment arrives BEFORE its parent invoice
+      await helper.applyRemoteCustomer({
+        'sync_id': 'c_ooo_1',
+        'name': 'OOO Client',
+        'mobile': '9811111111',
+        'version': 1,
+        'updated_at': '2026-10-01T10:00:00Z',
+      });
+      await helper.applyRemotePayment({
+        'sync_id': 'p_ooo_1',
+        'customer_sync_id': 'c_ooo_1',
+        'invoice_sync_id': 'inv_ooo_1',
+        'amount': 600.0,
+        'payment_date': '2026-10-02',
+        'payment_mode': 'UPI',
+        'version': 1,
+        'updated_at': '2026-10-02T10:00:00Z',
+      });
+      await helper.applyRemoteInvoice({
+        'sync_id': 'inv_ooo_1',
+        'customer_sync_id': 'c_ooo_1',
+        'invoice_number': 'PSTC-OOO-1',
+        'invoice_date': '2026-10-01',
+        'total': 1000.0,
+        'paid_amount': 0.0,
+        'payment_status': 'PENDING',
+        'version': 1,
+        'updated_at': '2026-10-01T10:05:00Z',
+        'items': [
+          {'service': 'GST Advisory', 'quantity': 1.0, 'rate': 1000.0, 'total': 1000.0},
+        ],
+      });
+
+      final invId = await helper.getInvoiceIdBySyncId('inv_ooo_1');
+      final linkedInv = await helper.getInvoiceById(invId!);
+      expect((linkedInv?['paid_amount'] as num).toDouble(), closeTo(600.0, 0.01));
+      expect(linkedInv?['payment_status'], 'PARTIAL');
+
+      // invoice_items triggers must NOT bloat sync_queue
+      expect(
+        await db.query('sync_queue', where: "entity_type = 'invoice_items'"),
+        isEmpty,
+      );
+
+      // 2. Identical repeat pull must cause ZERO trigger echo
+      await helper.applyRemoteCustomer({
+        'sync_id': 'c_ooo_1',
+        'name': 'OOO Client',
+        'mobile': '9811111111',
+        'version': 1,
+        'updated_at': '2026-10-01T10:00:00Z',
+      });
+      expect(await helper.getPendingSyncQueue(limit: 50), isEmpty);
+
+      // 3. Pending catalog item must NOT be wiped by unrelated remote invoice delete
+      final catId = await helper.insertCatalogItem({
+        'name': 'Retained Catalog Item',
+        'rate': 999.0,
+      });
+      await helper.applyRemoteInvoice({
+        'sync_id': 'inv_ooo_1',
+        'deleted_at': '2026-10-03T10:00:00Z',
+      });
+      final queueAfterDel = await helper.getPendingSyncQueue(limit: 50);
+      expect(
+        queueAfterDel.any(
+          (q) => q['entity_type'] == 'catalog_items' && q['local_id'] == catId,
+        ),
+        isTrue,
+      );
+
+      // 4. Locally deleted record with pending tombstone must NOT resurrect on pull
+      final delCustId = await helper.insertCustomer({
+        'name': 'Tombstone Client',
+        'mobile': '9700000001',
+        'sync_id': 'c_tomb_1',
+      });
+      await helper.deleteCustomer(delCustId);
+      await helper.applyRemoteCustomer({
+        'sync_id': 'c_tomb_1',
+        'name': 'Tombstone Client',
+        'mobile': '9700000001',
+        'version': 1,
+        'updated_at': '2026-10-01T12:00:00Z',
+      });
+      expect(await helper.getCustomerIdBySyncId('c_tomb_1'), isNull);
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('Receivables, Credit Notes, Unallocated Advances, GSTR-3B FY ITC & Atomic Invoice Stay Consistent', () async {
+      await DatabaseHelper.resetForTesting();
+      final dir = await Directory.systemTemp.createTemp('pstc_fin_math_');
+      DatabaseHelper.testDatabaseDirectory = dir.path;
+      final helper = DatabaseHelper.instance;
+
+      final custA = await helper.insertCustomer({
+        'name': 'Client Alpha',
+        'mobile': '9123456780',
+      });
+      final custB = await helper.insertCustomer({
+        'name': 'Client Beta',
+        'mobile': '9123456781',
+      });
+      await helper.insertCatalogItem({
+        'name': 'Hardware Token',
+        'item_type': 'PRODUCT',
+        'rate': 1000.0,
+        'gst_percent': 18.0,
+        'track_stock': 1,
+        'stock_qty': 10.0,
+      });
+
+      // Atomic invoice with stock deduction & initial partial payment inside one transaction
+      final seqNo = await helper.peekNextVoucherNumber('INVOICE');
+      await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': seqNo,
+          'invoice_date': '15/06/2025', // DD/MM/YYYY FY 2025-26
+          'customer_id': custA,
+          'service': 'Hardware Token',
+          'quantity': 2.0,
+          'rate': 1000.0,
+          'gst_percent': 18.0,
+          'gst_type': 'LOCAL',
+          'subtotal': 2000.0,
+          'cgst': 180.0,
+          'sgst': 180.0,
+          'igst': 0.0,
+          'gst_amount': 360.0,
+          'total': 2360.0,
+          'doc_type': 'INVOICE',
+        },
+        items: const [
+          {
+            'service': 'Hardware Token',
+            'quantity': 2.0,
+            'rate': 1000.0,
+            'subtotal': 2000.0,
+            'cgst': 180.0,
+            'sgst': 180.0,
+            'gst_amount': 360.0,
+            'total': 2360.0,
+          },
+        ],
+        adjustStock: true,
+        syncSequenceNumber: seqNo,
+        initialPaymentAmount: 360.0,
+        initialPaymentDate: DateTime(2025, 6, 16),
+      );
+
+      // Client A credit note of ₹500
+      await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-CN-1',
+          'invoice_date': '2025-06-20',
+          'customer_id': custA,
+          'service': 'Rebate',
+          'quantity': 1.0,
+          'rate': 423.72,
+          'gst_percent': 18.0,
+          'subtotal': 0.0, // Trigger total - gst fallback in GSTR-3B!
+          'cgst': 38.14,
+          'sgst': 38.14,
+          'igst': 0.0,
+          'gst_amount': 76.28,
+          'total': 500.0,
+          'doc_type': 'CREDIT_NOTE',
+        },
+        items: const [],
+      );
+
+      // Client A overpays ₹2500 (more than remaining ₹1500 due -> creates unallocated excess payment)
+      await helper.recordQuickPayment(
+        customerId: custA,
+        amount: 2500.0,
+        paymentMode: 'UPI',
+        paymentDate: DateTime(2025, 6, 25),
+      );
+
+      // Client B owes ₹1000 in FY 2025-26
+      await helper.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-INV-B1',
+          'invoice_date': '2025-07-01',
+          'customer_id': custB,
+          'service': 'Audit Fee',
+          'quantity': 1.0,
+          'rate': 1000.0,
+          'gst_percent': 0.0,
+          'gst_amount': 0.0,
+          'subtotal': 1000.0,
+          'total': 1000.0,
+          'doc_type': 'INVOICE',
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+        },
+        items: const [],
+      );
+
+      // Client A net due is 0, Client B net due is 1000 (A's excess never hides B's receivable)
+      expect(await helper.getCustomerOutstanding(custA), closeTo(0.0, 0.01));
+      expect(await helper.getCustomerOutstanding(custB), closeTo(1000.0, 0.01));
+      expect(await helper.getTotalOutstandingAmount(), closeTo(1000.0, 0.01));
+      final fyTotals = await helper.getDashboardTotals(fyLabel: 'FY 2025-26');
+      expect(fyTotals['outstanding'], closeTo(1000.0, 0.01));
+      expect(fyTotals['billing'], closeTo(2860.0, 0.01)); // 2360 + 1000 - 500 CN
+
+      // Verify stock deducted atomically
+      final token = (await helper.getCatalogItems())
+          .firstWhere((e) => e['name'] == 'Hardware Token');
+      expect((token['stock_qty'] as num).toDouble(), closeTo(8.0, 0.01));
+
+      // Verify GSTR-3B filters Expenses strictly by selected FY & exposes CN CGST/SGST
+      await helper.insertExpense({
+        'title': 'Office Laptop FY25',
+        'category': 'Equipment',
+        'amount': 5000.0,
+        'gst_amount': 90.0,
+        'expense_date': '2025-08-01',
+      });
+      await helper.insertExpense({
+        'title': 'Office Printer FY26',
+        'category': 'Equipment',
+        'amount': 5000.0,
+        'gst_amount': 150.0,
+        'expense_date': '2026-08-01',
+      });
+      final gstr3b = await helper.getGstr3bItcSummary(fyLabel: 'FY 2025-26');
+      expect((gstr3b['inputItcTotal'] as num).toDouble(), closeTo(90.0, 0.01));
+      expect((gstr3b['creditNoteCgst'] as num).toDouble(), closeTo(38.14, 0.01));
+      expect((gstr3b['creditNoteTaxable'] as num).toDouble(), closeTo(423.72, 0.01));
+
+      // Verify ledger parses dd/MM/yyyy accurately without defaulting to 2000
+      final ledger = await helper.getCustomerLedgerData(custA);
+      final txList = ledger['transactions'] as List<Map<String, dynamic>>;
+      expect(
+        txList.any((t) => (t['date'] as DateTime) == DateTime(2025, 6, 15)),
+        isTrue,
+      );
+
+      await DatabaseHelper.resetForTesting();
+      await dir.delete(recursive: true);
+      DatabaseHelper.testDatabaseDirectory = null;
+    });
+
+    test('CsvExportService neutralizes formula injection and prepends UTF-8 BOM', () {
+      expect(CsvExportService.sanitizeCsvCell('=CMD|"/C calc"!A0'), '"\'=CMD|""/C calc""!A0"');
+      expect(CsvExportService.sanitizeCsvCell('+SUM(A1:A2)'), '"\'+SUM(A1:A2)"');
+      expect(CsvExportService.sanitizeCsvCell('-125.50'), '"-125.50"');
+      expect(CsvExportService.sanitizeCsvCell('PS Tax "Corp"'), '"PS Tax ""Corp"""');
+
+      final encoded = CsvExportService.encodeCsvWithBom('A,B\n1,2');
+      expect(encoded.take(3).toList(), [0xEF, 0xBB, 0xBF]);
+    });
+
+    testWidgets('AppTheme gives white AppBars dark foreground and obsidian AppBars white foreground', (tester) async {
+      Color? whiteBarTitleColor;
+      Color? darkBarTitleColor;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: Column(
+            children: [
+              SizedBox(
+                height: 80,
+                child: Scaffold(
+                  appBar: AppBar(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF0F172A),
+                    title: Builder(
+                      builder: (ctx) {
+                        whiteBarTitleColor = DefaultTextStyle.of(ctx).style.color;
+                        return const Text('Enterprise Settings');
+                      },
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 80,
+                child: Scaffold(
+                  appBar: AppBar(
+                    title: Builder(
+                      builder: (ctx) {
+                        darkBarTitleColor = DefaultTextStyle.of(ctx).style.color;
+                        return const Text('Dark Header');
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(whiteBarTitleColor, const Color(0xFF0F172A));
+      expect(darkBarTitleColor, Colors.white);
     });
   });
 }

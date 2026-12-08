@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
+import '../utils/app_strings.dart';
+import '../widgets/global_search_dialog.dart';
 import 'cloud_sync_settings_screen.dart';
+import 'compliance_retainer_screen.dart';
 import 'customer_list_screen.dart';
 import 'expenses_cashbook_screen.dart';
 import 'festivals_screen.dart';
 import 'greeting_studio_screen.dart';
+import 'gstr3b_itc_screen.dart';
 import 'home_screen.dart';
 import 'invoice_list_screen.dart';
 import 'item_catalog_screen.dart';
@@ -32,42 +36,39 @@ class _MainShellScreenState extends State<MainShellScreen> {
   final ValueNotifier<int> _addExpenseSignal = ValueNotifier<int>(0);
   late final List<Widget> _pages;
 
-  static const _navDestinations = <({
-    String label,
-    IconData icon,
-    IconData selectedIcon,
-  })>[
-    (
-      label: 'Home',
-      icon: Icons.dashboard_outlined,
-      selectedIcon: Icons.dashboard_rounded,
-    ),
-    (
-      label: 'Parties',
-      icon: Icons.people_outline_rounded,
-      selectedIcon: Icons.people_rounded,
-    ),
-    (
-      label: 'Bills',
-      icon: Icons.receipt_long_outlined,
-      selectedIcon: Icons.receipt_long_rounded,
-    ),
-    (
-      label: 'Cashbook',
-      icon: Icons.account_balance_wallet_outlined,
-      selectedIcon: Icons.account_balance_wallet_rounded,
-    ),
-    (
-      label: 'More',
-      icon: Icons.grid_view_outlined,
-      selectedIcon: Icons.grid_view_rounded,
-    ),
-  ];
+  static List<({String label, IconData icon, IconData selectedIcon})>
+      _getDestinations() => [
+            (
+              label: AppStrings.navHome,
+              icon: Icons.dashboard_outlined,
+              selectedIcon: Icons.dashboard_rounded,
+            ),
+            (
+              label: AppStrings.navParties,
+              icon: Icons.people_outline_rounded,
+              selectedIcon: Icons.people_rounded,
+            ),
+            (
+              label: AppStrings.navBills,
+              icon: Icons.receipt_long_outlined,
+              selectedIcon: Icons.receipt_long_rounded,
+            ),
+            (
+              label: AppStrings.navCashbook,
+              icon: Icons.account_balance_wallet_outlined,
+              selectedIcon: Icons.account_balance_wallet_rounded,
+            ),
+            (
+              label: AppStrings.navMore,
+              icon: Icons.grid_view_outlined,
+              selectedIcon: Icons.grid_view_rounded,
+            ),
+          ];
 
   @override
   void initState() {
     super.initState();
-    _selectedIndex = widget.initialIndex.clamp(0, _navDestinations.length - 1);
+    _selectedIndex = widget.initialIndex.clamp(0, 4);
     _pages = [
       HomeScreen(
         embeddedInShell: true,
@@ -93,7 +94,10 @@ class _MainShellScreenState extends State<MainShellScreen> {
         refreshSignal: _refreshSignal,
         addExpenseSignal: _addExpenseSignal,
       ),
-      _MoreHubTab(onNavigateTab: _setTab),
+      _MoreHubTab(
+        onNavigateTab: _setTab,
+        refreshSignal: _refreshSignal,
+      ),
     ];
   }
 
@@ -105,7 +109,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   }
 
   void _setTab(int index) {
-    if (index < 0 || index >= _navDestinations.length) return;
+    if (index < 0 || index >= 5) return;
     if (_selectedIndex == index) {
       _refreshSignal.value++;
       return;
@@ -118,20 +122,29 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
-            _setTab(0),
-        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
-            _setTab(1),
-        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
-            _setTab(2),
-        const SingleActivator(LogicalKeyboardKey.digit4, control: true): () =>
-            _setTab(3),
-        const SingleActivator(LogicalKeyboardKey.digit5, control: true): () =>
-            _setTab(4),
-      },
-      child: LayoutBuilder(
+    return ValueListenableBuilder<String>(
+      valueListenable: AppStrings.locale,
+      builder: (context, _, _) {
+        final destinations = _getDestinations();
+        return CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () async {
+              if (await GlobalSearchDialog.open(context) && mounted) {
+                _refreshSignal.value++;
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.digit1, control: true):
+                () => _setTab(0),
+            const SingleActivator(LogicalKeyboardKey.digit2, control: true):
+                () => _setTab(1),
+            const SingleActivator(LogicalKeyboardKey.digit3, control: true):
+                () => _setTab(2),
+            const SingleActivator(LogicalKeyboardKey.digit4, control: true):
+                () => _setTab(3),
+            const SingleActivator(LogicalKeyboardKey.digit5, control: true):
+                () => _setTab(4),
+          },
+          child: LayoutBuilder(
         builder: (context, constraints) {
           final isDesktop = constraints.maxWidth >= 900;
           final activeBody = IndexedStack(
@@ -215,7 +228,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                         ],
                       ),
                     ),
-                    destinations: _navDestinations
+                    destinations: destinations
                         .map(
                           (d) => NavigationRailDestination(
                             icon: Icon(d.icon),
@@ -248,7 +261,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                 indicatorColor: AppColors.obsidian.withValues(alpha: 0.1),
                 selectedIndex: _selectedIndex,
                 onDestinationSelected: _setTab,
-                destinations: _navDestinations
+                destinations: destinations
                     .map(
                       (d) => NavigationDestination(
                         icon: Icon(d.icon, color: AppColors.textSecondary),
@@ -264,42 +277,72 @@ class _MainShellScreenState extends State<MainShellScreen> {
         },
       ),
     );
+      },
+    );
   }
 }
 
 class _MoreHubTab extends StatelessWidget {
   final ValueChanged<int> onNavigateTab;
+  final ValueNotifier<int> refreshSignal;
 
-  const _MoreHubTab({required this.onNavigateTab});
+  const _MoreHubTab({
+    required this.onNavigateTab,
+    required this.refreshSignal,
+  });
 
-  void _push(BuildContext context, Widget screen) {
-    Navigator.push(
+  Future<void> _push(BuildContext context, Widget screen) async {
+    await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
+    refreshSignal.value++;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ValueListenableBuilder<String>(
+      valueListenable: AppStrings.locale,
+      builder: (context, _, _) => Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
         automaticallyImplyLeading: false,
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Business & Advisory Hub',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              AppStrings.t('Business & Advisory Hub', 'வணிகம் & வரி மையம்'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
-            Text(
-              'Catalog, Quotations, Tax Reports & Greetings',
+            const Text(
+              'Compliance, GSTR-3B ITC, Catalog, Retainers & Reports',
               style: TextStyle(fontSize: 11, color: Colors.white70),
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Quick Search (Ctrl+K)',
+            icon: const Icon(Icons.search_rounded),
+            onPressed: () async {
+              if (await GlobalSearchDialog.open(context)) {
+                refreshSignal.value++;
+              }
+            },
+          ),
+          TextButton(
+            onPressed: AppStrings.toggleLocale,
+            child: Text(
+              AppStrings.isTamil ? 'EN' : 'தமிழ்',
+              style: const TextStyle(
+                color: AppColors.champagneGold,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
       ),
       body: Align(
         alignment: Alignment.topCenter,
@@ -310,7 +353,8 @@ class _MoreHubTab extends StatelessWidget {
             children: [
               _sectionCard(
                 context,
-                title: 'Billing & Master Catalog',
+                title: AppStrings.t(
+                    'Billing, Catalog & Vouchers', 'பில்லிங் & சேவைகள்'),
                 items: [
                   _HubTileData(
                     title: 'Item & Service Master',
@@ -330,6 +374,16 @@ class _MoreHubTab extends StatelessWidget {
                     ),
                   ),
                   _HubTileData(
+                    title: 'Credit Notes & Adjustments',
+                    subtitle: 'View credit notes & GST outward liability adjustments',
+                    icon: Icons.assignment_return_rounded,
+                    color: const Color(0xFF0369A1),
+                    onTap: () => _push(
+                      context,
+                      const InvoiceListScreen(initialDocFilter: 'CREDIT_NOTE'),
+                    ),
+                  ),
+                  _HubTileData(
                     title: 'Payments & Auto-Settle Ledger',
                     subtitle: 'Track client receipts, modes & pending settlements',
                     icon: Icons.payments_rounded,
@@ -342,11 +396,45 @@ class _MoreHubTab extends StatelessWidget {
               const SizedBox(height: 16),
               _sectionCard(
                 context,
-                title: 'Tax Compliance & Cashflow',
+                title: AppStrings.t(
+                    'Tax Compliance, GSTR-3B & Retainers',
+                    'வரி கண்காணிப்பு & மாதாந்திர Retainers'),
                 items: [
                   _HubTileData(
+                    title: AppStrings.t(
+                      'Tax Compliance & Filing Tracker',
+                      'GST / ITR / TDS / Audit கண்காணிப்பு',
+                    ),
+                    subtitle: 'Monthly GSTR-1/3B checklists, ARN tracking & WhatsApp Docs request',
+                    icon: Icons.fact_check_rounded,
+                    color: AppColors.amber,
+                    onTap: () => _push(
+                        context, const ComplianceRetainerScreen(initialTab: 0)),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Recurring Monthly Retainers',
+                      'மாதாந்திர Retainer பில்கள்',
+                    ),
+                    subtitle: '1-Tap invoice generation for monthly/quarterly/yearly clients',
+                    icon: Icons.autorenew_rounded,
+                    color: AppColors.sapphire,
+                    onTap: () => _push(
+                        context, const ComplianceRetainerScreen(initialTab: 1)),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'GSTR-3B & ITC Tax Estimator',
+                      'GSTR-3B வரி & ITC கணக்கீடு',
+                    ),
+                    subtitle: 'Output GST minus Credit Notes & Expense ITC Payable summary',
+                    icon: Icons.calculate_rounded,
+                    color: const Color(0xFF0F766E),
+                    onTap: () => _push(context, const Gstr3bItcScreen()),
+                  ),
+                  _HubTileData(
                     title: 'GST & GSTR-1 Tax Reports',
-                    subtitle: 'Tax summaries, GST invoices & client ledgers PDF',
+                    subtitle: 'Tax summaries, GSTR-1 CSV/PDF & client ledgers PDF',
                     icon: Icons.analytics_rounded,
                     color: const Color(0xFF0F766E),
                     onTap: () => _push(context, const ReportsScreen()),
@@ -402,6 +490,7 @@ class _MoreHubTab extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

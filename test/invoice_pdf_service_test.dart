@@ -74,5 +74,72 @@ void main() {
     expect(bytes.length, greaterThan(1500));
     expect(latin1.decode(bytes.sublist(0, 5)), '%PDF-');
   });
+
+  test('InvoicePdfService generates valid PDFs across all 4 themes and thermal widths', () async {
+    SharedPreferences.setMockInitialValues({
+      'business_name': 'PS TAX CONSULTANCY',
+      'owner_name': 'Tax Consultant',
+      'business_mobile': '9876543210',
+      'business_gstin': '33ABCDE1234F1Z5',
+      'bank_upi': 'pstax@sbi',
+    });
+
+    final sampleInvoice = <String, dynamic>{
+      'invoice_number': 'INV-2026-101',
+      'invoice_date': '2026-12-07',
+      'doc_type': 'INVOICE',
+      'gst_type': 'LOCAL',
+      'gst_percent': 18.0,
+      'subtotal': 2000.0,
+      'cgst': 180.0,
+      'sgst': 180.0,
+      'igst': 0.0,
+      'total': 2360.0,
+      'paid_amount': 0.0,
+      'payment_status': 'PENDING',
+      'items': [
+        {
+          'service': 'GST Filing Service',
+          'sac_code': '998233',
+          'quantity': 1.0,
+          'unit': '1 Month',
+          'rate': 2000.0,
+          'subtotal': 2000.0,
+        },
+      ],
+    };
+
+    final sampleCustomer = <String, dynamic>{
+      'business_name': 'Sri Murugan Traders',
+      'name': 'Arun Kumar',
+      'mobile': '9876543210',
+      'gstin': '33AABCU9603R1ZM',
+    };
+
+    for (final theme in InvoicePdfTheme.values) {
+      final bytes = await InvoicePdfService.createPdf(
+        sampleInvoice,
+        sampleCustomer,
+        themeOverride: theme,
+        accentColorOverride: 0xFF1D4ED8,
+      );
+      expect(bytes.length, greaterThan(1500), reason: 'Theme ${theme.id} failed');
+      expect(latin1.decode(bytes.sublist(0, 5)), '%PDF-');
+    }
+
+    final thermal80 = await InvoicePdfService.createThermalReceiptPdf(
+      sampleInvoice,
+      sampleCustomer,
+      width58mm: false,
+    );
+    expect(latin1.decode(thermal80.sublist(0, 5)), '%PDF-');
+
+    final thermal58 = await InvoicePdfService.createThermalReceiptPdf(
+      sampleInvoice,
+      sampleCustomer,
+      width58mm: true,
+    );
+    expect(latin1.decode(thermal58.sublist(0, 5)), '%PDF-');
+  });
 }
 

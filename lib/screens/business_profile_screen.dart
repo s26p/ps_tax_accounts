@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -175,9 +176,10 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
         invoicePrefix.isEmpty ? 'PSTC-INV' : invoicePrefix,
       );
 
-      bool cloudSynced = true;
+      bool cloudSynced = false;
       await preferences.setBool('business_profile_dirty', true);
-      final user = FirebaseAuth.instance.currentUser;
+      await preferences.setBool('bank_details_dirty', true);
+      final user = Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
       if (user != null) {
         final updatedBy = user.email ?? user.phoneNumber ?? user.uid;
         final nowIso = DateTime.now().toIso8601String();
@@ -211,8 +213,9 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             'updated_by': updatedBy,
           }, SetOptions(merge: true));
           await preferences.setBool('business_profile_dirty', false);
+          await preferences.setBool('bank_details_dirty', false);
+          cloudSynced = true;
         } catch (cloudError) {
-          cloudSynced = false;
           debugPrint('Firestore business profile sync notice: $cloudError');
         }
       }

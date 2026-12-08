@@ -275,8 +275,21 @@ void main() {
 
       expect(en.title, pongal.titleEnglish);
       expect(ta.title, pongal.titleTamil);
+      expect(ta.subtitle, isNot(pongal.titleEnglish));
       expect(both.title, contains(pongal.titleEnglish));
       expect(both.title, contains(pongal.titleTamil));
+
+      for (final tpl in GreetingPresets.clientCareTemplates) {
+        expect(
+          File(tpl.backgroundAsset).existsSync(),
+          isTrue,
+          reason: 'Missing client care template asset: ${tpl.backgroundAsset}',
+        );
+        final variations =
+            GreetingPresets.copyVariationsFor(tpl, GreetingLanguage.tamil);
+        expect(variations.length, 3);
+        expect(variations.first.message, isNotEmpty);
+      }
     });
 
     test('findUpcomingBirthdays parses formats and sorts nearest birthdays first', () {
@@ -326,6 +339,25 @@ void main() {
       expect(caption, contains('Arun Enterprises'));
       expect(caption, contains('PS TAX CONSULTANCY'));
       expect(caption, contains('9876543210'));
+    });
+
+    test('parseDob handles YYYY/MM/DD, 2-digit years, and rejects invalid dates', () {
+      expect(GreetingPresets.parseDob('1992/05/14'), DateTime(1992, 5, 14));
+      expect(GreetingPresets.parseDob('14-05-92'), DateTime(1992, 5, 14));
+      expect(GreetingPresets.parseDob('14-05-05'), DateTime(2005, 5, 14));
+      expect(GreetingPresets.parseDob('2026-02-29'), isNull);
+      expect(GreetingPresets.parseDob('31/02/2000'), isNull);
+    });
+
+    test('localizedCopy in bilingual mode keeps both English and Tamil copy', () {
+      final pongal = DailyCalendarEvents.getEventsForDate(DateTime(2026, 1, 15))
+          .firstWhere((e) => e.id == 'pongal');
+      final bi = GreetingPresets.localizedCopy(pongal, GreetingLanguage.bilingual);
+
+      expect(bi.title, contains(pongal.titleEnglish));
+      expect(bi.title, contains(pongal.titleTamil));
+      expect(bi.message, contains(pongal.messageEnglish));
+      expect(bi.message, contains(pongal.messageTamil));
     });
   });
 }

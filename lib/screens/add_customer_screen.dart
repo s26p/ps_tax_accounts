@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/gst_lookup_service.dart';
+import '../utils/validators.dart';
 
 class AddCustomerScreen extends StatefulWidget {
   final Map<String, dynamic>? customer;
@@ -450,7 +451,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                           await GstLookupService.saveApiKey(key);
                           await GstLookupService.saveProvider(selectedProvider);
                           await GstLookupService.saveClientId(
-                            clientIdController.text.trim(),
+                            selectedProvider == GstLookupService.providerMastersIndia
+                                ? clientIdController.text.trim()
+                                : '',
                           );
                           if (!ctx.mounted) return;
                           Navigator.pop(ctx);
@@ -472,32 +475,54 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   // SAVE / UPDATE CUSTOMER
   // ==========================================================
 
+  void _showValidationError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
   Future<void> saveCustomer() async {
+    if (isSaving) return;
     FocusScope.of(context).unfocus();
 
     // --------------------------------------------------------
     // VALIDATION
     // --------------------------------------------------------
 
-    if (nameController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Please enter customer name',
-          ),
-        ),
-      );
+    final name = nameController.text.trim();
+    final mobile = mobileController.text.trim();
+    final email = emailController.text.trim();
+    final gstin = gstinController.text.trim().toUpperCase();
+    final pan = panController.text.trim().toUpperCase();
+
+    if (name.isEmpty) {
+      _showValidationError('Please enter customer name');
       return;
     }
 
-    if (mobileController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Please enter mobile number',
-          ),
-        ),
-      );
+    if (mobile.isEmpty) {
+      _showValidationError('Please enter mobile number');
+      return;
+    }
+
+    if (!AppValidators.isValidPhone(mobile)) {
+      _showValidationError('Please enter a valid 10-digit mobile number');
+      return;
+    }
+
+    if (email.isNotEmpty && !AppValidators.isValidEmail(email)) {
+      _showValidationError('Please enter a valid email address');
+      return;
+    }
+
+    if (gstin.isNotEmpty && !AppValidators.isValidGstin(gstin)) {
+      _showValidationError('Please enter a valid 15-character GSTIN');
+      return;
+    }
+
+    if (pan.isNotEmpty && !AppValidators.isValidPan(pan)) {
+      _showValidationError('Please enter a valid 10-character PAN');
       return;
     }
 
@@ -506,13 +531,13 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     });
 
     final customer = <String, dynamic>{
-      'name': nameController.text.trim(),
+      'name': name,
       'business_name': businessController.text.trim(),
-      'mobile': mobileController.text.trim(),
-      'email': emailController.text.trim(),
+      'mobile': mobile,
+      'email': email,
       'address': addressController.text.trim(),
-      'gstin': gstinController.text.trim().toUpperCase(),
-      'pan': panController.text.trim().toUpperCase(),
+      'gstin': gstin,
+      'pan': pan,
       'dsc_expiry_date':
           _dscExpiryDate?.toIso8601String().split('T').first,
       'dob':

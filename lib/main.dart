@@ -12,10 +12,12 @@ import 'screens/main_shell_screen.dart';
 import 'services/notification_service.dart';
 import 'services/firestore_sync_service.dart';
 import 'theme/app_theme.dart';
+import 'utils/app_strings.dart';
 import 'widgets/app_lock_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppStrings.loadSavedLocale();
 
   if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
     sqfliteFfiInit();

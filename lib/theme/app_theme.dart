@@ -58,12 +58,6 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
-          color: Colors.white,
-          letterSpacing: -0.3,
-        ),
       ),
       cardTheme: CardThemeData(
         elevation: 0,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 class BankDetailsScreen extends StatefulWidget {
   const BankDetailsScreen({super.key});
@@ -67,7 +68,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
           '';
 
       // If local is completely empty, attempt to pull from Firestore company profile
-      if (accNumber.isEmpty && bankName.isEmpty) {
+      if (accNumber.isEmpty && bankName.isEmpty && Firebase.apps.isNotEmpty) {
         try {
           final doc = await FirebaseFirestore.instance
               .collection('pstc_company_profile')
@@ -170,26 +171,30 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
         upi: upi,
       );
 
-      bool cloudSynced = true;
-      // Synchronize to Firestore for all office staff laptops and phones
-      try {
-        final user = FirebaseAuth.instance.currentUser;
-        await FirebaseFirestore.instance
-            .collection('pstc_company_profile')
-            .doc('bank_details')
-            .set({
-          'bank_name': bankName,
-          'bank_account_holder': holderName,
-          'bank_account_number': accNumber,
-          'bank_ifsc': ifsc,
-          'bank_branch': branch,
-          'bank_upi': upi,
-          'updated_at': DateTime.now().toIso8601String(),
-          'updated_by': user?.email ?? user?.phoneNumber ?? user?.uid ?? 'staff',
-        }, SetOptions(merge: true));
-      } catch (cloudError) {
-        cloudSynced = false;
-        debugPrint('Firestore company profile sync error: $cloudError');
+      await prefs.setBool('bank_details_dirty', true);
+      bool cloudSynced = false;
+      final user =
+          Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
+      if (user != null) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('pstc_company_profile')
+              .doc('bank_details')
+              .set({
+            'bank_name': bankName,
+            'bank_account_holder': holderName,
+            'bank_account_number': accNumber,
+            'bank_ifsc': ifsc,
+            'bank_branch': branch,
+            'bank_upi': upi,
+            'updated_at': DateTime.now().toIso8601String(),
+            'updated_by': user.email ?? user.phoneNumber ?? user.uid,
+          }, SetOptions(merge: true));
+          await prefs.setBool('bank_details_dirty', false);
+          cloudSynced = true;
+        } catch (cloudError) {
+          debugPrint('Firestore company profile sync error: $cloudError');
+        }
       }
 
       if (!mounted) return;
@@ -261,23 +266,28 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       await prefs.remove('bank_upi');
       await prefs.remove('upi_id');
 
-      try {
-        final user = FirebaseAuth.instance.currentUser;
-        await FirebaseFirestore.instance
-            .collection('pstc_company_profile')
-            .doc('bank_details')
-            .set({
-          'bank_name': '',
-          'bank_account_holder': '',
-          'bank_account_number': '',
-          'bank_ifsc': '',
-          'bank_branch': '',
-          'bank_upi': '',
-          'updated_at': DateTime.now().toIso8601String(),
-          'updated_by': user?.email ?? user?.phoneNumber ?? user?.uid ?? 'staff',
-        }, SetOptions(merge: true));
-      } catch (cloudError) {
-        debugPrint('Firestore clear bank details error: $cloudError');
+      await prefs.setBool('bank_details_dirty', true);
+      final user =
+          Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
+      if (user != null) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('pstc_company_profile')
+              .doc('bank_details')
+              .set({
+            'bank_name': '',
+            'bank_account_holder': '',
+            'bank_account_number': '',
+            'bank_ifsc': '',
+            'bank_branch': '',
+            'bank_upi': '',
+            'updated_at': DateTime.now().toIso8601String(),
+            'updated_by': user.email ?? user.phoneNumber ?? user.uid,
+          }, SetOptions(merge: true));
+          await prefs.setBool('bank_details_dirty', false);
+        } catch (cloudError) {
+          debugPrint('Firestore clear bank details error: $cloudError');
+        }
       }
 
       _bankNameController.clear();

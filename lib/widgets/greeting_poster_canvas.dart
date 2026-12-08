@@ -34,7 +34,29 @@ class _FrameThemeSpec {
     this.circularLogo = false,
   });
 
-  static _FrameThemeSpec resolve(PosterFrameStyle style) {
+  static _FrameThemeSpec resolve(
+    PosterFrameStyle style, {
+    Color? accentOverride,
+  }) {
+    final base = _resolveBase(style);
+    if (accentOverride == null) return base;
+    return _FrameThemeSpec(
+      surfaceBg: base.surfaceBg,
+      secondaryBg: base.secondaryBg,
+      titleColor: base.titleColor,
+      accentColor: accentOverride,
+      bodyColor: base.bodyColor,
+      mutedColor: base.mutedColor,
+      borderColor: accentOverride,
+      isLightSurface: base.isLightSurface,
+      hasTopHeaderStrip: base.hasTopHeaderStrip,
+      hasOrnateInnerBorder: base.hasOrnateInnerBorder,
+      hasCertifiedSeal: base.hasCertifiedSeal,
+      circularLogo: base.circularLogo,
+    );
+  }
+
+  static _FrameThemeSpec _resolveBase(PosterFrameStyle style) {
     switch (style) {
       case PosterFrameStyle.modernMinimalist:
         return const _FrameThemeSpec(
@@ -164,8 +186,11 @@ class GreetingPosterCanvas extends StatelessWidget {
   final double width;
   final double fontScale;
   final GreetingLanguage language;
+  final Color? accentColorOverride;
 
   static const String logoAsset = 'assets/images/ps_tax_consultancy_logo.png';
+  static const String wreathLeftAsset = 'assets/images/posters/golden_wreath_left.png';
+  static const String wreathRightAsset = 'assets/images/posters/golden_wreath_right.png';
 
   const GreetingPosterCanvas({
     super.key,
@@ -193,6 +218,7 @@ class GreetingPosterCanvas extends StatelessWidget {
     this.width = 360,
     this.fontScale = 1.0,
     this.language = GreetingLanguage.english,
+    this.accentColorOverride,
   });
 
   String _formatPosterDate(DateTime d) {
@@ -273,9 +299,24 @@ class GreetingPosterCanvas extends StatelessWidget {
     );
   }
 
+  Widget _buildLogoImage(Color fallbackColor, double fallbackSize) {
+    return Image.asset(
+      logoAsset,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => Icon(
+        Icons.account_balance_rounded,
+        size: fallbackSize,
+        color: fallbackColor,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final spec = _FrameThemeSpec.resolve(frameStyle);
+    final spec = _FrameThemeSpec.resolve(
+      frameStyle,
+      accentOverride: accentColorOverride,
+    );
 
     Widget content;
     switch (layoutMode) {
@@ -321,7 +362,7 @@ class GreetingPosterCanvas extends StatelessWidget {
               constraints: BoxConstraints(minHeight: _canvasMinHeight),
               child: content,
             ),
-            if (spec.hasOrnateInnerBorder)
+            if (spec.hasOrnateInnerBorder) ...[
               Positioned.fill(
                 child: IgnorePointer(
                   child: Container(
@@ -336,6 +377,37 @@ class GreetingPosterCanvas extends StatelessWidget {
                   ),
                 ),
               ),
+              Positioned(
+                top: 10,
+                left: 10,
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: 0.78,
+                    child: Image.asset(
+                      wreathLeftAsset,
+                      width: 30,
+                      height: 30,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: 0.78,
+                    child: Image.asset(
+                      wreathRightAsset,
+                      width: 30,
+                      height: 30,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -450,11 +522,13 @@ class GreetingPosterCanvas extends StatelessWidget {
     final cardSurface = spec.isLightSurface
         ? Colors.white.withValues(alpha: 0.92)
         : spec.surfaceBg.withValues(alpha: 0.89);
-    final topGap = aspectMode == PosterAspectMode.square1x1
-        ? 44.0
-        : aspectMode == PosterAspectMode.portrait4x5
-            ? 96.0
-            : 170.0;
+    final topGap = !showTextOverlay
+        ? 16.0
+        : (aspectMode == PosterAspectMode.square1x1
+            ? 44.0
+            : aspectMode == PosterAspectMode.portrait4x5
+                ? 96.0
+                : 170.0);
 
     return Stack(
       children: [
@@ -565,11 +639,13 @@ class GreetingPosterCanvas extends StatelessWidget {
                   child: _buildBadgeRow(spec),
                 ),
               SizedBox(
-                height: aspectMode == PosterAspectMode.square1x1
-                    ? 48
-                    : aspectMode == PosterAspectMode.portrait4x5
-                        ? 105
-                        : 185,
+                height: !showTextOverlay
+                    ? 16
+                    : (aspectMode == PosterAspectMode.square1x1
+                        ? 48
+                        : aspectMode == PosterAspectMode.portrait4x5
+                            ? 105
+                            : 185),
               ),
               Column(
                 mainAxisSize: MainAxisSize.min,
@@ -613,7 +689,7 @@ class GreetingPosterCanvas extends StatelessWidget {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(5),
               ),
-              child: Image.asset(logoAsset, fit: BoxFit.contain),
+              child: _buildLogoImage(spec.accentColor, 14),
             ),
             const SizedBox(width: 8),
           ],
@@ -801,7 +877,7 @@ class GreetingPosterCanvas extends StatelessWidget {
           Text(
             message.trim(),
             textAlign: TextAlign.center,
-            maxLines: 3,
+            maxLines: 4,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: msgColor,
@@ -913,8 +989,14 @@ class GreetingPosterCanvas extends StatelessWidget {
         ),
         border: Border(
           top: BorderSide(
-            color: spec.borderColor.withValues(alpha: 0.85),
-            width: 1.2,
+            color: (frameStyle == PosterFrameStyle.adBanaoWave ||
+                    frameStyle == PosterFrameStyle.dualToneCrimson)
+                ? spec.accentColor
+                : spec.borderColor.withValues(alpha: 0.85),
+            width: (frameStyle == PosterFrameStyle.adBanaoWave ||
+                    frameStyle == PosterFrameStyle.dualToneCrimson)
+                ? 2.4
+                : 1.2,
           ),
         ),
       ),
@@ -938,10 +1020,10 @@ class GreetingPosterCanvas extends StatelessWidget {
                 ),
               ),
               child: spec.circularLogo
-                  ? ClipOval(child: Image.asset(logoAsset, fit: BoxFit.contain))
+                  ? ClipOval(child: _buildLogoImage(spec.accentColor, 18))
                   : ClipRRect(
                       borderRadius: BorderRadius.circular(5),
-                      child: Image.asset(logoAsset, fit: BoxFit.contain),
+                      child: _buildLogoImage(spec.accentColor, 18),
                     ),
             ),
             const SizedBox(width: 9),

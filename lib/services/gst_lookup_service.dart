@@ -194,10 +194,15 @@ class GstLookupService {
     return (id != null && id.trim().isNotEmpty) ? id.trim() : null;
   }
 
-  /// Saves Client ID (for Masters India).
+  /// Saves Client ID (for Masters India). Clears if empty.
   static Future<void> saveClientId(String clientId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(prefClientId, clientId.trim());
+    final trimmed = clientId.trim();
+    if (trimmed.isEmpty) {
+      await prefs.remove(prefClientId);
+    } else {
+      await prefs.setString(prefClientId, trimmed);
+    }
   }
 
   /// Formats nested address structure into a readable multi-line address string.
@@ -278,24 +283,34 @@ class GstLookupService {
       );
     }
 
-    String provider = overrideProvider ?? await getSavedProvider();
+    final prefs = await SharedPreferences.getInstance();
+    final savedProvider = prefs.getString(prefApiProvider)?.trim();
+    final hasExplicitOverride =
+        overrideProvider != null && overrideProvider.trim().isNotEmpty;
+    final hasSavedProvider = savedProvider != null && savedProvider.isNotEmpty;
+
+    String provider = hasExplicitOverride
+        ? overrideProvider.trim()
+        : (hasSavedProvider ? savedProvider : providerGstinApi);
     final clientId = (overrideClientId ?? await getSavedClientId())?.trim() ?? '';
 
-    // Smart auto-detection of key type:
-    // If key starts with gak_, it's from gstinapi.in
-    if (apiKey.startsWith('gak_')) {
-      provider = providerGstinApi;
-    } else if (apiKey.startsWith('eyJ') || clientId.isNotEmpty) {
-      provider = providerMastersIndia;
+    // Smart auto-detection only when neither an explicit override nor a saved provider is set
+    if (!hasExplicitOverride && !hasSavedProvider) {
+      if (apiKey.startsWith('gak_')) {
+        provider = providerGstinApi;
+      } else if (apiKey.startsWith('eyJ') || clientId.isNotEmpty) {
+        provider = providerMastersIndia;
+      }
     }
 
     try {
       Uri url;
       Map<String, String> headers;
+      final encodedClean = Uri.encodeComponent(clean);
 
       switch (provider) {
         case providerMastersIndia:
-          url = Uri.parse('https://commonapi.mastersindia.co/commonapis/searchgstin?gstin=$clean');
+          url = Uri.parse('https://commonapi.mastersindia.co/commonapis/searchgstin?gstin=$encodedClean');
           headers = {
             'Authorization': apiKey.startsWith('Bearer ') ? apiKey : 'Bearer $apiKey',
             if (clientId.isNotEmpty) 'client_id': clientId,
@@ -304,13 +319,15 @@ class GstLookupService {
           break;
 
         case providerGstinCheck:
-          url = Uri.parse('https://sheet.gstincheck.co.in/check/$apiKey/$clean');
+          url = Uri.parse(
+            'https://sheet.gstincheck.co.in/check/${Uri.encodeComponent(apiKey)}/$encodedClean',
+          );
           headers = {'Accept': 'application/json'};
           break;
 
         case providerGstinApi:
         default:
-          url = Uri.parse('https://www.gstinapi.in/v1/gstin/$clean');
+          url = Uri.parse('https://www.gstinapi.in/v1/gstin/$encodedClean');
           headers = {
             'x-api-key': apiKey,
             'Accept': 'application/json',
@@ -325,7 +342,7 @@ class GstLookupService {
       // If www subdomain returned non-200, try direct api subdomain as fallback
       if (response.statusCode != 200 && provider == providerGstinApi) {
         try {
-          final altUrl = Uri.parse('https://api.gstinapi.in/v1/gstin/$clean');
+          final altUrl = Uri.parse('https://api.gstinapi.in/v1/gstin/$encodedClean');
           final altResp = await http.get(altUrl, headers: headers).timeout(
             const Duration(seconds: 8),
           );
@@ -336,7 +353,20 @@ class GstLookupService {
       }
 
       if (response.statusCode == 200) {
-        final body = jsonDecode(response.body);
+        final dynamic body;
+        try {
+          body = jsonDecode(response.body);
+        } on FormatException {
+          return GstDetails(
+            gstin: clean,
+            pan: offline.pan,
+            state: offline.state,
+            stateCode: offline.stateCode,
+            constitution: offline.constitution,
+            isOnlineVerified: false,
+            message: '[$provider] Unexpected response format.',
+          );
+        }
 
         if (body is Map<String, dynamic>) {
           final flag = body['flag'] == true ||
@@ -434,7 +464,7 @@ class GstLookupService {
 
       if (response.statusCode == 402) {
         errorMsg =
-            'API Credits exhausted (HTTP 402: Payment Required / Insufficient credits in gstinapi.in). Please check credits in your gstinapi.in account or tap "Apply Offline" below.';
+            'API Credits exhausted (HTTP 402: Payment Required / Insufficient credits in $provider). Please check credits in your $provider account or tap "Use Offline PAN" below.';
       } else if (response.statusCode == 401 || response.statusCode == 403) {
         errorMsg =
             'Invalid API Key for $provider. Please enter a valid API key.';

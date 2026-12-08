@@ -182,9 +182,24 @@ class PosterAssets {
       'assets/images/posters/poster_festival_mandala.jpg';
   static const String taxAdvisoryModern =
       'assets/images/posters/poster_tax_advisory_modern.jpg';
+  static const String businessOpening =
+      'assets/images/posters/poster_business_opening.jpg';
+  static const String weddingWishes =
+      'assets/images/posters/poster_wedding_wishes.jpg';
+  static const String housewarming =
+      'assets/images/posters/poster_housewarming.jpg';
+  static const String financialYear =
+      'assets/images/posters/poster_financial_year.jpg';
+  static const String goodMorning =
+      'assets/images/posters/poster_good_morning.jpg';
 
   static const List<Map<String, String>> gallery = [
     {'label': 'Auto Theme', 'asset': ''},
+    {'label': 'Business Opening Ribbon', 'asset': businessOpening},
+    {'label': 'Wedding Garlands & Gold', 'asset': weddingWishes},
+    {'label': 'Housewarming Toran', 'asset': housewarming},
+    {'label': 'Financial Year Growth', 'asset': financialYear},
+    {'label': 'Good Morning Sunrise', 'asset': goodMorning},
     {'label': 'Festive Mandala Gold', 'asset': festivalMandala},
     {'label': 'Executive Tax Desk', 'asset': taxAdvisoryModern},
     {'label': 'Wildlife & Nature', 'asset': wildlifeNature},

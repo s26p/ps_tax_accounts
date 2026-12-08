@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../services/invoice_pdf_service.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class PdfInvoiceDesignSettingsScreen extends StatefulWidget {
@@ -24,6 +27,11 @@ class _PdfInvoiceDesignSettingsScreenState
   bool showBankDetails = true;
   bool showSignature = true;
   bool showFooter = true;
+
+  InvoicePdfTheme selectedTheme = InvoicePdfTheme.classic;
+  int selectedAccentArgb = 0xFFB91C1C;
+  bool defaultThermal58mm = false;
+  bool isPreviewing = false;
 
   String footerText =
       'Thank you for your business.';
@@ -59,6 +67,14 @@ class _PdfInvoiceDesignSettingsScreenState
       );
 
       setState(() {
+        selectedTheme = InvoicePdfTheme.fromId(
+          preferences.getString(InvoicePdfService.prefThemeKey),
+        );
+        selectedAccentArgb =
+            preferences.getInt(InvoicePdfService.prefAccentKey) ?? 0xFFB91C1C;
+        defaultThermal58mm =
+            preferences.getBool(InvoicePdfService.prefThermal58Key) ?? false;
+
         showLogo =
             preferences.getBool(
                   'invoice_pdf_show_logo',
@@ -124,6 +140,19 @@ class _PdfInvoiceDesignSettingsScreenState
     try {
       final preferences =
           await SharedPreferences.getInstance();
+
+      await preferences.setString(
+        InvoicePdfService.prefThemeKey,
+        selectedTheme.id,
+      );
+      await preferences.setInt(
+        InvoicePdfService.prefAccentKey,
+        selectedAccentArgb,
+      );
+      await preferences.setBool(
+        InvoicePdfService.prefThermal58Key,
+        defaultThermal58mm,
+      );
 
       await preferences.setBool(
         'invoice_pdf_show_logo',
@@ -233,6 +262,19 @@ class _PdfInvoiceDesignSettingsScreenState
       final preferences =
           await SharedPreferences.getInstance();
 
+      await preferences.setString(
+        InvoicePdfService.prefThemeKey,
+        InvoicePdfTheme.classic.id,
+      );
+      await preferences.setInt(
+        InvoicePdfService.prefAccentKey,
+        0xFFB91C1C,
+      );
+      await preferences.setBool(
+        InvoicePdfService.prefThermal58Key,
+        false,
+      );
+
       await preferences.setBool(
         'invoice_pdf_show_logo',
         true,
@@ -271,6 +313,9 @@ class _PdfInvoiceDesignSettingsScreenState
       if (!mounted) return;
 
       setState(() {
+        selectedTheme = InvoicePdfTheme.classic;
+        selectedAccentArgb = 0xFFB91C1C;
+        defaultThermal58mm = false;
         showLogo = true;
         showBusinessDetails = true;
         showGstDetails = true;
@@ -302,6 +347,479 @@ class _PdfInvoiceDesignSettingsScreenState
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _previewSamplePdf({bool thermal = false}) async {
+    if (isPreviewing) return;
+    setState(() => isPreviewing = true);
+    try {
+      final footerText = footerController.text.trim();
+
+      final sampleInvoice = <String, dynamic>{
+        'invoice_number': 'PST-2026-0042',
+        'invoice_date': DateTime.now().toIso8601String().split('T').first,
+        'due_date': DateTime.now()
+            .add(const Duration(days: 15))
+            .toIso8601String()
+            .split('T')
+            .first,
+        'doc_type': 'INVOICE',
+        'gst_type': 'LOCAL',
+        'gst_percent': 18.0,
+        'subtotal': 10000.0,
+        'cgst': 900.0,
+        'sgst': 900.0,
+        'igst': 0.0,
+        'total': 11800.0,
+        'paid_amount': 0.0,
+        'payment_status': 'PENDING',
+        'items': [
+          {
+            'service': 'GST Monthly Return Filing (GSTR-1 & 3B)',
+            'description': 'Monthly reconciliation, ITC match & return filing',
+            'sac_code': '998233',
+            'quantity': 1.0,
+            'unit': '1 Month',
+            'rate': 4500.0,
+            'subtotal': 4500.0,
+          },
+          {
+            'service': 'Accounting & TDS Advisory Retainer',
+            'description': 'Tally bookkeeping, 26AS review & quarterly 24Q/26Q',
+            'sac_code': '998222',
+            'quantity': 1.0,
+            'unit': '1 Service',
+            'rate': 5500.0,
+            'subtotal': 5500.0,
+          },
+        ],
+      };
+
+      final sampleCustomer = <String, dynamic>{
+        'business_name': 'Sri Murugan Agro Traders Pvt Ltd',
+        'name': 'Karthikeyan S',
+        'address': '42 Anna Salai, Ariyalur, Tamil Nadu - 621704',
+        'mobile': '9876543210',
+        'email': 'accounts@muruganagro.in',
+        'gstin': '33AABCU9603R1ZM',
+      };
+
+      final bytes = thermal
+          ? await InvoicePdfService.createThermalReceiptPdf(
+              sampleInvoice,
+              sampleCustomer,
+              width58mm: defaultThermal58mm,
+              showGstDetailsOverride: showGstDetails,
+              showFooterOverride: showFooter,
+              customFooterOverride: footerText,
+            )
+          : await InvoicePdfService.createPdf(
+              sampleInvoice,
+              sampleCustomer,
+              themeOverride: selectedTheme,
+              accentColorOverride: selectedAccentArgb,
+              showLogoOverride: showLogo,
+              showBusinessDetailsOverride: showBusinessDetails,
+              showGstDetailsOverride: showGstDetails,
+              showBankDetailsOverride: showBankDetails,
+              showSignatureOverride: showSignature,
+              showFooterOverride: showFooter,
+              customFooterOverride: footerText,
+            );
+
+      await Printing.layoutPdf(
+        onLayout: (_) async => bytes,
+        name: thermal
+            ? 'Sample_POS_${defaultThermal58mm ? '58mm' : '80mm'}'
+            : 'Sample_${selectedTheme.id}_Invoice',
+      );
+    } catch (e) {
+      _showMessage('Preview failed: $e');
+    } finally {
+      if (mounted) setState(() => isPreviewing = false);
+    }
+  }
+
+  Widget _themeSelectorSection() {
+    final accent = Color(selectedAccentArgb);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'INVOICE PDF THEMES (4 STYLES)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.black54,
+                  letterSpacing: 0.5,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  selectedTheme.label,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: InvoicePdfTheme.values.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              childAspectRatio: 1.08,
+            ),
+            itemBuilder: (_, idx) {
+              final theme = InvoicePdfTheme.values[idx];
+              final isSelected = theme == selectedTheme;
+              return InkWell(
+                onTap: () => setState(() => selectedTheme = theme),
+                borderRadius: BorderRadius.circular(14),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? accent.withValues(alpha: 0.06)
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected ? accent : Colors.grey.shade300,
+                      width: isSelected ? 1.8 : 1.0,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _themeWireframe(theme, accent),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              theme.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: isSelected ? accent : darkBlack,
+                              ),
+                            ),
+                          ),
+                          if (isSelected)
+                            Icon(Icons.check_circle_rounded,
+                                size: 16, color: accent),
+                        ],
+                      ),
+                      Text(
+                        theme.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'ACCENT COLOR PICKER',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+              color: Colors.black54,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: InvoicePdfService.accentPresets.map((preset) {
+              final color = Color(preset.argb);
+              final isSel = selectedAccentArgb == preset.argb;
+              return Tooltip(
+                message: preset.name,
+                child: InkWell(
+                  onTap: () => setState(() => selectedAccentArgb = preset.argb),
+                  borderRadius: BorderRadius.circular(999),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isSel ? darkBlack : Colors.white,
+                        width: isSel ? 2.5 : 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.35),
+                          blurRadius: isSel ? 8 : 3,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: isSel
+                        ? const Icon(Icons.check_rounded,
+                            color: Colors.white, size: 18)
+                        : null,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'DEFAULT THERMAL POS RECEIPT WIDTH',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+              color: Colors.black54,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  label: const SizedBox(
+                    width: double.infinity,
+                    child: Text('80mm Standard POS', textAlign: TextAlign.center),
+                  ),
+                  selected: !defaultThermal58mm,
+                  selectedColor: accent.withValues(alpha: 0.14),
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: !defaultThermal58mm ? accent : darkBlack,
+                  ),
+                  onSelected: (_) => setState(() => defaultThermal58mm = false),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  label: const SizedBox(
+                    width: double.infinity,
+                    child: Text('58mm Mini POS', textAlign: TextAlign.center),
+                  ),
+                  selected: defaultThermal58mm,
+                  selectedColor: accent.withValues(alpha: 0.14),
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: defaultThermal58mm ? accent : darkBlack,
+                  ),
+                  onSelected: (_) => setState(() => defaultThermal58mm = true),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: isPreviewing
+                      ? null
+                      : () => _previewSamplePdf(thermal: false),
+                  icon: const Icon(Icons.visibility_rounded, size: 17),
+                  label: const Text(
+                    'Preview A4',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: accent,
+                    side: BorderSide(color: accent),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: isPreviewing
+                      ? null
+                      : () => _previewSamplePdf(thermal: true),
+                  icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                  label: Text(
+                    'Preview ${defaultThermal58mm ? '58mm' : '80mm'}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: darkBlack,
+                    side: BorderSide(color: Colors.grey.shade400),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _themeWireframe(InvoicePdfTheme theme, Color accent) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: theme == InvoicePdfTheme.gstCompact
+              ? accent.withValues(alpha: 0.7)
+              : Colors.grey.shade300,
+          width: theme == InvoicePdfTheme.gstCompact ? 1.3 : 0.8,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (theme == InvoicePdfTheme.classic) ...[
+            Row(
+              children: [
+                Expanded(child: Container(height: 4, color: darkBlack)),
+                Container(width: 24, height: 4, color: accent),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(width: 42, height: 6, color: darkBlack),
+                Container(width: 26, height: 6, color: accent),
+              ],
+            ),
+          ] else if (theme == InvoicePdfTheme.modern) ...[
+            Container(
+              height: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: accent,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(width: 38, height: 5, color: Colors.white),
+                  Container(
+                    width: 20,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (theme == InvoicePdfTheme.minimal) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(width: 40, height: 5, color: darkBlack),
+                Container(width: 26, height: 5, color: accent),
+              ],
+            ),
+            const SizedBox(height: 3),
+            Container(height: 1.5, color: accent),
+          ] else ...[
+            Container(
+              height: 10,
+              color: accent.withValues(alpha: 0.18),
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.only(left: 4),
+              child: Container(width: 34, height: 4, color: accent),
+            ),
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(height: 8, color: Colors.grey.shade200),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: Container(height: 8, color: Colors.grey.shade200),
+                ),
+              ],
+            ),
+          ],
+          const Spacer(),
+          Container(
+            height: 8,
+            color: theme == InvoicePdfTheme.minimal
+                ? accent.withValues(alpha: 0.14)
+                : (theme == InvoicePdfTheme.classic ? darkBlack : accent),
+          ),
+          const SizedBox(height: 3),
+          Container(height: 4, color: Colors.grey.shade200),
+          const SizedBox(height: 2),
+          Container(height: 4, color: Colors.grey.shade100),
+          const Spacer(),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              width: 34,
+              height: 6,
+              decoration: BoxDecoration(
+                color: theme == InvoicePdfTheme.classic ? darkBlack : accent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -532,6 +1050,8 @@ class _PdfInvoiceDesignSettingsScreenState
                         ],
                       ),
                     ),
+                    const SizedBox(height: 20),
+                    _themeSelectorSection(),
                     const SizedBox(height: 20),
                     const Align(
                       alignment:

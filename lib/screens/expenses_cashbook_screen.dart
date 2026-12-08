@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/csv_export_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
@@ -167,12 +168,18 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
     );
 
     String category =
-        (existing?['category'] ?? _expenseCategories.first).toString();
-    if (!_expenseCategories.contains(category)) {
-      category = _expenseCategories.first;
-    }
-    String mode = (existing?['payment_mode'] ?? 'Cash').toString();
-    if (!_paymentModes.contains(mode)) mode = 'Cash';
+        (existing?['category'] ?? _expenseCategories.first).toString().trim();
+    if (category.isEmpty) category = _expenseCategories.first;
+    final categoryOptions = <String>[
+      ..._expenseCategories,
+      if (!_expenseCategories.contains(category)) category,
+    ];
+    String mode = (existing?['payment_mode'] ?? 'Cash').toString().trim();
+    if (mode.isEmpty) mode = 'Cash';
+    final modeOptions = <String>[
+      ..._paymentModes,
+      if (!_paymentModes.contains(mode)) mode,
+    ];
     DateTime expenseDate = FinancialYear.parseDate(existing?['expense_date']) ??
         DateTime.now();
     String? modalError;
@@ -252,7 +259,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                     DropdownButtonFormField<String>(
                       initialValue: category,
                       decoration: const InputDecoration(labelText: 'Category'),
-                      items: _expenseCategories
+                      items: categoryOptions
                           .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                           .toList(),
                       onChanged: (v) {
@@ -295,7 +302,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                             initialValue: mode,
                             decoration:
                                 const InputDecoration(labelText: 'Payment Mode'),
-                            items: _paymentModes
+                            items: modeOptions
                                 .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                                 .toList(),
                             onChanged: (v) {
@@ -422,10 +429,11 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                                   } else {
                                     final id =
                                         (existing['id'] as num?)?.toInt() ?? 0;
-                                    if (id > 0) {
-                                      await DatabaseHelper.instance
-                                          .updateExpense(id, payload);
+                                    if (id <= 0) {
+                                      throw StateError('Invalid expense ID.');
                                     }
+                                    await DatabaseHelper.instance
+                                        .updateExpense(id, payload);
                                   }
                                   FirestoreSyncService.instance
                                       .triggerBackgroundSync();
@@ -482,15 +490,28 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         ],
       ),
     );
-    if (ok == true) {
+    if (ok != true || !mounted) return;
+    try {
       await DatabaseHelper.instance.deleteExpense(id);
+      FirestoreSyncService.instance.triggerBackgroundSync();
       await _loadData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to delete expense: $e')),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final netCash = _totalIn - _totalOut;
+    final bool useModeTotals = _activeTab == 0;
+    final double heroIn = useModeTotals ? _totalIn : _fyTotalIn;
+    final double heroOut = useModeTotals ? _totalOut : _fyTotalOut;
+    final double netCash = heroIn - heroOut;
+    final String heroPeriodBadge = (useModeTotals && _modeFilter != 'All')
+        ? '$_selectedFy • $_modeFilter'
+        : _selectedFy;
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -536,6 +557,31 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                   ),
                 )
                 .toList(),
+          ),
+          IconButton(
+            tooltip: 'Export CSV (Cashbook / Expenses)',
+            icon: const Icon(Icons.download_rounded),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              final isExpTab = _activeTab == 1;
+              final content = isExpTab
+                  ? CsvExportService.buildExpensesCsv(_expenses)
+                  : CsvExportService.buildCashbookCsv(_cashbookEntries);
+              final prefix = isExpTab ? 'PSTC_Expenses' : 'PSTC_Cashbook';
+              try {
+                await CsvExportService.saveOrShareCsv(
+                  context: context,
+                  fileName:
+                      '${prefix}_${DateTime.now().toIso8601String().split('T').first}.csv',
+                  csvContent: content,
+                );
+              } catch (e) {
+                if (!mounted) return;
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Export failed: $e')),
+                );
+              }
+            },
           ),
           IconButton(
             tooltip: 'Refresh',
@@ -584,7 +630,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'NET CASH FLOW ($_selectedFy)',
+                        'NET CASH FLOW ($heroPeriodBadge)',
                         style: const TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
@@ -627,7 +673,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                       Expanded(
                         child: _summaryPill(
                           'MONEY IN (RECEIPTS)',
-                          _rs(_totalIn),
+                          _rs(heroIn),
                           AppColors.emeraldBright,
                           Icons.arrow_downward_rounded,
                         ),
@@ -636,7 +682,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                       Expanded(
                         child: _summaryPill(
                           'EXPENSES OUT',
-                          _rs(_totalOut),
+                          _rs(heroOut),
                           AppColors.crimsonBright,
                           Icons.arrow_upward_rounded,
                         ),

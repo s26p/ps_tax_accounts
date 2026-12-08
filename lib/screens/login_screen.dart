@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../widgets/app_lock_gate.dart';
@@ -66,6 +67,13 @@ class _LoginScreenState extends State<LoginScreen> {
   // ------------------------------------------------------------
 
   Future<void> _login() async {
+    if (!widget.isFirebaseAvailable || Firebase.apps.isEmpty) {
+      _showMessage(
+        'Cloud login is unavailable offline. Tap "Continue to Local Accounts (Offline)".',
+      );
+      return;
+    }
+
     final email = emailController.text.trim();
     final password = passwordController.text;
 
@@ -158,6 +166,13 @@ class _LoginScreenState extends State<LoginScreen> {
   // ------------------------------------------------------------
 
   Future<void> _resetPassword() async {
+    if (!widget.isFirebaseAvailable || Firebase.apps.isEmpty) {
+      _showMessage(
+        'Password reset requires an active Cloud connection.',
+      );
+      return;
+    }
+
     final email = emailController.text.trim();
 
     if (email.isEmpty) {
@@ -635,20 +650,23 @@ class _LoginScreenState extends State<LoginScreen> {
                         width: double.infinity,
                         height: 48,
                         child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final prefs = await SharedPreferences.getInstance();
-                            await prefs.setBool('is_offline_mode', true);
-                            await prefs.setBool('is_logged_in', true);
-                            if (!context.mounted) return;
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const AppLockGate(
-                                  child: MainShellScreen(),
-                                ),
-                              ),
-                            );
-                          },
+                          onPressed: isLoading
+                              ? null
+                              : () async {
+                                  final prefs =
+                                      await SharedPreferences.getInstance();
+                                  await prefs.setBool('is_offline_mode', true);
+                                  await prefs.setBool('is_logged_in', true);
+                                  if (!context.mounted) return;
+                                  Navigator.pushReplacement(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const AppLockGate(
+                                        child: MainShellScreen(),
+                                      ),
+                                    ),
+                                  );
+                                },
                           icon: const Icon(Icons.storage_rounded, size: 18),
                           label: const Text(
                             'Continue to Local Accounts (Offline)',

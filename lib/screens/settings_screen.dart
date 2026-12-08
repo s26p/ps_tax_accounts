@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_settings_screen.dart';
@@ -155,6 +156,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context,
       MaterialPageRoute(builder: (_) => const BackupRestoreScreen()),
     );
+    if (!mounted) return;
+    await _loadBusinessDetails();
   }
 
   Future<void> _openDataManagement() async {
@@ -218,16 +221,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FirestoreSyncService.instance.cancelListeners();
       } catch (_) {}
 
-      await FirebaseAuth.instance.signOut();
+      final firebaseReady = Firebase.apps.isNotEmpty;
+      if (firebaseReady) {
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+      }
 
       final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool('is_offline_mode', false);
       await preferences.setBool('is_logged_in', false);
 
       if (!mounted) return;
 
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        MaterialPageRoute(
+          builder: (_) => LoginScreen(isFirebaseAvailable: firebaseReady),
+        ),
         (route) => false,
       );
     } catch (error) {
@@ -382,8 +393,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ValueListenableBuilder<SyncState>(
                       valueListenable: FirestoreSyncService.instance.stateNotifier,
                       builder: (context, syncState, _) {
-                        final isSyncing = syncState == SyncState.syncing;
-                        final isError = syncState == SyncState.error;
+                        final hasCloudUser = Firebase.apps.isNotEmpty &&
+                            FirebaseAuth.instance.currentUser != null;
+                        final isSyncing =
+                            hasCloudUser && syncState == SyncState.syncing;
+                        final isError =
+                            hasCloudUser && syncState == SyncState.error;
+                        final Color borderColor;
+                        final Color dotColor;
+                        final String statusLabel;
+                        if (!hasCloudUser) {
+                          borderColor = Colors.amber.withValues(alpha: 0.45);
+                          dotColor = Colors.amberAccent;
+                          statusLabel = 'Offline / Local Only';
+                        } else if (isSyncing) {
+                          borderColor = Colors.blueAccent.withValues(alpha: 0.5);
+                          dotColor = Colors.blueAccent;
+                          statusLabel = 'Syncing...';
+                        } else if (isError) {
+                          borderColor = Colors.orange.withValues(alpha: 0.4);
+                          dotColor = Colors.orangeAccent;
+                          statusLabel = 'Cloud Offline';
+                        } else {
+                          borderColor = Colors.green.withValues(alpha: 0.4);
+                          dotColor = const Color(0xFF10B981);
+                          statusLabel = 'Cloud Online';
+                        }
                         return Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 9,
@@ -392,11 +427,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: isError
-                                  ? Colors.orange.withValues(alpha: 0.4)
-                                  : Colors.green.withValues(alpha: 0.4),
-                            ),
+                            border: Border.all(color: borderColor),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -406,16 +437,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 height: 7,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: isSyncing
-                                      ? Colors.blueAccent
-                                      : (isError ? Colors.orangeAccent : const Color(0xFF10B981)),
+                                  color: dotColor,
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                isSyncing
-                                    ? 'Syncing...'
-                                    : (isError ? 'Cloud Offline' : 'Cloud Online'),
+                                statusLabel,
                                 style: const TextStyle(
                                   color: Colors.white70,
                                   fontSize: 10.5,
@@ -523,9 +550,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (email.isNotEmpty)
                       _profileMetaChip(Icons.mail_outline_rounded, email),
                     if (gstin.isNotEmpty)
-                      _profileMetaChip(Icons.verified_user_outlined, 'GSTIN: $gstin')
-                    else
-                      _profileMetaChip(Icons.security_rounded, 'PAN & GST Registered'),
+                      _profileMetaChip(Icons.verified_user_outlined, 'GSTIN: $gstin'),
+                    if (pan.isNotEmpty)
+                      _profileMetaChip(Icons.badge_outlined, 'PAN: $pan'),
                   ],
                 ),
 

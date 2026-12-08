@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -6,6 +7,7 @@ import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
+import 'invoice_details_screen.dart';
 import 'item_catalog_screen.dart';
 
 class CreateInvoiceScreen extends StatefulWidget {
@@ -64,6 +66,7 @@ class _CreateInvoiceScreenState
   String docType = 'INVOICE'; // INVOICE | QUOTATION | PROFORMA
   bool discountIsPercent = true;
   bool autoRoundOff = false;
+  bool taxInclusive = false;
   bool markPaidFull = false;
   String instantPaymentMode = 'UPI';
   bool isLoadingNextNumber = false;
@@ -110,7 +113,8 @@ class _CreateInvoiceScreenState
   void initState() {
     super.initState();
 
-    final currentUser = FirebaseAuth.instance.currentUser;
+    final currentUser =
+        Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
     final staffName = widget.invoice?['prepared_by']?.toString() ??
         (currentUser?.displayName != null &&
                 currentUser!.displayName!.isNotEmpty
@@ -243,6 +247,7 @@ class _CreateInvoiceScreenState
     try {
       final prefs =
           await SharedPreferences.getInstance();
+      if (!mounted) return;
 
       // -------------------------------------------------
       // READ DEFAULT GST %
@@ -356,13 +361,12 @@ class _CreateInvoiceScreenState
       // SAFE FALLBACK
       // -------------------------------------------------
 
+      if (!mounted) return;
       defaultGst = 18;
       gstType = 'LOCAL';
       gstController.text = '18';
 
-      if (mounted) {
-        calculateTotal();
-      }
+      calculateTotal();
     }
   }
 
@@ -539,6 +543,7 @@ class _CreateInvoiceScreenState
         items = await DatabaseHelper.instance
             .getInvoiceItems(invoiceId);
       }
+      if (!mounted) return;
 
       // -------------------------------------------------
       // CLEAR CURRENT ITEMS
@@ -620,6 +625,9 @@ class _CreateInvoiceScreenState
     } catch (e) {
       if (!mounted) return;
 
+      if (serviceItems.isEmpty) {
+        addServiceItem();
+      }
       setState(() {
         isLoadingEdit = false;
       });
@@ -747,38 +755,37 @@ class _CreateInvoiceScreenState
   // =====================================================
 
   void calculateTotal() {
-    double calculatedSubtotal = 0;
+    double rawGrossSum = 0;
 
     for (final item in serviceItems) {
-      calculatedSubtotal += getServiceAmount(item);
+      rawGrossSum += getServiceAmount(item);
     }
-
-    final rawDisc = double.tryParse(discountController.text.trim()) ?? 0.0;
-    double calcDiscAmt = 0.0;
-    double calcDiscPct = 0.0;
-    if (rawDisc > 0 && calculatedSubtotal > 0) {
-      if (discountIsPercent) {
-        calcDiscPct = rawDisc.clamp(0.0, 100.0);
-        calcDiscAmt = calculatedSubtotal * calcDiscPct / 100.0;
-      } else {
-        calcDiscAmt = rawDisc.clamp(0.0, calculatedSubtotal);
-        calcDiscPct = 0.0;
-      }
-    }
-    final taxableBase =
-        (calculatedSubtotal - calcDiscAmt).clamp(0.0, double.infinity);
 
     final gstPercent =
         double.tryParse(gstController.text.trim()) ?? 0;
 
-    if (gstType == 'WITHOUT_GST') {
-      final rawTotal = taxableBase;
+    final rawDisc = double.tryParse(discountController.text.trim()) ?? 0.0;
+
+    if (gstType == 'WITHOUT_GST' || gstPercent <= 0) {
+      double calcDiscAmt = 0.0;
+      double calcDiscPct = 0.0;
+      if (rawDisc > 0 && rawGrossSum > 0) {
+        if (discountIsPercent) {
+          calcDiscPct = rawDisc.clamp(0.0, 100.0);
+          calcDiscAmt = rawGrossSum * calcDiscPct / 100.0;
+        } else {
+          calcDiscAmt = rawDisc.clamp(0.0, rawGrossSum);
+          calcDiscPct = 0.0;
+        }
+      }
+      final rawTotal =
+          (rawGrossSum - calcDiscAmt).clamp(0.0, double.infinity);
       final finalTotal = autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
       final rOff = finalTotal - rawTotal;
       if (!mounted) return;
 
       setState(() {
-        subtotal = calculatedSubtotal;
+        subtotal = rawGrossSum;
         discountAmount = calcDiscAmt;
         discountPercent = calcDiscPct;
         roundOffAmount = rOff;
@@ -794,7 +801,47 @@ class _CreateInvoiceScreenState
       return;
     }
 
-    final calculatedGst = taxableBase * gstPercent / 100.0;
+    double calculatedSubtotal;
+    double calcDiscAmt = 0.0;
+    double calcDiscPct = 0.0;
+    double taxableBase;
+    double calculatedGst;
+    double rawTotal;
+
+    if (taxInclusive) {
+      double netInclusive = rawGrossSum;
+      if (rawDisc > 0 && rawGrossSum > 0) {
+        if (discountIsPercent) {
+          calcDiscPct = rawDisc.clamp(0.0, 100.0);
+          netInclusive = rawGrossSum * (1.0 - calcDiscPct / 100.0);
+        } else {
+          final clampedDisc = rawDisc.clamp(0.0, rawGrossSum);
+          netInclusive = rawGrossSum - clampedDisc;
+          calcDiscPct = 0.0;
+        }
+      }
+      final divisor = 1.0 + (gstPercent / 100.0);
+      calculatedSubtotal = rawGrossSum / divisor;
+      taxableBase = netInclusive / divisor;
+      calcDiscAmt = (calculatedSubtotal - taxableBase).clamp(0.0, double.infinity);
+      calculatedGst = (netInclusive - taxableBase).clamp(0.0, double.infinity);
+      rawTotal = netInclusive;
+    } else {
+      calculatedSubtotal = rawGrossSum;
+      if (rawDisc > 0 && calculatedSubtotal > 0) {
+        if (discountIsPercent) {
+          calcDiscPct = rawDisc.clamp(0.0, 100.0);
+          calcDiscAmt = calculatedSubtotal * calcDiscPct / 100.0;
+        } else {
+          calcDiscAmt = rawDisc.clamp(0.0, calculatedSubtotal);
+          calcDiscPct = 0.0;
+        }
+      }
+      taxableBase =
+          (calculatedSubtotal - calcDiscAmt).clamp(0.0, double.infinity);
+      calculatedGst = taxableBase * gstPercent / 100.0;
+      rawTotal = taxableBase + calculatedGst;
+    }
 
     double calculatedCgst = 0;
     double calculatedSgst = 0;
@@ -807,7 +854,6 @@ class _CreateInvoiceScreenState
       calculatedIgst = calculatedGst;
     }
 
-    final rawTotal = taxableBase + calculatedGst;
     final finalTotal = autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
     final rOff = finalTotal - rawTotal;
 
@@ -865,8 +911,17 @@ class _CreateInvoiceScreenState
   // SAVE / UPDATE INVOICE
   // =====================================================
 
-  Future<void> saveInvoice() async {
+  Future<void> saveInvoice({bool openDetailsAfterSave = false}) async {
+    if (isSaving) return;
     FocusScope.of(context).unfocus();
+
+    if (serviceItems.isEmpty) {
+      showMessage(
+        'Please add at least one service item.',
+        Colors.red,
+      );
+      return;
+    }
 
     // -----------------------------------------------------
     // VALIDATE SERVICE ITEMS
@@ -944,10 +999,6 @@ class _CreateInvoiceScreenState
     // Calculate once before saving
     calculateTotal();
 
-    await Future.delayed(
-      const Duration(milliseconds: 50),
-    );
-
     if (!mounted) return;
 
     setState(() {
@@ -960,26 +1011,38 @@ class _CreateInvoiceScreenState
       // ---------------------------------------------------
 
       String invoiceNumber = invoiceNumberController.text.trim();
+      String? autoSeqNumber;
       if (invoiceNumber.isEmpty) {
-        invoiceNumber = docType == 'INVOICE'
-            ? await DatabaseHelper.instance.getNextInvoiceNumber()
-            : await DatabaseHelper.instance.peekNextVoucherNumber(docType);
+        if (isEditMode) {
+          showMessage(
+            'Document number cannot be empty while editing.',
+            Colors.red,
+          );
+          if (mounted) setState(() => isSaving = false);
+          return;
+        }
+        invoiceNumber =
+            await DatabaseHelper.instance.peekNextVoucherNumber(docType);
+        if (docType == 'INVOICE') {
+          autoSeqNumber = invoiceNumber;
+        }
       } else {
         final isDuplicate = await DatabaseHelper.instance.isInvoiceNumberExists(
           invoiceNumber,
           excludeInvoiceId:
               isEditMode ? (widget.invoice!['id'] as num).toInt() : null,
         );
+        if (!mounted) return;
         if (isDuplicate) {
           showMessage(
             'Document number "$invoiceNumber" already exists! Please use a unique number.',
             Colors.red,
           );
-          if (mounted) setState(() => isSaving = false);
+          setState(() => isSaving = false);
           return;
         }
         if (docType == 'INVOICE') {
-          await DatabaseHelper.instance.syncInvoiceSequence(invoiceNumber);
+          autoSeqNumber = invoiceNumber;
         }
       }
 
@@ -1005,10 +1068,16 @@ class _CreateInvoiceScreenState
           item['quantity']!.text.trim(),
         ) ?? 1.0;
 
-        final rate =
+        final rawRate =
             double.tryParse(
           item['rate']!.text.trim(),
         ) ?? 0.0;
+
+        final double rate = (taxInclusive &&
+                gstType != 'WITHOUT_GST' &&
+                gstPercent > 0)
+            ? (rawRate / (1.0 + gstPercent / 100.0))
+            : rawRate;
 
         final itemSubtotal =
             quantity * rate;
@@ -1076,12 +1145,8 @@ class _CreateInvoiceScreenState
             .trim(),
       ) ?? 1.0;
 
-      final firstRate =
-          double.tryParse(
-        serviceItems.first['rate']!
-            .text
-            .trim(),
-      ) ?? 0.0;
+      final firstRate = (items.first['rate'] as num?)?.toDouble() ??
+          (double.tryParse(serviceItems.first['rate']!.text.trim()) ?? 0.0);
 
       // ---------------------------------------------------
       // INVOICE DATA
@@ -1198,10 +1263,6 @@ class _CreateInvoiceScreenState
 
         if (!mounted) return;
 
-        setState(() {
-          isSaving = false;
-        });
-
         ScaffoldMessenger.of(context)
             .showSnackBar(
           const SnackBar(
@@ -1232,37 +1293,31 @@ class _CreateInvoiceScreenState
       }
 
       // ===================================================
-      // CREATE NEW INVOICE
+      // CREATE NEW INVOICE (ATOMIC TRANSACTION)
       // ===================================================
 
+      final instantPaidRaw = docType == 'INVOICE'
+          ? (double.tryParse(instantPaidController.text.trim()) ?? 0.0)
+          : 0.0;
+      final effectiveInstantPaid =
+          instantPaidRaw > total ? total : instantPaidRaw;
+
       final invoiceId =
-          await DatabaseHelper.instance
-              .insertInvoiceWithItems(
+          await DatabaseHelper.instance.insertInvoiceWithItems(
         invoice: invoiceData,
         items: items,
+        adjustStock: true,
+        docTypeForStock: docType,
+        syncSequenceNumber: autoSeqNumber,
+        initialPaymentAmount: effectiveInstantPaid,
+        initialPaymentMode: instantPaymentMode,
+        initialPaymentNotes: 'Received at billing',
+        initialPaymentDate: selectedInvoiceDate,
       );
-
-      if (docType == 'INVOICE') {
-        final instantPaid =
-            double.tryParse(instantPaidController.text.trim()) ?? 0.0;
-        if (instantPaid > 0) {
-          await DatabaseHelper.instance.recordInvoicePayment(
-            invoiceId: invoiceId,
-            amount: instantPaid > total ? total : instantPaid,
-            paymentMode: instantPaymentMode,
-            notes: 'Received at billing',
-            paymentDate: selectedInvoiceDate,
-          );
-        }
-      }
 
       FirestoreSyncService.instance.triggerBackgroundSync();
 
       if (!mounted) return;
-
-      setState(() {
-        isSaving = false;
-      });
 
       ScaffoldMessenger.of(context)
           .showSnackBar(
@@ -1284,6 +1339,20 @@ class _CreateInvoiceScreenState
       );
 
       if (!mounted) return;
+
+      if (openDetailsAfterSave) {
+        final savedInv = await DatabaseHelper.instance.getInvoiceById(invoiceId);
+        if (!mounted) return;
+        if (savedInv != null) {
+          await Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => InvoiceDetailsScreen(invoice: savedInv),
+            ),
+          );
+          return;
+        }
+      }
 
       Navigator.pop(
         context,
@@ -1458,7 +1527,7 @@ class _CreateInvoiceScreenState
                       ),
                     ),
                     Text(
-                      'Tax Invoice, Quotation / Estimate or Proforma',
+                      'Tax Invoice, Quotation, Proforma or Credit Note',
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                     ),
                   ],
@@ -1468,29 +1537,28 @@ class _CreateInvoiceScreenState
           ),
           if (!isEditMode) ...[
             const SizedBox(height: 12),
-            Row(
-              children: [
-                for (final v in const [
-                  ('INVOICE', 'Tax Invoice'),
-                  ('QUOTATION', 'Quotation / Est.'),
-                  ('PROFORMA', 'Proforma'),
-                ])
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(right: v.$1 == 'PROFORMA' ? 0 : 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final v in const [
+                    ('INVOICE', 'Tax Invoice'),
+                    ('QUOTATION', 'Quotation'),
+                    ('PROFORMA', 'Proforma'),
+                    ('CREDIT_NOTE', 'Credit Note'),
+                  ])
+                    Padding(
+                      padding: EdgeInsets.only(
+                          right: v.$1 == 'CREDIT_NOTE' ? 0 : 6),
                       child: ChoiceChip(
-                        label: SizedBox(
-                          width: double.infinity,
-                          child: Text(
-                            v.$2,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: docType == v.$1
-                                  ? Colors.white
-                                  : darkBlack,
-                            ),
+                        label: Text(
+                          v.$2,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: docType == v.$1
+                                ? Colors.white
+                                : darkBlack,
                           ),
                         ),
                         selected: docType == v.$1,
@@ -1504,8 +1572,8 @@ class _CreateInvoiceScreenState
                         },
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
           const SizedBox(height: 14),
@@ -2485,12 +2553,16 @@ class _CreateInvoiceScreenState
                       ? 'Edit Quotation'
                       : docType == 'PROFORMA'
                           ? 'Edit Proforma'
-                          : 'Edit Invoice')
+                          : docType == 'CREDIT_NOTE'
+                              ? 'Edit Credit Note'
+                              : 'Edit Invoice')
                   : (docType == 'QUOTATION'
                       ? 'New Quotation'
                       : docType == 'PROFORMA'
                           ? 'New Proforma'
-                          : 'Create Tax Invoice'),
+                          : docType == 'CREDIT_NOTE'
+                              ? 'New Credit Note'
+                              : 'Create Tax Invoice'),
               style:
                   const TextStyle(
                 fontSize: 20,
@@ -2570,97 +2642,82 @@ class _CreateInvoiceScreenState
                   // SERVICES
                   // =================================================
 
-                  Row(
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      const Expanded(
-                        child: Text(
-                          'Services',
-                          style:
-                              TextStyle(
-                            fontSize: 19,
-                            fontWeight:
-                                FontWeight.bold,
-                            color:
-                                darkBlack,
-                          ),
+                      const Text(
+                        'Services',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                          color: darkBlack,
                         ),
                       ),
-
-                      ElevatedButton.icon(
-                        onPressed: isSaving ? null : _pickFromCatalog,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          elevation: 1,
-                        ),
-                        icon: const Icon(Icons.inventory_2_outlined, size: 15, color: Colors.white),
-                        label: const Text(
-                          'Catalog',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      OutlinedButton.icon(
-                        onPressed: isSaving ? null : showServicePicker,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF0F172A),
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                        ),
-                        icon: const Icon(Icons.list_alt_rounded, size: 15),
-                        label: const Text(
-                          'Quick',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      OutlinedButton.icon(
-                        onPressed:
-                            isSaving
-                                ? null
-                                : addServiceItem,
-                        style:
-                            OutlinedButton
-                                .styleFrom(
-                          foregroundColor:
-                              const Color(0xFF0F172A),
-                          side:
-                              const BorderSide(
-                            color:
-                                Color(0xFFCBD5E1),
-                          ),
-                          shape:
-                              RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius
-                                    .circular(
-                              10,
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: isSaving ? null : _pickFromCatalog,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F172A),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              elevation: 1,
+                            ),
+                            icon: const Icon(Icons.inventory_2_outlined, size: 15, color: Colors.white),
+                            label: const Text(
+                              'Catalog',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                             ),
                           ),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        ),
-                        icon:
-                            const Icon(
-                          Icons.add_rounded,
-                          size: 16,
-                        ),
-                        label:
-                            const Text(
-                          'Add Item',
-                          style:
-                              TextStyle(
-                            fontWeight:
-                                FontWeight.bold,
-                            fontSize: 12,
+                          OutlinedButton.icon(
+                            onPressed: isSaving ? null : showServicePicker,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F172A),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            ),
+                            icon: const Icon(Icons.list_alt_rounded, size: 15),
+                            label: const Text(
+                              'Quick',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                            ),
                           ),
-                        ),
+                          OutlinedButton.icon(
+                            onPressed: isSaving ? null : addServiceItem,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F172A),
+                              side: const BorderSide(
+                                color: Color(0xFFCBD5E1),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            ),
+                            icon: const Icon(
+                              Icons.add_rounded,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              'Add Item',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -2718,6 +2775,76 @@ class _CreateInvoiceScreenState
                       calculateTotal();
                     },
                   ),
+
+                  if (!withoutGst) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [0, 5, 12, 18, 28].map((slab) {
+                            final currentSlab =
+                                double.tryParse(gstController.text.trim()) ?? -1;
+                            final isSel = (currentSlab - slab).abs() < 0.01;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text('$slab% GST'),
+                                selected: isSel,
+                                selectedColor: const Color(0xFF0F172A),
+                                labelStyle: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isSel
+                                      ? Colors.white
+                                      : const Color(0xFF0F172A),
+                                ),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: isSaving
+                                    ? null
+                                    : (_) {
+                                        gstController.text = slab.toString();
+                                        calculateTotal();
+                                      },
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: SwitchListTile.adaptive(
+                        dense: true,
+                        title: const Text(
+                          'Rate Includes GST (Tax Inclusive)',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Auto back-calculates Taxable Value & GST from entered rate',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                        value: taxInclusive,
+                        activeTrackColor: const Color(0xFF0F172A),
+                        onChanged: isSaving
+                            ? null
+                            : (v) {
+                                setState(() => taxInclusive = v);
+                                calculateTotal();
+                              },
+                      ),
+                    ),
+                  ],
 
                   if (withoutGst)
                     Container(
@@ -3141,15 +3268,18 @@ class _CreateInvoiceScreenState
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
-                                'Payment Received Now (Counter Bill)',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 12.5,
-                                  color: AppColors.obsidian,
+                              const Expanded(
+                                child: Text(
+                                  'Payment Received Now (Counter Bill)',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.5,
+                                    color: AppColors.obsidian,
+                                  ),
                                 ),
                               ),
                               Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   const Text('Full Paid', style: TextStyle(fontSize: 11.5)),
                                   Checkbox(
@@ -3190,6 +3320,7 @@ class _CreateInvoiceScreenState
                                 flex: 2,
                                 child: DropdownButtonFormField<String>(
                                   initialValue: instantPaymentMode,
+                                  isExpanded: true,
                                   decoration: const InputDecoration(
                                     labelText: 'Mode',
                                     isDense: true,
@@ -3270,58 +3401,128 @@ class _CreateInvoiceScreenState
                   // SAVE / UPDATE
                   // =================================================
 
-                  SizedBox(
-                    width: double.infinity,
-                    height: 54,
-                    child: ElevatedButton.icon(
-                      onPressed:
-                          isSaving || isLoadingEdit ? null : saveInvoice,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
-                        foregroundColor: Colors.white,
-                        disabledBackgroundColor: Colors.grey.shade400,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: const BorderSide(
-                            color: Color(0xFF334155),
-                            width: 1,
+                  if (!isEditMode) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 52,
+                            child: OutlinedButton.icon(
+                              onPressed: isSaving || isLoadingEdit
+                                  ? null
+                                  : () => saveInvoice(openDetailsAfterSave: false),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF0F172A),
+                                side: const BorderSide(
+                                  color: Color(0xFF0F172A),
+                                  width: 1.4,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                              ),
+                              icon: const Icon(Icons.save_rounded, size: 18),
+                              label: Text(
+                                isSaving ? 'Saving...' : 'Save Only',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                        elevation: 4,
-                      ),
-                      icon: isSaving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: SizedBox(
+                            height: 52,
+                            child: ElevatedButton.icon(
+                              onPressed: isSaving || isLoadingEdit
+                                  ? null
+                                  : () => saveInvoice(openDetailsAfterSave: true),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0F172A),
+                                foregroundColor: Colors.white,
+                                disabledBackgroundColor: Colors.grey.shade400,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                elevation: 4,
+                              ),
+                              icon: isSaving
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.picture_as_pdf_rounded,
+                                      color: Colors.white,
+                                      size: 19,
+                                    ),
+                              label: Text(
+                                isSaving
+                                    ? 'Saving...'
+                                    : (withoutGst
+                                        ? 'Save & Print PDF'
+                                        : 'Save & Print GST Bill'),
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else
+                    SizedBox(
+                      width: double.infinity,
+                      height: 54,
+                      child: ElevatedButton.icon(
+                        onPressed:
+                            isSaving || isLoadingEdit ? null : saveInvoice,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F172A),
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: Colors.grey.shade400,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: const BorderSide(
+                              color: Color(0xFF334155),
+                              width: 1,
+                            ),
+                          ),
+                          elevation: 4,
+                        ),
+                        icon: isSaving
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.update_rounded,
                                 color: Colors.white,
                               ),
-                            )
-                          : Icon(
-                              isEditMode
-                                  ? Icons.update_rounded
-                                  : Icons.save_rounded,
-                              color: Colors.white,
-                            ),
-                      label: Text(
-                        isSaving
-                            ? isEditMode
-                                ? 'Updating Invoice...'
-                                : 'Saving Invoice...'
-                            : isEditMode
-                                ? 'Update Invoice'
-                                : withoutGst
-                                    ? 'Save Invoice'
-                                    : 'Save GST Invoice',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.3,
+                        label: Text(
+                          isSaving ? 'Updating Invoice...' : 'Update Invoice',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.3,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),

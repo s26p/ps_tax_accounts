@@ -94,6 +94,9 @@ class NumberToWords {
   }
 
   static String rupees(double amount) {
+    if (!amount.isFinite) {
+      return 'Rupees Zero Only';
+    }
     final totalPaise = (amount * 100).round();
     if (totalPaise < 0) {
       return 'Minus ${rupees((-totalPaise) / 100)}';

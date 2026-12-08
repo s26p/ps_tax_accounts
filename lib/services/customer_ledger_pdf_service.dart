@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/financial_year.dart';
+import 'invoice_pdf_service.dart';
 
 class CustomerLedgerPdfService {
   static const PdfColor _brandRed = PdfColor.fromInt(0xFFB91C1C);
@@ -69,19 +70,30 @@ class CustomerLedgerPdfService {
 
     // Bank Details
     final bankName = (prefs.getString('bank_name') ?? '').trim();
-    final bankHolder = prefs.getString('bank_account_holder') ?? businessName;
-    final bankAcc = prefs.getString('bank_account_number') ??
-        prefs.getString('account_number') ??
-        '';
-    final bankIfsc = prefs.getString('bank_ifsc') ??
-        prefs.getString('ifsc_code') ??
-        '';
-    final bankBranch = prefs.getString('bank_branch') ??
-        prefs.getString('branch') ??
-        '';
-    final upiId = prefs.getString('bank_upi') ??
-        prefs.getString('upi_id') ??
-        '';
+    final bankHolder = (prefs.getString('bank_account_holder') ?? '').trim().isNotEmpty
+        ? (prefs.getString('bank_account_holder') ?? '').trim()
+        : businessName;
+    final bankAcc = (prefs.getString('bank_account_number') ??
+            prefs.getString('account_number') ??
+            '')
+        .trim();
+    final bankIfsc = (prefs.getString('bank_ifsc') ??
+            prefs.getString('ifsc_code') ??
+            '')
+        .trim();
+    final bankBranch = (prefs.getString('bank_branch') ??
+            prefs.getString('branch') ??
+            '')
+        .trim();
+    final upiId = (prefs.getString('bank_upi') ??
+            prefs.getString('upi_id') ??
+            '')
+        .trim();
+    final hasBankDetails = bankName.isNotEmpty ||
+        bankAcc.isNotEmpty ||
+        bankIfsc.isNotEmpty ||
+        bankBranch.isNotEmpty ||
+        upiId.isNotEmpty;
 
     final customer = ledgerData['customer'] as Map<String, dynamic>? ?? {};
     final rawTransactions =
@@ -89,33 +101,43 @@ class CustomerLedgerPdfService {
             [];
 
     // Filter by Financial Year if selected
-    final List<Map<String, dynamic>> transactions;
+    final List<Map<String, dynamic>> filteredTx;
     if (fyFilter != null && fyFilter != FinancialYear.allTime) {
-      transactions = rawTransactions.where((tx) {
+      filteredTx = rawTransactions.where((tx) {
         return FinancialYear.matches(tx['date_str'] ?? tx['date'], fyFilter);
       }).toList();
     } else {
-      transactions = rawTransactions;
+      filteredTx = rawTransactions;
     }
 
-    // Recalculate totals for the filtered set
+    // Recalculate totals for the filtered set without mutating caller maps
     double totalDebit = 0.0;
     double totalCredit = 0.0;
     double running = 0.0;
+    final transactions = <Map<String, dynamic>>[];
 
-    for (final tx in transactions) {
+    for (final tx in filteredTx) {
       final debit = (tx['debit'] as num?)?.toDouble() ?? 0.0;
       final credit = (tx['credit'] as num?)?.toDouble() ?? 0.0;
       totalDebit += debit;
       totalCredit += credit;
       running += (debit - credit);
-      tx['running_balance'] = running;
+      transactions.add(
+        Map<String, dynamic>.from(tx)..['running_balance'] = running,
+      );
     }
 
-    final netClosingBalance = (totalDebit - totalCredit) < 0 ? 0.0 : (totalDebit - totalCredit);
+    final rawClosingBalance = totalDebit - totalCredit;
+    final closingBalanceLabel = rawClosingBalance < -0.009
+        ? '${_money(rawClosingBalance.abs())} Cr.'
+        : _money(rawClosingBalance.abs() < 0.005 ? 0.0 : rawClosingBalance);
 
-    final upiUri = upiId.isNotEmpty
-        ? 'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(businessName)}&am=${netClosingBalance.toStringAsFixed(2)}&cu=INR'
+    final upiUri = (upiId.isNotEmpty && rawClosingBalance > 0.01)
+        ? InvoicePdfService.buildUpiUri(
+            upiId: upiId,
+            businessName: businessName,
+            amount: rawClosingBalance,
+          )
         : '';
 
     final customerName =
@@ -348,8 +370,8 @@ class CustomerLedgerPdfService {
                         pw.Divider(color: _borderGrey, thickness: 1),
                         _summaryRow(
                           'Closing Balance:',
-                          _money(netClosingBalance),
-                          _brandRed,
+                          closingBalanceLabel,
+                          rawClosingBalance < -0.009 ? _greenPaid : _brandRed,
                           isBold: true,
                         ),
                       ],
@@ -401,6 +423,7 @@ class CustomerLedgerPdfService {
                 children: [
                   // Table Header
                   pw.TableRow(
+                    repeat: true,
                     decoration: const pw.BoxDecoration(color: _darkBlack),
                     children: [
                       _tableHeaderCell('Date'),
@@ -469,10 +492,15 @@ class CustomerLedgerPdfService {
                         color: _greenPaid,
                       ),
                       _tableBodyCell(
-                        netClosingBalance.toStringAsFixed(2),
+                        rawClosingBalance < -0.009
+                            ? '${rawClosingBalance.abs().toStringAsFixed(2)} Cr.'
+                            : (rawClosingBalance.abs() < 0.005
+                                    ? 0.0
+                                    : rawClosingBalance)
+                                .toStringAsFixed(2),
                         align: pw.TextAlign.right,
                         isBold: true,
-                        color: _brandRed,
+                        color: rawClosingBalance < -0.009 ? _greenPaid : _brandRed,
                       ),
                     ],
                   ),
@@ -484,43 +512,46 @@ class CustomerLedgerPdfService {
             // ----------------------------------------------------
             // BANK REMITTANCE & SIGNATURE FOOTER
             // ----------------------------------------------------
-            pw.Container(
-              padding: const pw.EdgeInsets.all(10),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: _borderGrey),
-                borderRadius: pw.BorderRadius.circular(6),
-                color: _lightGrey,
-              ),
-              child: pw.Row(
-                crossAxisAlignment: pw.CrossAxisAlignment.center,
-                children: [
-                  // Bank Details Box
-                  pw.Expanded(
-                    flex: 3,
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: [
-                        pw.Text(
-                          'BANK REMITTANCE DETAILS (FOR DIRECT DEPOSIT / UPI)',
-                          style: pw.TextStyle(
-                            fontSize: 8.5,
-                            fontWeight: pw.FontWeight.bold,
-                            color: _brandRed,
+            if (hasBankDetails)
+              pw.Container(
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: _borderGrey),
+                  borderRadius: pw.BorderRadius.circular(6),
+                  color: _lightGrey,
+                ),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    // Bank Details Box
+                    pw.Expanded(
+                      flex: 3,
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            'BANK REMITTANCE DETAILS (FOR DIRECT DEPOSIT / UPI)',
+                            style: pw.TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: pw.FontWeight.bold,
+                              color: _brandRed,
+                            ),
                           ),
-                        ),
-                        pw.SizedBox(height: 4),
-                        _bankRow('Account Title:', bankHolder),
-                        _bankRow('Bank Name:', bankName),
-                        if (bankAcc.isNotEmpty) _bankRow('Account No:', bankAcc),
-                        if (bankIfsc.isNotEmpty) _bankRow('IFSC Code:', bankIfsc),
-                        if (bankBranch.isNotEmpty) _bankRow('Branch:', bankBranch),
-                        if (upiId.isNotEmpty) _bankRow('UPI ID:', upiId),
-                      ],
+                          pw.SizedBox(height: 4),
+                          if (bankHolder.isNotEmpty)
+                            _bankRow('Account Title:', bankHolder),
+                          if (bankName.isNotEmpty)
+                            _bankRow('Bank Name:', bankName),
+                          if (bankAcc.isNotEmpty) _bankRow('Account No:', bankAcc),
+                          if (bankIfsc.isNotEmpty) _bankRow('IFSC Code:', bankIfsc),
+                          if (bankBranch.isNotEmpty) _bankRow('Branch:', bankBranch),
+                          if (upiId.isNotEmpty) _bankRow('UPI ID:', upiId),
+                        ],
+                      ),
                     ),
-                  ),
 
-                  // UPI QR Code
-                  if (upiUri.isNotEmpty && netClosingBalance > 0) ...[
+                    // UPI QR Code
+                    if (upiUri.isNotEmpty && rawClosingBalance > 0.01) ...[
                     pw.SizedBox(width: 10),
                     pw.Column(
                       children: [

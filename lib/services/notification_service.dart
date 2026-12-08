@@ -9,6 +9,7 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../database/database_helper.dart';
+import '../utils/financial_year.dart';
 
 class NotificationService {
   NotificationService._();
@@ -165,11 +166,11 @@ class NotificationService {
 
           final dueDateStr = (invoice['due_date'] ?? '').toString().trim();
           if (dueDateStr.isNotEmpty) {
-            try {
-              final due = DateTime.parse(dueDateStr);
+            final due = FinancialYear.parseDate(dueDateStr);
+            if (due != null) {
               final dueDay = DateTime(due.year, due.month, due.day);
               if (dueDay.isBefore(todayDate)) overdueCount++;
-            } catch (_) {}
+            }
           }
         }
       }
@@ -266,20 +267,20 @@ class NotificationService {
         if (docType.isNotEmpty && docType != 'INVOICE') continue;
         final status =
             (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
-        if (status != 'PAID') {
+        final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
+        final paid = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
+        final remaining = total - paid;
+        if (status != 'PAID' && remaining > 0.01) {
           final dueDateStr = (invoice['due_date'] ?? '').toString().trim();
           if (dueDateStr.isNotEmpty) {
-            try {
-              final dueDate = DateTime.parse(dueDateStr);
+            final dueDate = FinancialYear.parseDate(dueDateStr);
+            if (dueDate != null) {
               final dueDay = DateTime(dueDate.year, dueDate.month, dueDate.day);
               if (dueDay.isBefore(todayDate)) {
                 overdueCount++;
-                final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
-                final paid =
-                    (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
-                overdueTotal += (total - paid).clamp(0.0, double.infinity);
+                overdueTotal += remaining;
               }
-            } catch (_) {}
+            }
           }
         }
       }

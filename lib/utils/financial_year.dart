@@ -49,10 +49,16 @@ class FinancialYear {
       if (parts.length != 2) return null;
 
       final startYear = int.parse(parts[0].trim());
+      final endSuffix = int.tryParse(parts[1].trim());
+      final expected2Digit = (startYear + 1) % 100;
+      if (endSuffix == null ||
+          (endSuffix != expected2Digit && endSuffix != startYear + 1)) {
+        return null;
+      }
       // Start: April 1, 00:00:00
       final start = DateTime(startYear, 4, 1, 0, 0, 0);
-      // End: March 31 of next year, 23:59:59
-      final end = DateTime(startYear + 1, 3, 31, 23, 59, 59, 999);
+      // End: March 31 of next year, 23:59:59.999999
+      final end = DateTime(startYear + 1, 3, 31, 23, 59, 59, 999, 999);
       return DateTimeRange(start: start, end: end);
     } catch (_) {
       return null;
@@ -62,13 +68,13 @@ class FinancialYear {
   /// Checks if a date falls within the selected FY.
   static bool matches(dynamic dateValue, String fyLabel) {
     if (fyLabel == allTime) return true;
+    final range = getRange(fyLabel);
+    if (range == null) return false;
     final parsed = parseDate(dateValue);
     if (parsed == null) return false;
 
-    final range = getRange(fyLabel);
-    if (range == null) return true;
-
-    return !parsed.isBefore(range.start) && !parsed.isAfter(range.end);
+    final nextFyStart = DateTime(range.start.year + 1, 4, 1);
+    return !parsed.isBefore(range.start) && parsed.isBefore(nextFyStart);
   }
 
   /// Safe date parser supporting ISO strings and DD-MM-YYYY / YYYY-MM-DD.
@@ -79,30 +85,48 @@ class FinancialYear {
     final text = value.toString().trim();
     if (text.isEmpty) return null;
 
-    final parsed = DateTime.tryParse(text);
-    if (parsed != null) return parsed;
+    final ymdMatch = RegExp(
+      r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[\sT].*)',
+    ).firstMatch(text);
+    if (ymdMatch != null) {
+      final y = int.tryParse(ymdMatch.group(1)!);
+      final m = int.tryParse(ymdMatch.group(2)!);
+      final d = int.tryParse(ymdMatch.group(3)!);
+      if (y == null ||
+          m == null ||
+          d == null ||
+          m < 1 ||
+          m > 12 ||
+          d < 1 ||
+          d > 31) {
+        return null;
+      }
+      final strictDate = DateTime(y, m, d);
+      if (strictDate.year != y ||
+          strictDate.month != m ||
+          strictDate.day != d) {
+        return null;
+      }
+      final parsed = DateTime.tryParse(text.replaceAll('/', '-'));
+      return parsed ?? strictDate;
+    }
 
     final parts = text.split(RegExp(r'[-/]'));
     if (parts.length == 3) {
       try {
-        if (parts[0].length == 4) {
-          return DateTime(
-            int.parse(parts[0]),
-            int.parse(parts[1]),
-            int.parse(parts[2]),
-          );
-        }
-        return DateTime(
-          int.parse(parts[2]),
-          int.parse(parts[1]),
-          int.parse(parts[0]),
-        );
+        final d = int.parse(parts[0]);
+        final m = int.parse(parts[1]);
+        final y = int.parse(parts[2]);
+        if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+        final dt = DateTime(y, m, d);
+        if (dt.year != y || dt.month != m || dt.day != d) return null;
+        return dt;
       } catch (_) {
         return null;
       }
     }
 
-    return null;
+    return DateTime.tryParse(text);
   }
 }
 

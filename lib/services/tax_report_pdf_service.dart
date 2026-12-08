@@ -3,6 +3,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/number_to_words.dart';
 import 'invoice_pdf_service.dart';
 
 class TaxReportKpi {
@@ -178,17 +179,20 @@ class TaxReportPdfService {
       subject: '${data.reportTitle} (${data.periodLabel})',
     );
 
-    final safeRows = data.rows.isEmpty
-        ? [
-            [
-              'No records available for selected period',
-              ...List.filled((data.headers.length - 1).clamp(0, 10), '-'),
-            ]
-          ]
-        : data.rows;
+    final safeRows = data.headers.isEmpty
+        ? <List<String>>[]
+        : (data.rows.isEmpty
+            ? [
+                [
+                  'No records available for selected period',
+                  ...List.filled(data.headers.length - 1, '-'),
+                ]
+              ]
+            : data.rows);
 
-    final amountWords =
-        InvoicePdfService.amountToWords(data.grandTotalAmount.round());
+    final amountWordsText = data.grandTotalAmount < 0
+        ? 'Minus Indian ${NumberToWords.rupees(data.grandTotalAmount.abs())}.'
+        : 'Indian ${NumberToWords.rupees(data.grandTotalAmount)}.';
 
     pdf.addPage(
       pw.MultiPage(
@@ -292,7 +296,7 @@ class TaxReportPdfService {
                           ),
                         ),
                         pw.TextSpan(
-                          text: 'Indian Rupees $amountWords Only.',
+                          text: amountWordsText,
                           style: pw.TextStyle(
                             font: regularFont,
                             fontSize: 7.4,

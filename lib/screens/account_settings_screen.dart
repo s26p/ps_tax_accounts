@@ -169,32 +169,45 @@ class _AccountSettingsScreenState
       },
     );
 
-    if (confirmed != true) return;
-
-    final preferences =
-        await SharedPreferences.getInstance();
-
-    await preferences.setString(
-      'login_username',
-      'admin',
-    );
-
-    await preferences.setString(
-      'login_password',
-      '123456',
-    );
-
-    if (!mounted) return;
+    if (confirmed != true || isSaving) return;
 
     setState(() {
-      usernameController.text = 'admin';
-      newPasswordController.clear();
-      confirmPasswordController.clear();
+      isSaving = true;
     });
 
-    _showMessage(
-      'Account reset successfully.',
-    );
+    try {
+      final preferences =
+          await SharedPreferences.getInstance();
+
+      await preferences.setString(
+        'login_username',
+        'admin',
+      );
+
+      await preferences.setString(
+        'login_password',
+        '123456',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        usernameController.text = 'admin';
+        newPasswordController.clear();
+        confirmPasswordController.clear();
+        isSaving = false;
+      });
+
+      _showMessage(
+        'Account reset successfully.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        isSaving = false;
+      });
+      _showMessage('Unable to reset account settings.');
+    }
   }
 
   void _showMessage(String message) {

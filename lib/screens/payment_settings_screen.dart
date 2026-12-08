@@ -44,39 +44,25 @@ class _PaymentSettingsScreenState
       final preferences =
           await SharedPreferences.getInstance();
 
+      final rawDefault = preferences.getString('default_payment_method') ?? 'UPI';
+      final loadedCash = preferences.getBool('payment_cash_enabled') ?? true;
+      final loadedUpi = preferences.getBool('payment_upi_enabled') ?? true;
+      final loadedBank = preferences.getBool('payment_bank_enabled') ?? true;
+      final loadedCard = preferences.getBool('payment_card_enabled') ?? true;
+
       if (!mounted) return;
 
       setState(() {
-        defaultPaymentMethod =
-            preferences.getString(
-                  'default_payment_method',
-                ) ??
-                'UPI';
-
-        cashEnabled =
-            preferences.getBool(
-                  'payment_cash_enabled',
-                ) ??
-                true;
-
-        upiEnabled =
-            preferences.getBool(
-                  'payment_upi_enabled',
-                ) ??
-                true;
-
-        bankTransferEnabled =
-            preferences.getBool(
-                  'payment_bank_enabled',
-                ) ??
-                true;
-
-        cardEnabled =
-            preferences.getBool(
-                  'payment_card_enabled',
-                ) ??
-                true;
-
+        cashEnabled = loadedCash;
+        upiEnabled = loadedUpi;
+        bankTransferEnabled = loadedBank;
+        cardEnabled = loadedCard;
+        defaultPaymentMethod = paymentMethods.contains(rawDefault)
+            ? rawDefault
+            : _firstEnabledMethod();
+        if (!_isDefaultMethodEnabled()) {
+          defaultPaymentMethod = _firstEnabledMethod();
+        }
         isLoading = false;
       });
     } catch (e) {
@@ -253,6 +239,14 @@ class _PaymentSettingsScreenState
     }
   }
 
+  String _firstEnabledMethod() {
+    if (upiEnabled) return 'UPI';
+    if (cashEnabled) return 'Cash';
+    if (bankTransferEnabled) return 'Bank Transfer';
+    if (cardEnabled) return 'Card';
+    return 'UPI';
+  }
+
   bool _isDefaultMethodEnabled() {
     switch (defaultPaymentMethod) {
       case 'Cash':
@@ -333,7 +327,10 @@ class _PaymentSettingsScreenState
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
-            initialValue: defaultPaymentMethod,
+            key: ValueKey(defaultPaymentMethod),
+            initialValue: paymentMethods.contains(defaultPaymentMethod)
+                ? defaultPaymentMethod
+                : 'UPI',
             decoration: InputDecoration(
               prefixIcon: const Icon(
                 Icons.account_balance_wallet_outlined,
@@ -550,6 +547,9 @@ class _PaymentSettingsScreenState
 
                         setState(() {
                           cashEnabled = value;
+                          if (!value && defaultPaymentMethod == 'Cash') {
+                            defaultPaymentMethod = _firstEnabledMethod();
+                          }
                         });
                       },
                     ),
@@ -573,6 +573,9 @@ class _PaymentSettingsScreenState
 
                         setState(() {
                           upiEnabled = value;
+                          if (!value && defaultPaymentMethod == 'UPI') {
+                            defaultPaymentMethod = _firstEnabledMethod();
+                          }
                         });
                       },
                     ),
@@ -596,6 +599,9 @@ class _PaymentSettingsScreenState
 
                         setState(() {
                           bankTransferEnabled = value;
+                          if (!value && defaultPaymentMethod == 'Bank Transfer') {
+                            defaultPaymentMethod = _firstEnabledMethod();
+                          }
                         });
                       },
                     ),
@@ -619,6 +625,9 @@ class _PaymentSettingsScreenState
 
                         setState(() {
                           cardEnabled = value;
+                          if (!value && defaultPaymentMethod == 'Card') {
+                            defaultPaymentMethod = _firstEnabledMethod();
+                          }
                         });
                       },
                     ),

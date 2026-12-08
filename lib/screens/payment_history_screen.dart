@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
+import '../utils/financial_year.dart';
 
 class PaymentHistoryScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -28,7 +30,10 @@ class _PaymentHistoryScreenState
   double outstanding = 0;
 
   int get customerId {
-    return int.tryParse(widget.customer['id']?.toString() ?? '') ?? 0;
+    return int.tryParse(
+          '${widget.customer['id'] ?? widget.customer['customer_id'] ?? ''}',
+        ) ??
+        0;
   }
 
   String get customerName {
@@ -47,6 +52,18 @@ class _PaymentHistoryScreenState
   void initState() {
     super.initState();
     loadPaymentHistory();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) loadPaymentHistory();
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
   }
 
   Future<void> loadPaymentHistory() async {
@@ -115,22 +132,12 @@ class _PaymentHistoryScreenState
       return '-';
     }
 
-    try {
-      final date = DateTime.parse(text);
-
-      final day =
-          date.day.toString().padLeft(2, '0');
-
-      final month =
-          date.month.toString().padLeft(2, '0');
-
-      final year =
-          date.year.toString();
-
-      return '$day-$month-$year';
-    } catch (_) {
-      return text;
-    }
+    final date = FinancialYear.parseDate(text);
+    if (date == null) return text;
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final year = date.year.toString();
+    return '$day-$month-$year';
   }
 
   IconData paymentModeIcon(String mode) {
@@ -178,6 +185,7 @@ class _PaymentHistoryScreenState
         (payment['id'] as num?)?.toInt() ??
         int.tryParse('${payment['id'] ?? ''}') ??
         0;
+    if (paymentId <= 0) return;
 
     final amount =
         (payment['amount'] as num?)?.toDouble() ??
@@ -234,6 +242,7 @@ class _PaymentHistoryScreenState
 
     try {
       await db.deletePayment(paymentId);
+      FirestoreSyncService.instance.triggerBackgroundSync();
 
       if (!mounted) return;
 
@@ -573,9 +582,9 @@ class _PaymentHistoryScreenState
     Map<String, dynamic> payment,
   ) {
     final amount =
-        (payment['amount'] as num?)
-                ?.toDouble() ??
-            0;
+        (payment['amount'] as num?)?.toDouble() ??
+        double.tryParse('${payment['amount'] ?? ''}') ??
+        0.0;
 
     final mode =
         (payment['payment_mode'] ??

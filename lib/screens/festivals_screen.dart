@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -18,12 +19,14 @@ class FestivalsScreen extends StatefulWidget {
   final Map<String, dynamic>? initialCustomer;
   final DateTime? initialDate;
   final GreetingLanguage? initialLanguage;
+  final bool selectMode;
 
   const FestivalsScreen({
     super.key,
     this.initialCustomer,
     this.initialDate,
     this.initialLanguage,
+    this.selectMode = false,
   });
 
   @override
@@ -106,15 +109,21 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
 
   String _monthYearLabel(DateTime dt) => '${_monthNames[dt.month - 1]} ${dt.year}';
 
+  DateTime _safeMonthDay(int year, int month, int day) {
+    final m = month.clamp(1, 12);
+    final maxDay = DateTime(year, m + 1, 0).day;
+    return DateTime(year, m, day.clamp(1, maxDay));
+  }
+
   DateTime _parseDateObj(String mmdd) {
     final parts = mmdd.split('-');
     final m = parts.length >= 2 ? (int.tryParse(parts[0]) ?? 1) : 1;
     final d = parts.length >= 2 ? (int.tryParse(parts[1]) ?? 1) : 1;
     var yr = _anchorDate.year;
-    final candidate = DateTime(yr, m, d);
+    final candidate = _safeMonthDay(yr, m, d);
     final anchorDay = DateTime(_anchorDate.year, _anchorDate.month, _anchorDate.day);
     if (candidate.isBefore(anchorDay)) yr += 1;
-    return DateTime(yr, m, d);
+    return _safeMonthDay(yr, m, d);
   }
 
   List<MapEntry<String, DailyEventPoster>> _getFilteredEvents() {
@@ -197,6 +206,17 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     GreetingOccasion? occasion,
     Map<String, dynamic>? customer,
   }) {
+    if (widget.selectMode) {
+      Navigator.pop(context, <String, dynamic>{
+        'date': date ?? _anchorDate,
+        'event': event,
+        'occasion': occasion,
+        'customer': customer,
+        'language': _language,
+      });
+      return;
+    }
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -211,8 +231,11 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     );
   }
 
-  void _showQuickPosterPreview(DateTime dateObj, DailyEventPoster evt) {
-    showModalBottomSheet(
+  Future<void> _showQuickPosterPreview(
+    DateTime dateObj,
+    DailyEventPoster evt,
+  ) async {
+    final res = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -223,6 +246,25 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
         initialCustomer: widget.initialCustomer,
       ),
     );
+    if (res == null || !mounted) return;
+    if (widget.selectMode) {
+      Navigator.pop(context, res);
+    } else {
+      final selectedDate = res['date'] as DateTime? ?? dateObj;
+      final selectedEvt = res['event'] as DailyEventPoster? ?? evt;
+      final selectedLang = res['language'] as GreetingLanguage? ?? _language;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => GreetingStudioScreen(
+            initialCustomer: widget.initialCustomer,
+            initialDate: selectedDate,
+            initialEventId: selectedEvt.id,
+            initialLanguage: selectedLang,
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -987,7 +1029,14 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
         allowedExtensions: const ['png'],
         bytes: bytes,
       );
-      if (mounted && saved != null) {
+      if (saved != null) {
+        if (!kIsWeb && (saved.scheme == 'file' || saved.scheme.isEmpty)) {
+          final file = File(saved.toFilePath());
+          if (!await file.exists() || await file.length() == 0) {
+            await file.writeAsBytes(bytes, flush: true);
+          }
+        }
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('3x HD Poster saved cleanly!'),
@@ -1231,18 +1280,11 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                   flex: 2,
                   child: OutlinedButton.icon(
                     onPressed: () {
-                      Navigator.pop(context);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => GreetingStudioScreen(
-                            initialCustomer: widget.initialCustomer,
-                            initialDate: widget.dateObj,
-                            initialEventId: widget.evt.id,
-                            initialLanguage: _language,
-                          ),
-                        ),
-                      );
+                      Navigator.pop(context, <String, dynamic>{
+                        'date': widget.dateObj,
+                        'event': widget.evt,
+                        'language': _language,
+                      });
                     },
                     icon: const Icon(Icons.auto_fix_high_rounded, size: 16, color: obsidian),
                     label: const Text(

@@ -148,6 +148,8 @@ class DatabaseHelper {
       'payments',
       'expenses',
       'catalog_items',
+      'compliance_filings',
+      'recurring_retainers',
     ];
 
     const columnDefinitions = <String, String>{
@@ -228,6 +230,16 @@ class DatabaseHelper {
           ON $table(sync_status, updated_at)
         ''');
 
+        // invoice_items are synced nested inside invoices.items, so do not
+        // enqueue standalone invoice_items rows or triggers into sync_queue.
+        if (table == 'invoice_items') {
+          await txn.execute('DROP TRIGGER IF EXISTS trg_invoice_items_sync_after_insert');
+          await txn.execute('DROP TRIGGER IF EXISTS trg_invoice_items_sync_after_update');
+          await txn.execute('DROP TRIGGER IF EXISTS trg_invoice_items_sync_before_delete');
+          await txn.delete('sync_queue', where: "entity_type = 'invoice_items'");
+          continue;
+        }
+
         // First migration queue: all records not yet acknowledged by cloud.
         await txn.execute('''
           INSERT OR IGNORE INTO sync_queue (
@@ -246,6 +258,7 @@ class DatabaseHelper {
 
         // New local inserts automatically receive sync metadata and enter
         // the queue. A remote pull may set sync_status='synced' to avoid echo.
+        await txn.execute('DROP TRIGGER IF EXISTS trg_${table}_sync_after_insert');
         await txn.execute('''
           CREATE TRIGGER IF NOT EXISTS trg_${table}_sync_after_insert
           AFTER INSERT ON $table
@@ -301,6 +314,7 @@ class DatabaseHelper {
 
         // Preserve a tombstone in the queue when existing app code performs
         // a physical delete. The server can then archive by sync_id.
+        await txn.execute('DROP TRIGGER IF EXISTS trg_${table}_sync_before_delete');
         await txn.execute('''
           CREATE TRIGGER IF NOT EXISTS trg_${table}_sync_before_delete
           BEFORE DELETE ON $table
@@ -317,6 +331,12 @@ class DatabaseHelper {
             );
           END;
         ''');
+      }
+
+      // Ensure payments supports tracking invoice_sync_id for out-of-order pulls
+      final payCols = await txn.rawQuery('PRAGMA table_info(payments)');
+      if (!payCols.any((c) => c['name'] == 'invoice_sync_id')) {
+        await txn.execute('ALTER TABLE payments ADD COLUMN invoice_sync_id TEXT');
       }
 
       await txn.execute('''
@@ -412,9 +432,85 @@ class DatabaseHelper {
           hsn_sac TEXT NOT NULL DEFAULT '998233',
           unit TEXT NOT NULL DEFAULT 'Nos',
           rate REAL NOT NULL DEFAULT 0,
+          purchase_price REAL NOT NULL DEFAULT 0,
           gst_percent REAL NOT NULL DEFAULT 18,
+          track_stock INTEGER NOT NULL DEFAULT 0,
+          stock_qty REAL NOT NULL DEFAULT 0,
+          low_stock_alert REAL NOT NULL DEFAULT 5,
           description TEXT,
           is_active INTEGER NOT NULL DEFAULT 1,
+          sync_id TEXT,
+          cloud_id INTEGER,
+          sync_status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT,
+          updated_at TEXT,
+          deleted_at TEXT,
+          version INTEGER NOT NULL DEFAULT 1
+        )
+      ''');
+
+      final catalogInfo = await db.rawQuery('PRAGMA table_info(catalog_items)');
+      final catalogCols = catalogInfo
+          .map((row) => row['name']?.toString())
+          .whereType<String>()
+          .toSet();
+      if (!catalogCols.contains('purchase_price')) {
+        await db.execute(
+          'ALTER TABLE catalog_items ADD COLUMN purchase_price REAL NOT NULL DEFAULT 0',
+        );
+      }
+      if (!catalogCols.contains('track_stock')) {
+        await db.execute(
+          'ALTER TABLE catalog_items ADD COLUMN track_stock INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+      if (!catalogCols.contains('stock_qty')) {
+        await db.execute(
+          'ALTER TABLE catalog_items ADD COLUMN stock_qty REAL NOT NULL DEFAULT 0',
+        );
+      }
+      if (!catalogCols.contains('low_stock_alert')) {
+        await db.execute(
+          'ALTER TABLE catalog_items ADD COLUMN low_stock_alert REAL NOT NULL DEFAULT 5',
+        );
+      }
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS compliance_filings (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL,
+          filing_type TEXT NOT NULL DEFAULT 'GSTR-3B',
+          period_label TEXT NOT NULL DEFAULT '',
+          due_date TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          filed_date TEXT,
+          arn_ack_no TEXT,
+          fee_amount REAL NOT NULL DEFAULT 0,
+          notes TEXT,
+          sync_id TEXT,
+          cloud_id INTEGER,
+          sync_status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT,
+          updated_at TEXT,
+          deleted_at TEXT,
+          version INTEGER NOT NULL DEFAULT 1
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS recurring_retainers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL,
+          service_name TEXT NOT NULL DEFAULT 'GST Monthly Retainer',
+          hsn_sac TEXT NOT NULL DEFAULT '998233',
+          rate REAL NOT NULL DEFAULT 0,
+          gst_percent REAL NOT NULL DEFAULT 18,
+          gst_type TEXT NOT NULL DEFAULT 'LOCAL',
+          frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+          next_due_date TEXT NOT NULL DEFAULT '',
+          last_billed_date TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          notes TEXT,
           sync_id TEXT,
           cloud_id INTEGER,
           sync_status TEXT NOT NULL DEFAULT 'pending',
@@ -474,6 +570,17 @@ class DatabaseHelper {
     }
   }
 
+  static const Set<String> _syncEntityTables = <String>{
+    'customers',
+    'invoices',
+    'invoice_items',
+    'payments',
+    'expenses',
+    'catalog_items',
+    'compliance_filings',
+    'recurring_retainers',
+  };
+
   // Build a server-ready snapshot for one local sync queue item.
   // Parent relationships are represented by sync_id, never by local SQLite IDs.
   Future<Map<String, dynamic>?> buildSyncQueuePayload(
@@ -486,16 +593,7 @@ class DatabaseHelper {
     final localId = (queueItem['local_id'] as num?)?.toInt();
     final syncId = queueItem['sync_id']?.toString() ?? '';
 
-    const allowedTables = <String>{
-      'customers',
-      'invoices',
-      'invoice_items',
-      'payments',
-      'expenses',
-      'catalog_items',
-    };
-
-    if (!allowedTables.contains(entityType) ||
+    if (!_syncEntityTables.contains(entityType) ||
         localId == null ||
         localId < 1 ||
         syncId.isEmpty ||
@@ -616,10 +714,44 @@ class DatabaseHelper {
       case 'catalog_items':
         rows = await db.rawQuery(
           '''
-          SELECT name, item_type, hsn_sac, unit, rate, gst_percent,
+          SELECT name, item_type, hsn_sac, unit, rate, purchase_price, gst_percent,
+                 track_stock, stock_qty, low_stock_alert,
                  description, is_active, created_at, updated_at, version
           FROM catalog_items
           WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'compliance_filings':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 cf.customer_id, cf.filing_type, cf.period_label, cf.due_date,
+                 cf.status, cf.filed_date, cf.arn_ack_no, cf.fee_amount, cf.notes,
+                 cf.created_at, cf.updated_at, cf.version
+          FROM compliance_filings cf
+          LEFT JOIN customers c ON c.id = cf.customer_id
+          WHERE cf.id = ? AND cf.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'recurring_retainers':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 rr.customer_id, rr.service_name, rr.hsn_sac, rr.rate,
+                 rr.gst_percent, rr.gst_type, rr.frequency, rr.next_due_date,
+                 rr.last_billed_date, rr.is_active, rr.notes,
+                 rr.created_at, rr.updated_at, rr.version
+          FROM recurring_retainers rr
+          LEFT JOIN customers c ON c.id = rr.customer_id
+          WHERE rr.id = ? AND rr.sync_id = ?
           LIMIT 1
           ''',
           [localId, syncId],
@@ -637,7 +769,7 @@ class DatabaseHelper {
     final dataMap = Map<String, dynamic>.from(rows.first);
     if (entityType == 'invoices') {
       final items = await getInvoiceItems(localId);
-      dataMap['items'] = items;
+      dataMap['items'] = items.map((e) => Map<String, dynamic>.from(e)).toList();
     }
     payload['data'] = dataMap;
     return payload;
@@ -668,6 +800,8 @@ class DatabaseHelper {
       'payments',
       'expenses',
       'catalog_items',
+      'compliance_filings',
+      'recurring_retainers',
     ];
 
     for (final table in tables) {
@@ -679,15 +813,20 @@ class DatabaseHelper {
               updated_at = COALESCE(updated_at, created_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
               sync_status = 'pending',
               version = CASE WHEN version IS NULL OR version < 1 THEN 1 ELSE version END
-          ${forceAll ? '' : "WHERE sync_id IS NULL OR sync_id = '' OR sync_status <> 'synced'"}
+          WHERE sync_id IS NULL OR sync_id = ''
+             OR (sync_status IS NULL OR sync_status <> 'pending')
+                ${forceAll ? '' : "AND COALESCE(sync_status, '') <> 'synced'"}
+             OR version IS NULL OR version < 1
         ''');
 
-        // Reset previous failed attempts in sync_queue so retry works
-        await db.execute('''
-          UPDATE sync_queue
-          SET attempts = 0, last_error = NULL
-          WHERE entity_type = '$table';
-        ''');
+        if (forceAll) {
+          // Reset previous failed attempts in sync_queue so forced re-upload retries
+          await db.execute('''
+            UPDATE sync_queue
+            SET attempts = 0, last_error = NULL
+            WHERE entity_type = '$table';
+          ''');
+        }
 
         final int inserted = await db.rawInsert('''
           INSERT ${forceAll ? 'OR REPLACE' : 'OR IGNORE'} INTO sync_queue (
@@ -727,13 +866,15 @@ class DatabaseHelper {
       'payments': 0,
       'expenses': 0,
       'catalog_items': 0,
+      'compliance_filings': 0,
+      'recurring_retainers': 0,
       'failed': 0,
     };
 
     final pendingRows = await db.rawQuery('''
       SELECT entity_type, COUNT(*) AS cnt
       FROM sync_queue
-      WHERE attempts < 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items')
+      WHERE attempts < 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers')
       GROUP BY entity_type
     ''');
     for (final row in pendingRows) {
@@ -745,7 +886,7 @@ class DatabaseHelper {
 
     counts['failed'] = Sqflite.firstIntValue(
           await db.rawQuery(
-            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items')",
+            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers')",
           ),
         ) ??
         0;
@@ -782,6 +923,8 @@ class DatabaseHelper {
                WHEN 'payments' THEN 'Payment ₹' || printf('%.2f', COALESCE(p.amount, 0)) || ' (' || COALESCE(NULLIF(p.payment_mode, ''), 'CASH') || ')'
                WHEN 'expenses' THEN COALESCE(NULLIF(ex.title, ''), 'Expense #' || sq.local_id)
                WHEN 'catalog_items' THEN COALESCE(NULLIF(ci.name, ''), 'Item #' || sq.local_id)
+               WHEN 'compliance_filings' THEN COALESCE(NULLIF(cf.filing_type, ''), 'Filing') || ' • ' || COALESCE(cf.period_label, '')
+               WHEN 'recurring_retainers' THEN COALESCE(NULLIF(rr.service_name, ''), 'Retainer #' || sq.local_id)
                ELSE sq.entity_type || ' #' || sq.local_id
              END AS display_label,
              CASE sq.entity_type
@@ -790,6 +933,8 @@ class DatabaseHelper {
                WHEN 'payments' THEN COALESCE(NULLIF(pc.business_name, ''), NULLIF(pc.name, ''), '')
                WHEN 'expenses' THEN COALESCE(ex.category, '')
                WHEN 'catalog_items' THEN COALESCE(ci.hsn_sac, '')
+               WHEN 'compliance_filings' THEN COALESCE(NULLIF(cfc.business_name, ''), NULLIF(cfc.name, ''), '')
+               WHEN 'recurring_retainers' THEN COALESCE(NULLIF(rrc.business_name, ''), NULLIF(rrc.name, ''), '')
                ELSE ''
              END AS secondary_label
       FROM sync_queue sq
@@ -800,7 +945,11 @@ class DatabaseHelper {
       LEFT JOIN customers pc ON sq.entity_type = 'payments' AND pc.id = p.customer_id
       LEFT JOIN expenses ex ON sq.entity_type = 'expenses' AND ex.id = sq.local_id
       LEFT JOIN catalog_items ci ON sq.entity_type = 'catalog_items' AND ci.id = sq.local_id
-      WHERE sq.entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items')
+      LEFT JOIN compliance_filings cf ON sq.entity_type = 'compliance_filings' AND cf.id = sq.local_id
+      LEFT JOIN customers cfc ON sq.entity_type = 'compliance_filings' AND cfc.id = cf.customer_id
+      LEFT JOIN recurring_retainers rr ON sq.entity_type = 'recurring_retainers' AND rr.id = sq.local_id
+      LEFT JOIN customers rrc ON sq.entity_type = 'recurring_retainers' AND rrc.id = rr.customer_id
+      WHERE sq.entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers')
       ORDER BY sq.attempts DESC, sq.id ASC
       LIMIT ?
       ''',
@@ -847,33 +996,18 @@ class DatabaseHelper {
           (currentQueue.first['record_version'] as num?)?.toInt() ?? -1;
       if (currentVersion != recordVersion) return;
 
+      if (!_syncEntityTables.contains(entityType)) {
+        throw ArgumentError('Unsupported sync entity: $entityType');
+      }
+
       final operation = currentQueue.first['operation']?.toString() ?? 'upsert';
       if (operation != 'delete') {
-        const allowedTables = <String>{
-          'customers',
-          'invoices',
-          'invoice_items',
-          'payments',
-        };
-        if (!allowedTables.contains(entityType)) {
-          throw ArgumentError('Unsupported sync entity: $entityType');
-        }
         await txn.update(
           entityType,
           {'cloud_id': cloudId, 'sync_status': 'synced'},
-          where: 'id = ? AND sync_id = ? AND version = ?',
+          where: "id = ? AND sync_id = ? AND version = ? AND sync_status = 'pending'",
           whereArgs: [localId, syncId, recordVersion],
         );
-      } else {
-        const allowedTables = <String>{
-          'customers',
-          'invoices',
-          'invoice_items',
-          'payments',
-        };
-        if (!allowedTables.contains(entityType)) {
-          throw ArgumentError('Unsupported sync entity: $entityType');
-        }
       }
 
       await txn.delete(
@@ -930,6 +1064,71 @@ class DatabaseHelper {
     return (rows.first['id'] as num).toInt();
   }
 
+  Future<bool> _hasPendingDeleteTombstone(
+    DatabaseExecutor db,
+    String entityType,
+    String syncId,
+  ) async {
+    final rows = await db.query(
+      'sync_queue',
+      columns: ['id'],
+      where: "entity_type = ? AND sync_id = ? AND operation = 'delete'",
+      whereArgs: [entityType, syncId],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<bool> _prepareRemoteUpdate(
+    DatabaseExecutor db, {
+    required String entityType,
+    required String syncId,
+    required Map<String, dynamic> existingRow,
+    required Map<String, dynamic> incomingData,
+  }) async {
+    final localStatus = existingRow['sync_status']?.toString() ?? '';
+    final localVersion = _safeInt(existingRow['version']);
+    final remoteVersion = _safeInt(incomingData['version'], 1);
+    final localUpdated = existingRow['updated_at']?.toString() ?? '';
+    final remoteUpdated = incomingData['updated_at']?.toString() ?? '';
+
+    if (localStatus == 'pending') {
+      if (localVersion > remoteVersion) return false;
+      if (localVersion == remoteVersion &&
+          localUpdated.compareTo(remoteUpdated) >= 0) {
+        return false;
+      }
+      await db.delete(
+        'sync_queue',
+        where: "entity_type = ? AND sync_id = ? AND operation = 'upsert'",
+        whereArgs: [entityType, syncId],
+      );
+      return true;
+    }
+
+    if (localStatus == 'synced' &&
+        localVersion == remoteVersion &&
+        localUpdated == remoteUpdated) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _clearTargetedSyncQueue(
+    DatabaseExecutor db,
+    String entityType,
+    Iterable<String> syncIds,
+  ) async {
+    final cleanIds = syncIds.where((s) => s.isNotEmpty).toSet().toList();
+    if (cleanIds.isEmpty) return;
+    final placeholders = List.filled(cleanIds.length, '?').join(', ');
+    await db.delete(
+      'sync_queue',
+      where: 'entity_type = ? AND sync_id IN ($placeholders)',
+      whereArgs: [entityType, ...cleanIds],
+    );
+  }
+
   Future<void> applyRemoteCustomer(Map<String, dynamic> remote) {
     return _runRemoteSyncSerialized(() async {
       final db = await database;
@@ -948,17 +1147,54 @@ class DatabaseHelper {
         if (existingCust.isNotEmpty) {
           final custId = _safeInt(existingCust.first['id']);
           await db.transaction((txn) async {
-            final maxQ = Sqflite.firstIntValue(
-                  await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
-                ) ??
-                0;
-            await _deleteCustomerCascade(txn, custId);
-            await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
-            await txn.delete(
-              'sync_queue',
-              where: "entity_type = 'customers' AND sync_id = ?",
-              whereArgs: [syncId],
+            final invRows = await txn.query(
+              'invoices',
+              columns: ['sync_id'],
+              where: 'customer_id = ?',
+              whereArgs: [custId],
             );
+            final payRows = await txn.query(
+              'payments',
+              columns: ['sync_id'],
+              where: 'customer_id = ?',
+              whereArgs: [custId],
+            );
+            final filingRows = await txn.query(
+              'compliance_filings',
+              columns: ['sync_id'],
+              where: 'customer_id = ?',
+              whereArgs: [custId],
+            );
+            final retainerRows = await txn.query(
+              'recurring_retainers',
+              columns: ['sync_id'],
+              where: 'customer_id = ?',
+              whereArgs: [custId],
+            );
+
+            await _deleteCustomerCascade(txn, custId, restoreStock: false);
+
+            await _clearTargetedSyncQueue(
+              txn,
+              'payments',
+              payRows.map((r) => r['sync_id']?.toString() ?? ''),
+            );
+            await _clearTargetedSyncQueue(
+              txn,
+              'invoices',
+              invRows.map((r) => r['sync_id']?.toString() ?? ''),
+            );
+            await _clearTargetedSyncQueue(
+              txn,
+              'compliance_filings',
+              filingRows.map((r) => r['sync_id']?.toString() ?? ''),
+            );
+            await _clearTargetedSyncQueue(
+              txn,
+              'recurring_retainers',
+              retainerRows.map((r) => r['sync_id']?.toString() ?? ''),
+            );
+            await _clearTargetedSyncQueue(txn, 'customers', [syncId]);
           });
         }
         return;
@@ -994,9 +1230,13 @@ class DatabaseHelper {
         );
 
         if (existing.isNotEmpty) {
-          final localVersion = _safeInt(existing.first['version']);
-          final localStatus = existing.first['sync_status']?.toString() ?? '';
-          if (localStatus == 'pending' && localVersion > remoteVersion) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'customers',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: customerData,
+          )) {
             return;
           }
           await txn.update(
@@ -1006,6 +1246,9 @@ class DatabaseHelper {
             whereArgs: [syncId],
           );
         } else {
+          if (await _hasPendingDeleteTombstone(txn, 'customers', syncId)) {
+            return;
+          }
           await txn.insert('customers', customerData);
         }
       });
@@ -1030,17 +1273,19 @@ class DatabaseHelper {
         if (existingInv.isNotEmpty) {
           final invId = _safeInt(existingInv.first['id']);
           await db.transaction((txn) async {
-            final maxQ = Sqflite.firstIntValue(
-                  await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
-                ) ??
-                0;
-            await _deleteInvoiceCascade(txn, invId);
-            await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
-            await txn.delete(
-              'sync_queue',
-              where: "entity_type = 'invoices' AND sync_id = ?",
-              whereArgs: [syncId],
+            final payRows = await txn.query(
+              'payments',
+              columns: ['sync_id'],
+              where: 'invoice_id = ?',
+              whereArgs: [invId],
             );
+            await _deleteInvoiceCascade(txn, invId, restoreStock: false);
+            await _clearTargetedSyncQueue(
+              txn,
+              'payments',
+              payRows.map((r) => r['sync_id']?.toString() ?? ''),
+            );
+            await _clearTargetedSyncQueue(txn, 'invoices', [syncId]);
           });
         }
         return;
@@ -1059,26 +1304,29 @@ class DatabaseHelper {
         final custMobile = remote['customer_mobile']?.toString() ??
             remote['mobile']?.toString() ??
             '';
-        if (custMobile.isNotEmpty) {
-          final existingByMobile = await db.query(
-            'customers',
-            where: 'mobile = ?',
-            whereArgs: [custMobile],
-            limit: 1,
-          );
-          if (existingByMobile.isNotEmpty) {
-            localCustomerId = _safeInt(existingByMobile.first['id']);
+        // Only fall back to mobile/name matching when customer_sync_id is absent.
+        if (customerSyncId.isEmpty) {
+          if (custMobile.isNotEmpty) {
+            final existingByMobile = await db.query(
+              'customers',
+              where: 'mobile = ?',
+              whereArgs: [custMobile],
+              limit: 1,
+            );
+            if (existingByMobile.isNotEmpty) {
+              localCustomerId = _safeInt(existingByMobile.first['id']);
+            }
           }
-        }
-        if (localCustomerId == null && custName.isNotEmpty) {
-          final existingByName = await db.query(
-            'customers',
-            where: 'name = ?',
-            whereArgs: [custName],
-            limit: 1,
-          );
-          if (existingByName.isNotEmpty) {
-            localCustomerId = _safeInt(existingByName.first['id']);
+          if (localCustomerId == null && custName.isNotEmpty) {
+            final existingByName = await db.query(
+              'customers',
+              where: 'name = ?',
+              whereArgs: [custName],
+              limit: 1,
+            );
+            if (existingByName.isNotEmpty) {
+              localCustomerId = _safeInt(existingByName.first['id']);
+            }
           }
         }
         final nowIso = DateTime.now().toIso8601String();
@@ -1101,24 +1349,22 @@ class DatabaseHelper {
           'pan': remote['customer_pan']?.toString() ??
               remote['pan']?.toString() ??
               '',
-          'version': 1,
+          'version': 0,
           'sync_status': 'synced',
           'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
-          'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+          'updated_at': '',
         });
       }
 
       final remoteVersion = _safeInt(remote['version'], 1);
       final nowIso = DateTime.now().toIso8601String();
-      int? convertedFromId =
-          (remote['converted_from_id'] as num?)?.toInt();
       final convertedFromSyncId =
           remote['converted_from_sync_id']?.toString() ?? '';
+      int? convertedFromId;
       if (convertedFromSyncId.isNotEmpty) {
-        final resolvedId = await getInvoiceIdBySyncId(convertedFromSyncId);
-        if (resolvedId != null && resolvedId > 0) {
-          convertedFromId = resolvedId;
-        }
+        convertedFromId = await getInvoiceIdBySyncId(convertedFromSyncId);
+      } else {
+        convertedFromId = (remote['converted_from_id'] as num?)?.toInt();
       }
 
       final rawDocType =
@@ -1178,12 +1424,22 @@ class DatabaseHelper {
 
         int invoiceId;
         if (existing.isNotEmpty) {
-          final localVersion = _safeInt(existing.first['version']);
-          final localStatus = existing.first['sync_status']?.toString() ?? '';
-          if (localStatus == 'pending' && localVersion > remoteVersion) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'invoices',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: invoiceData,
+          )) {
             return;
           }
           invoiceId = _safeInt(existing.first['id']);
+          final oldItemRows = await txn.query(
+            'invoice_items',
+            columns: ['id'],
+            where: 'invoice_id = ?',
+            whereArgs: [invoiceId],
+          );
           await txn.update(
             'invoices',
             invoiceData,
@@ -1195,11 +1451,22 @@ class DatabaseHelper {
             where: 'invoice_id = ?',
             whereArgs: [invoiceId],
           );
-          await txn.delete(
-            'sync_queue',
-            where: "entity_type = 'invoice_items'",
-          );
+          final oldItemIds = oldItemRows
+              .map((e) => (e['id'] as num?)?.toInt())
+              .whereType<int>()
+              .toList();
+          if (oldItemIds.isNotEmpty) {
+            final placeholders = List.filled(oldItemIds.length, '?').join(', ');
+            await txn.delete(
+              'sync_queue',
+              where: "entity_type = 'invoice_items' AND local_id IN ($placeholders)",
+              whereArgs: oldItemIds,
+            );
+          }
         } else {
+          if (await _hasPendingDeleteTombstone(txn, 'invoices', syncId)) {
+            return;
+          }
           invoiceId = await txn.insert('invoices', invoiceData);
         }
 
@@ -1229,6 +1496,26 @@ class DatabaseHelper {
             'sync_status': 'synced',
           });
         }
+
+        // Link any out-of-order remote payments referencing this invoice_sync_id
+        final relinked = await txn.update(
+          'payments',
+          {
+            'invoice_id': invoiceId,
+            'customer_id': localCustomerId,
+            'sync_status': 'synced',
+            'updated_at': nowIso,
+          },
+          where: 'invoice_sync_id = ? AND (invoice_id IS NULL OR invoice_id <= 0)',
+          whereArgs: [syncId],
+        );
+        if (relinked > 0) {
+          await _recalculateInvoiceFromPayments(
+            txn,
+            invoiceId,
+            enqueueSync: false,
+          );
+        }
       });
     });
   }
@@ -1252,17 +1539,8 @@ class DatabaseHelper {
           final linkedInvoiceId = existingPay.isNotEmpty
               ? (existingPay.first['invoice_id'] as num?)?.toInt()
               : null;
-          final maxQ = Sqflite.firstIntValue(
-                await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
-              ) ??
-              0;
           await txn.delete('payments', where: 'sync_id = ?', whereArgs: [syncId]);
-          await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
-          await txn.delete(
-            'sync_queue',
-            where: "entity_type = 'payments' AND sync_id = ?",
-            whereArgs: [syncId],
-          );
+          await _clearTargetedSyncQueue(txn, 'payments', [syncId]);
           if (linkedInvoiceId != null && linkedInvoiceId > 0) {
             await _recalculateInvoiceFromPayments(
               txn,
@@ -1281,7 +1559,7 @@ class DatabaseHelper {
       }
 
       int? localInvoiceId;
-      final invoiceSyncId = remote['invoice_sync_id']?.toString();
+      final invoiceSyncId = remote['invoice_sync_id']?.toString().trim();
       if (invoiceSyncId != null && invoiceSyncId.isNotEmpty) {
         localInvoiceId = await getInvoiceIdBySyncId(invoiceSyncId);
       }
@@ -1308,10 +1586,10 @@ class DatabaseHelper {
             ? remote['customer_name'].toString()
             : 'Customer',
         'mobile': remote['customer_mobile']?.toString() ?? '',
-        'version': 1,
+        'version': 0,
         'sync_status': 'synced',
         'created_at': nowIso,
-        'updated_at': nowIso,
+        'updated_at': '',
       });
 
       final remoteVersion = _safeInt(remote['version'], 1);
@@ -1319,6 +1597,10 @@ class DatabaseHelper {
       final paymentData = <String, dynamic>{
         'customer_id': localCustomerId,
         'invoice_id': localInvoiceId,
+        'invoice_sync_id':
+            (invoiceSyncId != null && invoiceSyncId.isNotEmpty)
+                ? invoiceSyncId
+                : null,
         'amount': _safeDouble(remote['amount']),
         'payment_date': _safeIsoString(remote['payment_date']) ?? '',
         'payment_mode': remote['payment_mode']?.toString() ?? 'CASH',
@@ -1340,9 +1622,13 @@ class DatabaseHelper {
         );
 
         if (existing.isNotEmpty) {
-          final localVersion = _safeInt(existing.first['version']);
-          final localStatus = existing.first['sync_status']?.toString() ?? '';
-          if (localStatus == 'pending' && localVersion > remoteVersion) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'payments',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: paymentData,
+          )) {
             return;
           }
           await txn.update(
@@ -1352,6 +1638,9 @@ class DatabaseHelper {
             whereArgs: [syncId],
           );
         } else {
+          if (await _hasPendingDeleteTombstone(txn, 'payments', syncId)) {
+            return;
+          }
           await txn.insert('payments', paymentData);
         }
 
@@ -1375,17 +1664,8 @@ class DatabaseHelper {
       final deletedAt = _safeIsoString(remote['deleted_at']);
       if (deletedAt != null && deletedAt.isNotEmpty) {
         await db.transaction((txn) async {
-          final maxQ = Sqflite.firstIntValue(
-                await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
-              ) ??
-              0;
           await txn.delete('expenses', where: 'sync_id = ?', whereArgs: [syncId]);
-          await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
-          await txn.delete(
-            'sync_queue',
-            where: "entity_type = 'expenses' AND sync_id = ?",
-            whereArgs: [syncId],
-          );
+          await _clearTargetedSyncQueue(txn, 'expenses', [syncId]);
         });
         return;
       }
@@ -1418,9 +1698,13 @@ class DatabaseHelper {
           limit: 1,
         );
         if (existing.isNotEmpty) {
-          final localVersion = _safeInt(existing.first['version']);
-          final localStatus = existing.first['sync_status']?.toString() ?? '';
-          if (localStatus == 'pending' && localVersion > remoteVersion) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'expenses',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: expenseData,
+          )) {
             return;
           }
           await txn.update(
@@ -1430,6 +1714,9 @@ class DatabaseHelper {
             whereArgs: [syncId],
           );
         } else {
+          if (await _hasPendingDeleteTombstone(txn, 'expenses', syncId)) {
+            return;
+          }
           await txn.insert('expenses', expenseData);
         }
       });
@@ -1445,17 +1732,8 @@ class DatabaseHelper {
       final deletedAt = _safeIsoString(remote['deleted_at']);
       if (deletedAt != null && deletedAt.isNotEmpty) {
         await db.transaction((txn) async {
-          final maxQ = Sqflite.firstIntValue(
-                await txn.rawQuery('SELECT COALESCE(MAX(id), 0) FROM sync_queue'),
-              ) ??
-              0;
           await txn.delete('catalog_items', where: 'sync_id = ?', whereArgs: [syncId]);
-          await txn.delete('sync_queue', where: 'id > ?', whereArgs: [maxQ]);
-          await txn.delete(
-            'sync_queue',
-            where: "entity_type = 'catalog_items' AND sync_id = ?",
-            whereArgs: [syncId],
-          );
+          await _clearTargetedSyncQueue(txn, 'catalog_items', [syncId]);
         });
         return;
       }
@@ -1468,7 +1746,11 @@ class DatabaseHelper {
         'hsn_sac': remote['hsn_sac']?.toString() ?? '998233',
         'unit': remote['unit']?.toString() ?? 'Nos',
         'rate': _safeDouble(remote['rate']),
+        'purchase_price': _safeDouble(remote['purchase_price']),
         'gst_percent': _safeDouble(remote['gst_percent'], 18.0),
+        'track_stock': _safeInt(remote['track_stock'], 0),
+        'stock_qty': _safeDouble(remote['stock_qty']),
+        'low_stock_alert': _safeDouble(remote['low_stock_alert'], 5.0),
         'description': remote['description']?.toString(),
         'is_active': _safeInt(remote['is_active'], 1),
         'sync_id': syncId,
@@ -1487,9 +1769,13 @@ class DatabaseHelper {
           limit: 1,
         );
         if (existing.isNotEmpty) {
-          final localVersion = _safeInt(existing.first['version']);
-          final localStatus = existing.first['sync_status']?.toString() ?? '';
-          if (localStatus == 'pending' && localVersion > remoteVersion) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'catalog_items',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: itemData,
+          )) {
             return;
           }
           await txn.update(
@@ -1499,7 +1785,168 @@ class DatabaseHelper {
             whereArgs: [syncId],
           );
         } else {
+          if (await _hasPendingDeleteTombstone(txn, 'catalog_items', syncId)) {
+            return;
+          }
           await txn.insert('catalog_items', itemData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteComplianceFiling(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          await txn.delete('compliance_filings', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'compliance_filings', [syncId]);
+        });
+        return;
+      }
+
+      final customerSyncId = remote['customer_sync_id']?.toString() ?? '';
+      int localCustomerId;
+      if (customerSyncId.isNotEmpty) {
+        localCustomerId = (await getCustomerIdBySyncId(customerSyncId)) ?? 0;
+      } else {
+        localCustomerId = _safeInt(remote['customer_id']);
+      }
+      if (localCustomerId <= 0) return;
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = DateTime.now().toIso8601String();
+      final filingData = <String, dynamic>{
+        'customer_id': localCustomerId,
+        'filing_type': remote['filing_type']?.toString() ?? 'GSTR-3B',
+        'period_label': remote['period_label']?.toString() ?? '',
+        'due_date': _safeIsoString(remote['due_date']) ?? '',
+        'status': remote['status']?.toString() ?? 'PENDING',
+        'filed_date': _safeIsoString(remote['filed_date']),
+        'arn_ack_no': remote['arn_ack_no']?.toString(),
+        'fee_amount': _safeDouble(remote['fee_amount']),
+        'notes': remote['notes']?.toString(),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'compliance_filings',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'compliance_filings',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: filingData,
+          )) {
+            return;
+          }
+          await txn.update(
+            'compliance_filings',
+            filingData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          if (await _hasPendingDeleteTombstone(
+              txn, 'compliance_filings', syncId)) {
+            return;
+          }
+          await txn.insert('compliance_filings', filingData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteRecurringRetainer(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          await txn.delete('recurring_retainers', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'recurring_retainers', [syncId]);
+        });
+        return;
+      }
+
+      final customerSyncId = remote['customer_sync_id']?.toString() ?? '';
+      int localCustomerId;
+      if (customerSyncId.isNotEmpty) {
+        localCustomerId = (await getCustomerIdBySyncId(customerSyncId)) ?? 0;
+      } else {
+        localCustomerId = _safeInt(remote['customer_id']);
+      }
+      if (localCustomerId <= 0) return;
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = DateTime.now().toIso8601String();
+      final retainerData = <String, dynamic>{
+        'customer_id': localCustomerId,
+        'service_name': remote['service_name']?.toString() ?? 'GST Monthly Retainer',
+        'hsn_sac': remote['hsn_sac']?.toString() ?? '998233',
+        'rate': _safeDouble(remote['rate']),
+        'gst_percent': _safeDouble(remote['gst_percent'], 18.0),
+        'gst_type': remote['gst_type']?.toString() ?? 'LOCAL',
+        'frequency': remote['frequency']?.toString() ?? 'MONTHLY',
+        'next_due_date': _safeIsoString(remote['next_due_date']) ?? '',
+        'last_billed_date': _safeIsoString(remote['last_billed_date']),
+        'is_active': _safeInt(remote['is_active'], 1),
+        'notes': remote['notes']?.toString(),
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'recurring_retainers',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'recurring_retainers',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: retainerData,
+          )) {
+            return;
+          }
+          await txn.update(
+            'recurring_retainers',
+            retainerData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          if (await _hasPendingDeleteTombstone(
+              txn, 'recurring_retainers', syncId)) {
+            return;
+          }
+          await txn.insert('recurring_retainers', retainerData);
         }
       });
     });
@@ -2317,7 +2764,11 @@ class DatabaseHelper {
     );
   }
 
-  Future<int> _deleteCustomerCascade(DatabaseExecutor db, int customerId) async {
+  Future<int> _deleteCustomerCascade(
+    DatabaseExecutor db,
+    int customerId, {
+    bool restoreStock = true,
+  }) async {
     await db.delete(
       'payments',
       where: 'customer_id = ?',
@@ -2326,7 +2777,7 @@ class DatabaseHelper {
 
     final invoices = await db.query(
       'invoices',
-      columns: ['id'],
+      columns: ['id', 'doc_type'],
       where: 'customer_id = ?',
       whereArgs: [customerId],
     );
@@ -2335,6 +2786,21 @@ class DatabaseHelper {
       final invoiceId = (invoice['id'] as num?)?.toInt() ??
           int.tryParse(invoice['id']?.toString() ?? '') ??
           0;
+      if (restoreStock) {
+        final oldDocType = (invoice['doc_type'] ?? 'INVOICE').toString();
+        final oldItems = await db.query(
+          'invoice_items',
+          columns: ['service', 'quantity'],
+          where: 'invoice_id = ?',
+          whereArgs: [invoiceId],
+        );
+        await _adjustStockInTxn(
+          db,
+          items: oldItems,
+          docType: oldDocType,
+          reverse: true,
+        );
+      }
 
       await db.delete(
         'invoice_items',
@@ -2342,6 +2808,18 @@ class DatabaseHelper {
         whereArgs: [invoiceId],
       );
     }
+
+    await db.delete(
+      'compliance_filings',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'recurring_retainers',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
 
     await db.delete(
       'invoices',
@@ -2356,7 +2834,36 @@ class DatabaseHelper {
     );
   }
 
-  Future<int> _deleteInvoiceCascade(DatabaseExecutor db, int invoiceId) async {
+  Future<int> _deleteInvoiceCascade(
+    DatabaseExecutor db,
+    int invoiceId, {
+    bool restoreStock = true,
+  }) async {
+    if (restoreStock) {
+      final invRows = await db.query(
+        'invoices',
+        columns: ['doc_type'],
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+        limit: 1,
+      );
+      if (invRows.isNotEmpty) {
+        final oldDocType = (invRows.first['doc_type'] ?? 'INVOICE').toString();
+        final oldItems = await db.query(
+          'invoice_items',
+          columns: ['service', 'quantity'],
+          where: 'invoice_id = ?',
+          whereArgs: [invoiceId],
+        );
+        await _adjustStockInTxn(
+          db,
+          items: oldItems,
+          docType: oldDocType,
+          reverse: true,
+        );
+      }
+    }
+
     await db.delete(
       'payments',
       where: 'invoice_id = ?',
@@ -2382,18 +2889,17 @@ class DatabaseHelper {
     double? invoiceTotalOverride,
     bool enqueueSync = true,
   }) async {
-    double? invoiceTotal = invoiceTotalOverride;
-    if (invoiceTotal == null) {
-      final invList = await db.query(
-        'invoices',
-        columns: ['total'],
-        where: 'id = ?',
-        whereArgs: [invoiceId],
-        limit: 1,
-      );
-      if (invList.isEmpty) return;
-      invoiceTotal = (invList.first['total'] as num?)?.toDouble() ?? 0.0;
-    }
+    final invList = await db.query(
+      'invoices',
+      columns: ['total', 'updated_at'],
+      where: 'id = ?',
+      whereArgs: [invoiceId],
+      limit: 1,
+    );
+    if (invList.isEmpty) return;
+    final invoiceTotal = invoiceTotalOverride ??
+        ((invList.first['total'] as num?)?.toDouble() ?? 0.0);
+    final oldUpdatedAt = invList.first['updated_at']?.toString() ?? '';
 
     final payResult = await db.rawQuery(
       'SELECT COALESCE(SUM(amount), 0.0) as total_paid FROM payments WHERE invoice_id = ?',
@@ -2413,8 +2919,14 @@ class DatabaseHelper {
       'payment_status': newStatus,
     };
     if (!enqueueSync) {
+      var ts = DateTime.now().toIso8601String();
+      if (ts == oldUpdatedAt) {
+        ts = DateTime.now()
+            .add(const Duration(microseconds: 1))
+            .toIso8601String();
+      }
       updateData['sync_status'] = 'synced';
-      updateData['updated_at'] = DateTime.now().toIso8601String();
+      updateData['updated_at'] = ts;
     }
 
     await db.update(
@@ -2435,26 +2947,38 @@ class DatabaseHelper {
 
   Future<Map<String, int>> getSyncDiagnosticsCounts() async {
     final db = await database;
-    final custCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM customers'),
-        ) ??
-        0;
-    final invCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM invoices'),
-        ) ??
-        0;
-    final payCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM payments'),
-        ) ??
-        0;
+    Future<int> countTable(String table) async {
+      try {
+        return Sqflite.firstIntValue(
+              await db.rawQuery('SELECT COUNT(*) FROM $table'),
+            ) ??
+            0;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    final custCount = await countTable('customers');
+    final invCount = await countTable('invoices');
+    final payCount = await countTable('payments');
+    final expCount = await countTable('expenses');
+    final catCount = await countTable('catalog_items');
+    final compCount = await countTable('compliance_filings');
+    final retCount = await countTable('recurring_retainers');
     final queueCount = Sqflite.firstIntValue(
-          await db.rawQuery('SELECT COUNT(*) FROM sync_queue WHERE attempts < 5'),
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM sync_queue WHERE attempts < 5 AND entity_type <> 'invoice_items'",
+          ),
         ) ??
         0;
     return {
       'customers': custCount,
       'invoices': invCount,
       'payments': payCount,
+      'expenses': expCount,
+      'catalog_items': catCount,
+      'compliance_filings': compCount,
+      'recurring_retainers': retCount,
       'pending_queue': queueCount,
     };
   }
@@ -2484,6 +3008,13 @@ class DatabaseHelper {
   Future<int> insertInvoiceWithItems({
     required Map<String, dynamic> invoice,
     required List<Map<String, dynamic>> items,
+    bool adjustStock = false,
+    String? docTypeForStock,
+    double initialPaymentAmount = 0.0,
+    String initialPaymentMode = 'UPI',
+    String initialPaymentNotes = 'Received at billing',
+    DateTime? initialPaymentDate,
+    String? syncSequenceNumber,
   }) async {
     final db = await database;
 
@@ -2563,6 +3094,73 @@ class DatabaseHelper {
             amount,
           ],
         );
+      }
+
+      if (adjustStock) {
+        await _adjustStockInTxn(
+          txn,
+          items: items,
+          docType: docTypeForStock ?? (invoice['doc_type']?.toString() ?? 'INVOICE'),
+        );
+      }
+
+      if (syncSequenceNumber != null && syncSequenceNumber.trim().isNotEmpty) {
+        final m = RegExp(r'(\d+)$').firstMatch(syncSequenceNumber.trim());
+        final numVal = m != null ? int.tryParse(m.group(1) ?? '') : null;
+        if (numVal != null && numVal >= 1 && numVal < 999999) {
+          final rows =
+              await txn.query('invoice_sequence', where: 'id = 1', limit: 1);
+          if (rows.isEmpty) {
+            await txn.insert(
+              'invoice_sequence',
+              {'id': 1, 'next_number': numVal + 1},
+            );
+          } else {
+            final currentNext =
+                (rows.first['next_number'] as num?)?.toInt() ?? 1;
+            if (numVal >= currentNext) {
+              await txn.update(
+                'invoice_sequence',
+                {'next_number': numVal + 1},
+                where: 'id = 1',
+              );
+            }
+          }
+        }
+      }
+
+      final docTypeNorm =
+          (invoice['doc_type']?.toString() ?? 'INVOICE').trim().toUpperCase();
+      if (initialPaymentAmount > 0 &&
+          (docTypeNorm.isEmpty || docTypeNorm == 'INVOICE')) {
+        final customerId = (invoice['customer_id'] as num?)?.toInt() ?? 0;
+        if (customerId > 0) {
+          final totalVal = (invoice['total'] as num?)?.toDouble() ?? 0.0;
+          final effectivePaid = initialPaymentAmount > totalVal
+              ? totalVal
+              : initialPaymentAmount;
+          if (effectivePaid > 0) {
+            final pDate = initialPaymentDate ?? DateTime.now();
+            final pDateStr = pDate.toIso8601String();
+            final nowIso = DateTime.now().toIso8601String();
+            await txn.insert('payments', {
+              'customer_id': customerId,
+              'invoice_id': invoiceId,
+              'amount': effectivePaid,
+              'payment_date': pDateStr,
+              'payment_mode': initialPaymentMode,
+              'notes': initialPaymentNotes,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+              'sync_status': 'pending',
+            });
+            await _recalculateInvoiceFromPayments(
+              txn,
+              invoiceId,
+              invoiceTotalOverride: totalVal,
+            );
+          }
+        }
       }
 
       return invoiceId;
@@ -2675,6 +3273,31 @@ class DatabaseHelper {
     final db = await database;
 
     return await db.transaction<int>((txn) async {
+      final oldInvRows = await txn.query(
+        'invoices',
+        columns: ['doc_type'],
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+        limit: 1,
+      );
+      final oldDocType = oldInvRows.isNotEmpty
+          ? (oldInvRows.first['doc_type'] ?? 'INVOICE').toString()
+          : 'INVOICE';
+      final oldItems = await txn.query(
+        'invoice_items',
+        columns: ['id', 'service', 'quantity'],
+        where: 'invoice_id = ?',
+        whereArgs: [invoiceId],
+      );
+      if (oldItems.isNotEmpty) {
+        await _adjustStockInTxn(
+          txn,
+          items: oldItems,
+          docType: oldDocType,
+          reverse: true,
+        );
+      }
+
       await txn.update(
         'invoices',
         invoice,
@@ -2687,10 +3310,18 @@ class DatabaseHelper {
         where: 'invoice_id = ?',
         whereArgs: [invoiceId],
       );
-      await txn.delete(
-        'sync_queue',
-        where: "entity_type = 'invoice_items'",
-      );
+      final oldItemIds = oldItems
+          .map((e) => (e['id'] as num?)?.toInt())
+          .whereType<int>()
+          .toList();
+      if (oldItemIds.isNotEmpty) {
+        final placeholders = List.filled(oldItemIds.length, '?').join(', ');
+        await txn.delete(
+          'sync_queue',
+          where: "entity_type = 'invoice_items' AND local_id IN ($placeholders)",
+          whereArgs: oldItemIds,
+        );
+      }
 
       for (final item in items) {
         final service =
@@ -2767,6 +3398,13 @@ class DatabaseHelper {
         );
       }
 
+      final newDocType = (invoice['doc_type'] ?? 'INVOICE').toString();
+      await _adjustStockInTxn(
+        txn,
+        items: items,
+        docType: newDocType,
+      );
+
       final invoiceTotal = (invoice['total'] as num?)?.toDouble() ?? 0.0;
       await _recalculateInvoiceFromPayments(
         txn,
@@ -2817,15 +3455,16 @@ class DatabaseHelper {
   Future<double> getTotalInvoiceAmount() async {
     final db = await database;
 
-    final result = await db.rawQuery(
-      'SELECT SUM(total) as total FROM invoices WHERE $_realInvoiceFilter',
+    final invRes = await db.rawQuery(
+      'SELECT COALESCE(SUM(total), 0) as total FROM invoices WHERE $_realInvoiceFilter',
+    );
+    final cnRes = await db.rawQuery(
+      "SELECT COALESCE(SUM(total), 0) as total FROM invoices WHERE UPPER(COALESCE(doc_type, '')) = 'CREDIT_NOTE'",
     );
 
-    if (result.isEmpty || result.first['total'] == null) {
-      return 0.0;
-    }
-
-    return (result.first['total'] as num).toDouble();
+    final gross = (invRes.first['total'] as num?)?.toDouble() ?? 0.0;
+    final cn = (cnRes.first['total'] as num?)?.toDouble() ?? 0.0;
+    return (gross - cn).clamp(0.0, double.infinity);
   }
 
   // ============================================================
@@ -2851,25 +3490,12 @@ class DatabaseHelper {
   // ============================================================
 
   Future<double> getTotalOutstandingAmount() async {
-    final db = await database;
-    final result = await db.rawQuery(
-      '''
-      SELECT SUM(
-        CASE 
-          WHEN UPPER(COALESCE(payment_status, '')) = 'PAID' THEN 0 
-          ELSE MAX(0, total - COALESCE(paid_amount, 0)) 
-        END
-      ) as total
-      FROM invoices
-      WHERE $_realInvoiceFilter
-      ''',
-    );
-
-    if (result.isEmpty || result.first['total'] == null) {
-      return 0.0;
+    final summaries = await getAllCustomerAccountSummaries();
+    double total = 0.0;
+    for (final s in summaries.values) {
+      total += s['outstanding'] ?? 0.0;
     }
-
-    return (result.first['total'] as num).toDouble();
+    return total;
   }
 
   // ============================================================
@@ -3065,6 +3691,22 @@ class DatabaseHelper {
     return (result.first['total'] as num).toDouble();
   }
 
+  Future<double> getCustomerTotalCreditNotes(int customerId) async {
+    final db = await database;
+    final result = await db.rawQuery(
+      '''
+      SELECT SUM(total) as total
+      FROM invoices
+      WHERE customer_id = ? AND UPPER(COALESCE(doc_type, '')) = 'CREDIT_NOTE'
+      ''',
+      [customerId],
+    );
+    if (result.isEmpty || result.first['total'] == null) {
+      return 0.0;
+    }
+    return (result.first['total'] as num).toDouble();
+  }
+
   Future<double> getCustomerOutstanding(int customerId) async {
     final db = await database;
     final result = await db.rawQuery(
@@ -3081,15 +3723,21 @@ class DatabaseHelper {
       [customerId],
     );
 
-    if (result.isEmpty || result.first['due'] == null) {
-      return 0.0;
-    }
-
-    return (result.first['due'] as num).toDouble();
+    final rawDue = (result.isEmpty || result.first['due'] == null)
+        ? 0.0
+        : (result.first['due'] as num).toDouble();
+    final creditNotes = await getCustomerTotalCreditNotes(customerId);
+    final unallocRes = await db.rawQuery(
+      'SELECT COALESCE(SUM(amount), 0) as total FROM payments WHERE customer_id = ? AND invoice_id IS NULL',
+      [customerId],
+    );
+    final unallocPaid =
+        (unallocRes.first['total'] as num?)?.toDouble() ?? 0.0;
+    return (rawDue - creditNotes - unallocPaid).clamp(0.0, double.infinity);
   }
 
-  /// Returns a map of customerId -> {'invoiced': double, 'paid': double, 'outstanding': double}
-  /// in two grouped SQL queries instead of N+1 per-customer queries.
+  /// Returns a map of customerId -> {'invoiced': double, 'paid': double, 'credit_notes': double, 'outstanding': double}
+  /// in grouped SQL queries instead of N+1 per-customer queries.
   Future<Map<int, Map<String, double>>> getAllCustomerAccountSummaries() async {
     final db = await database;
 
@@ -3109,9 +3757,19 @@ class DatabaseHelper {
 
     final paymentRows = await db.rawQuery('''
       SELECT customer_id,
-             COALESCE(SUM(amount), 0) AS total_paid
+             COALESCE(SUM(amount), 0) AS total_paid,
+             COALESCE(SUM(CASE WHEN invoice_id IS NULL THEN amount ELSE 0 END), 0) AS unallocated_paid
       FROM payments
       WHERE customer_id IS NOT NULL
+      GROUP BY customer_id
+    ''');
+
+    final creditNoteRows = await db.rawQuery('''
+      SELECT customer_id,
+             COALESCE(SUM(total), 0) AS total_cn
+      FROM invoices
+      WHERE customer_id IS NOT NULL
+        AND UPPER(COALESCE(doc_type, '')) = 'CREDIT_NOTE'
       GROUP BY customer_id
     ''');
 
@@ -3123,6 +3781,7 @@ class DatabaseHelper {
       summaries[customerId] = {
         'invoiced': (row['total_invoiced'] as num?)?.toDouble() ?? 0.0,
         'paid': 0.0,
+        'credit_notes': 0.0,
         'outstanding': (row['outstanding'] as num?)?.toDouble() ?? 0.0,
       };
     }
@@ -3132,9 +3791,26 @@ class DatabaseHelper {
       if (customerId <= 0) continue;
       final existing = summaries.putIfAbsent(
         customerId,
-        () => {'invoiced': 0.0, 'paid': 0.0, 'outstanding': 0.0},
+        () => {'invoiced': 0.0, 'paid': 0.0, 'credit_notes': 0.0, 'outstanding': 0.0},
       );
       existing['paid'] = (row['total_paid'] as num?)?.toDouble() ?? 0.0;
+      final unallocated = (row['unallocated_paid'] as num?)?.toDouble() ?? 0.0;
+      existing['outstanding'] =
+          ((existing['outstanding'] ?? 0.0) - unallocated)
+              .clamp(0.0, double.infinity);
+    }
+
+    for (final row in creditNoteRows) {
+      final customerId = (row['customer_id'] as num?)?.toInt() ?? 0;
+      if (customerId <= 0) continue;
+      final cnAmt = (row['total_cn'] as num?)?.toDouble() ?? 0.0;
+      final existing = summaries.putIfAbsent(
+        customerId,
+        () => {'invoiced': 0.0, 'paid': 0.0, 'credit_notes': 0.0, 'outstanding': 0.0},
+      );
+      existing['credit_notes'] = cnAmt;
+      existing['outstanding'] =
+          ((existing['outstanding'] ?? 0.0) - cnAmt).clamp(0.0, double.infinity);
     }
 
     return summaries;
@@ -3162,28 +3838,50 @@ class DatabaseHelper {
     final db = await database;
     final invRows = await db.query(
       'invoices',
-      columns: ['invoice_date', 'total', 'paid_amount', 'payment_status', 'doc_type'],
+      columns: [
+        'customer_id',
+        'invoice_date',
+        'total',
+        'paid_amount',
+        'payment_status',
+        'doc_type',
+      ],
     );
     final payRows = await db.query(
       'payments',
-      columns: ['payment_date', 'amount'],
+      columns: ['customer_id', 'invoice_id', 'payment_date', 'amount'],
     );
 
     double billing = 0.0;
-    double outstanding = 0.0;
+    double fyCreditNotes = 0.0;
     int fyInvoiceCount = 0;
+    final perCustDue = <int, double>{};
+    final perCustCn = <int, double>{};
+    final perCustUnalloc = <int, double>{};
+
     for (final row in invRows) {
       final docType = (row['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      if (!FinancialYear.matches(row['invoice_date'], fyLabel)) continue;
+      final custId = (row['customer_id'] as num?)?.toInt() ?? 0;
+      final total = (row['total'] as num?)?.toDouble() ?? 0.0;
+
+      if (docType == 'CREDIT_NOTE') {
+        fyCreditNotes += total;
+        if (custId > 0) {
+          perCustCn[custId] = (perCustCn[custId] ?? 0.0) + total;
+        }
+        continue;
+      }
       if (docType.isNotEmpty && docType != 'INVOICE') continue;
-      if (FinancialYear.matches(row['invoice_date'], fyLabel)) {
-        fyInvoiceCount++;
-        final total = (row['total'] as num?)?.toDouble() ?? 0.0;
-        final paidAmt = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
-        final status = row['payment_status']?.toString().toUpperCase() ?? '';
-        billing += total;
-        if (status != 'PAID') {
-          final due = total - paidAmt;
-          if (due > 0) outstanding += due;
+
+      fyInvoiceCount++;
+      final paidAmt = (row['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      final status = row['payment_status']?.toString().toUpperCase() ?? '';
+      billing += total;
+      if (status != 'PAID') {
+        final due = total - paidAmt;
+        if (due > 0) {
+          perCustDue[custId] = (perCustDue[custId] ?? 0.0) + due;
         }
       }
     }
@@ -3191,12 +3889,27 @@ class DatabaseHelper {
     double paid = 0.0;
     for (final row in payRows) {
       if (FinancialYear.matches(row['payment_date'], fyLabel)) {
-        paid += (row['amount'] as num?)?.toDouble() ?? 0.0;
+        final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
+        paid += amt;
+        final invId = (row['invoice_id'] as num?)?.toInt() ?? 0;
+        final custId = (row['customer_id'] as num?)?.toInt() ?? 0;
+        if (invId <= 0 && custId > 0) {
+          perCustUnalloc[custId] = (perCustUnalloc[custId] ?? 0.0) + amt;
+        }
       }
     }
 
+    final allCustIds = <int>{...perCustDue.keys, ...perCustCn.keys, ...perCustUnalloc.keys};
+    double outstanding = 0.0;
+    for (final cid in allCustIds) {
+      final due = perCustDue[cid] ?? 0.0;
+      final cn = perCustCn[cid] ?? 0.0;
+      final unalloc = perCustUnalloc[cid] ?? 0.0;
+      outstanding += (due - cn - unalloc).clamp(0.0, double.infinity);
+    }
+
     return {
-      'billing': billing,
+      'billing': (billing - fyCreditNotes).clamp(0.0, double.infinity),
       'paid': paid,
       'outstanding': outstanding,
       'invoiceCount': fyInvoiceCount.toDouble(),
@@ -3503,14 +4216,30 @@ class DatabaseHelper {
 
     final totalInvoiced = await getCustomerTotalInvoiced(customerId);
     final totalPaid = await getCustomerTotalPaid(customerId);
+    final totalCreditNotes = await getCustomerTotalCreditNotes(customerId);
     final outstanding = await getCustomerOutstanding(customerId);
 
     final transactions = <Map<String, dynamic>>[];
 
     for (final inv in invoices) {
       final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      if (dt == 'CREDIT_NOTE') {
+        final date = FinancialYear.parseDate(inv['invoice_date']) ??
+            DateTime(2000);
+        transactions.add({
+          'type': 'CREDIT_NOTE',
+          'date': date,
+          'date_str': inv['invoice_date']?.toString() ?? '',
+          'ref_no': inv['invoice_number']?.toString() ?? 'Credit Note',
+          'particulars': 'Credit Note: ${inv['service']?.toString() ?? 'Adjustment'}',
+          'debit': 0.0,
+          'credit': (inv['total'] as num?)?.toDouble() ?? 0.0,
+          'data': inv,
+        });
+        continue;
+      }
       if (dt.isNotEmpty && dt != 'INVOICE') continue;
-      final date = DateTime.tryParse(inv['invoice_date']?.toString() ?? '') ??
+      final date = FinancialYear.parseDate(inv['invoice_date']) ??
           DateTime(2000);
       transactions.add({
         'type': 'INVOICE',
@@ -3525,7 +4254,7 @@ class DatabaseHelper {
     }
 
     for (final pay in payments) {
-      final date = DateTime.tryParse(pay['payment_date']?.toString() ?? '') ??
+      final date = FinancialYear.parseDate(pay['payment_date']) ??
           DateTime(2000);
       final mode = pay['payment_mode']?.toString() ?? 'Payment';
       final notes = pay['notes']?.toString() ?? '';
@@ -3558,6 +4287,7 @@ class DatabaseHelper {
       'payments': payments,
       'total_invoiced': totalInvoiced,
       'total_paid': totalPaid,
+      'total_credit_notes': totalCreditNotes,
       'outstanding': outstanding,
       'transactions': transactions,
     };
@@ -3947,7 +4677,11 @@ class DatabaseHelper {
     if (norm == 'INVOICE' || norm.isEmpty) {
       return peekNextInvoiceNumber();
     }
-    final prefix = norm == 'QUOTATION' ? 'PSTC-EST-' : 'PSTC-PI-';
+    final prefix = norm == 'QUOTATION'
+        ? 'PSTC-EST-'
+        : norm == 'CREDIT_NOTE'
+            ? 'PSTC-CN-'
+            : 'PSTC-PI-';
     final db = await database;
     final rows = await db.query(
       'invoices',
@@ -4006,10 +4740,15 @@ class DatabaseHelper {
       'converted_from_id': quotationId,
     };
 
-    return await insertInvoiceWithItems(
+    final newId = await insertInvoiceWithItems(
       invoice: newInvoiceMap,
       items: sourceItems,
     );
+    await adjustStockForInvoiceItems(
+      items: sourceItems,
+      docType: 'INVOICE',
+    );
+    return newId;
   }
 
   Future<List<Map<String, dynamic>>> getOverdueInvoices({int limit = 20}) async {
@@ -4072,14 +4811,76 @@ class DatabaseHelper {
 
   Future<int> updateCatalogItem(int id, Map<String, dynamic> item) async {
     final db = await database;
-    final data = Map<String, dynamic>.from(item);
-    data['updated_at'] = DateTime.now().toIso8601String();
+    final data = Map<String, dynamic>.from(item)
+      ..remove('updated_at')
+      ..remove('sync_status')
+      ..remove('version');
     return await db.update('catalog_items', data, where: 'id = ?', whereArgs: [id]);
   }
 
   Future<int> deleteCatalogItem(int id) async {
     final db = await database;
     return await db.delete('catalog_items', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> adjustCatalogItemStock(int id, double delta) async {
+    final db = await database;
+    await db.rawUpdate(
+      '''
+      UPDATE catalog_items
+      SET stock_qty = MAX(0, COALESCE(stock_qty, 0) + ?)
+      WHERE id = ?
+      ''',
+      [delta, id],
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getLowStockCatalogItems() async {
+    final db = await database;
+    return await db.query(
+      'catalog_items',
+      where: 'is_active = 1 AND track_stock = 1 AND stock_qty <= low_stock_alert',
+      orderBy: 'stock_qty ASC, name ASC',
+    );
+  }
+
+  Future<void> adjustStockForInvoiceItems({
+    required List<Map<String, dynamic>> items,
+    required String docType,
+  }) async {
+    final db = await database;
+    await _adjustStockInTxn(db, items: items, docType: docType);
+  }
+
+  /// Adjusts tracked catalog stock quantities inside [db] (or transaction).
+  /// When [reverse] is true (e.g. reverting old items on edit or delete),
+  /// the direction is inverted.
+  Future<void> _adjustStockInTxn(
+    DatabaseExecutor db, {
+    required List<Map<String, dynamic>> items,
+    required String docType,
+    bool reverse = false,
+  }) async {
+    final normDoc = docType.trim().toUpperCase();
+    if (normDoc != 'INVOICE' && normDoc != 'CREDIT_NOTE') return;
+    double sign = normDoc == 'CREDIT_NOTE' ? 1.0 : -1.0;
+    if (reverse) sign = -sign;
+
+    for (final it in items) {
+      final name = (it['service'] ?? it['name'] ?? '').toString().trim();
+      if (name.isEmpty) continue;
+      final qty = _safeDouble(it['quantity'], 0.0);
+      if (qty <= 0) continue;
+
+      await db.rawUpdate(
+        '''
+        UPDATE catalog_items
+        SET stock_qty = MAX(0, COALESCE(stock_qty, 0) + ?)
+        WHERE track_stock = 1 AND LOWER(TRIM(name)) = LOWER(?)
+        ''',
+        [sign * qty, name],
+      );
+    }
   }
 
   // ----------------- EXPENSES & CASHBOOK -----------------
@@ -4095,8 +4896,10 @@ class DatabaseHelper {
 
   Future<int> updateExpense(int id, Map<String, dynamic> expense) async {
     final db = await database;
-    final data = Map<String, dynamic>.from(expense);
-    data['updated_at'] = DateTime.now().toIso8601String();
+    final data = Map<String, dynamic>.from(expense)
+      ..remove('updated_at')
+      ..remove('sync_status')
+      ..remove('version');
     return await db.update('expenses', data, where: 'id = ?', whereArgs: [id]);
   }
 
@@ -4279,5 +5082,506 @@ class DatabaseHelper {
       });
     }
     return buckets;
+  }
+
+  // ============================================================
+  // DUPLICATE VOUCHER / CREDIT NOTE / RETAINERS / COMPLIANCE / GSTR-3B / SEARCH
+  // ============================================================
+
+  Future<int> duplicateInvoice(
+    int sourceId, {
+    String? targetDocType,
+    String? overrideDate,
+  }) async {
+    final source = await getInvoiceById(sourceId);
+    if (source == null) {
+      throw Exception('Source voucher not found.');
+    }
+    final sourceItems = await getInvoiceItems(sourceId);
+    final rawDt =
+        (targetDocType ?? source['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+    final docType = rawDt.isEmpty ? 'INVOICE' : rawDt;
+    final newNo = docType == 'INVOICE'
+        ? await getNextInvoiceNumber()
+        : await peekNextVoucherNumber(docType);
+    final today = DateTime.now();
+    final todayStr = overrideDate ?? today.toIso8601String().split('T').first;
+    final dueStr =
+        today.add(const Duration(days: 15)).toIso8601String().split('T').first;
+
+    final map = <String, dynamic>{
+      'invoice_number': newNo,
+      'invoice_date': todayStr,
+      'due_date': dueStr,
+      'customer_id': source['customer_id'],
+      'service': source['service'] ?? 'Professional Services',
+      'quantity': source['quantity'] ?? 1.0,
+      'rate': source['rate'] ?? 0.0,
+      'gst_percent': source['gst_percent'] ?? 0.0,
+      'gst_type': source['gst_type'] ?? 'LOCAL',
+      'subtotal': source['subtotal'] ?? 0.0,
+      'cgst': source['cgst'] ?? 0.0,
+      'sgst': source['sgst'] ?? 0.0,
+      'igst': source['igst'] ?? 0.0,
+      'gst_amount': source['gst_amount'] ?? 0.0,
+      'discount_amount': source['discount_amount'] ?? 0.0,
+      'discount_percent': source['discount_percent'] ?? 0.0,
+      'round_off': source['round_off'] ?? 0.0,
+      'total': source['total'] ?? 0.0,
+      'payment_status': 'PENDING',
+      'paid_amount': 0.0,
+      'prepared_by': source['prepared_by'] ?? 'Office Staff',
+      'doc_type': docType,
+      'notes': source['notes'],
+      'converted_from_id': sourceId,
+    };
+
+    final newId = await insertInvoiceWithItems(invoice: map, items: sourceItems);
+    if (docType == 'INVOICE' || docType == 'CREDIT_NOTE') {
+      await adjustStockForInvoiceItems(
+        items: sourceItems,
+        docType: docType,
+      );
+    }
+    return newId;
+  }
+
+  // ----------------- COMPLIANCE FILINGS TRACKER -----------------
+
+  Future<int> insertComplianceFiling(Map<String, dynamic> filing) async {
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+    final data = Map<String, dynamic>.from(filing);
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    return await db.insert('compliance_filings', data);
+  }
+
+  Future<int> updateComplianceFiling(int id, Map<String, dynamic> filing) async {
+    final db = await database;
+    final data = Map<String, dynamic>.from(filing)
+      ..remove('updated_at')
+      ..remove('sync_status')
+      ..remove('version');
+    return await db.update(
+      'compliance_filings',
+      data,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<int> deleteComplianceFiling(int id) async {
+    final db = await database;
+    return await db.delete('compliance_filings', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, dynamic>>> getComplianceFilings({
+    String? statusFilter,
+    String? typeFilter,
+    int? customerId,
+  }) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT cf.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS client_name,
+             c.name AS contact_name,
+             c.mobile AS client_mobile,
+             c.gstin AS client_gstin
+      FROM compliance_filings cf
+      LEFT JOIN customers c ON c.id = cf.customer_id
+      ORDER BY cf.due_date ASC, cf.id DESC
+    ''');
+    return rows.where((r) {
+      if (customerId != null &&
+          (r['customer_id'] as num?)?.toInt() != customerId) {
+        return false;
+      }
+      if (statusFilter != null &&
+          statusFilter.isNotEmpty &&
+          statusFilter != 'ALL' &&
+          (r['status'] ?? 'PENDING').toString().toUpperCase() !=
+              statusFilter.toUpperCase()) {
+        return false;
+      }
+      if (typeFilter != null &&
+          typeFilter.isNotEmpty &&
+          typeFilter != 'ALL' &&
+          (r['filing_type'] ?? '').toString().toUpperCase() !=
+              typeFilter.toUpperCase()) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<int> seedMonthlyGstFilingsForPeriod({
+    required String periodLabel,
+    required String gstr1DueDate,
+    required String gstr3bDueDate,
+  }) async {
+    final customers = await getCustomers();
+    final existing = await getComplianceFilings();
+    int added = 0;
+
+    for (final c in customers) {
+      final cid = (c['id'] as num?)?.toInt() ?? 0;
+      if (cid <= 0) continue;
+      final gstin = (c['gstin'] ?? '').toString().trim();
+      if (gstin.isEmpty) continue;
+
+      final hasGstr1 = existing.any((e) =>
+          (e['customer_id'] as num?)?.toInt() == cid &&
+          (e['filing_type'] ?? '').toString().toUpperCase() == 'GSTR-1' &&
+          (e['period_label'] ?? '').toString() == periodLabel);
+      if (!hasGstr1) {
+        await insertComplianceFiling({
+          'customer_id': cid,
+          'filing_type': 'GSTR-1',
+          'period_label': periodLabel,
+          'due_date': gstr1DueDate,
+          'status': 'PENDING',
+          'fee_amount': 1000.0,
+        });
+        added++;
+      }
+
+      final hasGstr3b = existing.any((e) =>
+          (e['customer_id'] as num?)?.toInt() == cid &&
+          (e['filing_type'] ?? '').toString().toUpperCase() == 'GSTR-3B' &&
+          (e['period_label'] ?? '').toString() == periodLabel);
+      if (!hasGstr3b) {
+        await insertComplianceFiling({
+          'customer_id': cid,
+          'filing_type': 'GSTR-3B',
+          'period_label': periodLabel,
+          'due_date': gstr3bDueDate,
+          'status': 'PENDING',
+          'fee_amount': 1000.0,
+        });
+        added++;
+      }
+    }
+    return added;
+  }
+
+  // ----------------- RECURRING RETAINERS -----------------
+
+  Future<int> insertRecurringRetainer(Map<String, dynamic> retainer) async {
+    final db = await database;
+    final nowIso = DateTime.now().toIso8601String();
+    final data = Map<String, dynamic>.from(retainer);
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    return await db.insert('recurring_retainers', data);
+  }
+
+  Future<int> updateRecurringRetainer(
+      int id, Map<String, dynamic> retainer) async {
+    final db = await database;
+    final data = Map<String, dynamic>.from(retainer)
+      ..remove('updated_at')
+      ..remove('sync_status')
+      ..remove('version');
+    return await db.update(
+      'recurring_retainers',
+      data,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<int> deleteRecurringRetainer(int id) async {
+    final db = await database;
+    return await db.delete('recurring_retainers', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, dynamic>>> getRecurringRetainers({
+    bool activeOnly = false,
+    int? customerId,
+  }) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT rr.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS client_name,
+             c.mobile AS client_mobile,
+             c.gstin AS client_gstin
+      FROM recurring_retainers rr
+      LEFT JOIN customers c ON c.id = rr.customer_id
+      ${activeOnly ? 'WHERE rr.is_active = 1' : ''}
+      ORDER BY rr.next_due_date ASC, rr.id DESC
+    ''');
+    if (customerId != null) {
+      return rows
+          .where((r) => (r['customer_id'] as num?)?.toInt() == customerId)
+          .toList();
+    }
+    return rows;
+  }
+
+  DateTime _advanceRetainerDate(DateTime base, String frequency) {
+    final norm = frequency.trim().toUpperCase();
+    int addMonths = 1;
+    if (norm == 'QUARTERLY') {
+      addMonths = 3;
+    } else if (norm == 'YEARLY' || norm == 'ANNUAL') {
+      addMonths = 12;
+    }
+    final targetMonthTotal = base.year * 12 + (base.month - 1) + addMonths;
+    final targetYear = targetMonthTotal ~/ 12;
+    final targetMonth = (targetMonthTotal % 12) + 1;
+    final lastDayOfTarget = DateTime(targetYear, targetMonth + 1, 0).day;
+    final safeDay = base.day > lastDayOfTarget ? lastDayOfTarget : base.day;
+    return DateTime(targetYear, targetMonth, safeDay);
+  }
+
+  Future<int> generateInvoiceFromRetainer(int retainerId) async {
+    final db = await database;
+    final rows = await db.query(
+      'recurring_retainers',
+      where: 'id = ?',
+      whereArgs: [retainerId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw Exception('Recurring retainer not found.');
+    }
+    final r = rows.first;
+    final custId = (r['customer_id'] as num).toInt();
+    final rate = (r['rate'] as num?)?.toDouble() ?? 0.0;
+    final gstPct = (r['gst_percent'] as num?)?.toDouble() ?? 18.0;
+    final gstType = (r['gst_type'] ?? 'LOCAL').toString().toUpperCase();
+    final isNoGst = gstType == 'WITHOUT_GST' || gstPct <= 0;
+    final isInter = gstType == 'INTERSTATE';
+    final gstAmt = isNoGst ? 0.0 : rate * (gstPct / 100.0);
+    final cgst = (!isNoGst && !isInter) ? gstAmt / 2.0 : 0.0;
+    final sgst = (!isNoGst && !isInter) ? gstAmt / 2.0 : 0.0;
+    final igst = (!isNoGst && isInter) ? gstAmt : 0.0;
+    final total = rate + gstAmt;
+
+    final invNo = await getNextInvoiceNumber();
+    final today = DateTime.now();
+    final todayStr = today.toIso8601String().split('T').first;
+    final dueStr =
+        today.add(const Duration(days: 15)).toIso8601String().split('T').first;
+    final serviceName = (r['service_name'] ?? 'Monthly Retainer').toString();
+    final hsn = (r['hsn_sac'] ?? '998233').toString();
+
+    final newInvId = await insertInvoiceWithItems(
+      invoice: {
+        'invoice_number': invNo,
+        'invoice_date': todayStr,
+        'due_date': dueStr,
+        'customer_id': custId,
+        'service': serviceName,
+        'quantity': 1.0,
+        'rate': rate,
+        'gst_percent': isNoGst ? 0.0 : gstPct,
+        'gst_type': gstType,
+        'subtotal': rate,
+        'cgst': cgst,
+        'sgst': sgst,
+        'igst': igst,
+        'gst_amount': gstAmt,
+        'discount_amount': 0.0,
+        'discount_percent': 0.0,
+        'round_off': 0.0,
+        'total': total,
+        'payment_status': 'PENDING',
+        'paid_amount': 0.0,
+        'doc_type': 'INVOICE',
+        'notes': r['notes'],
+      },
+      items: [
+        {
+          'service': serviceName,
+          'description': 'Recurring ${r['frequency']} Retainer',
+          'sac_code': hsn,
+          'quantity': 1.0,
+          'rate': rate,
+          'gst_percent': isNoGst ? 0.0 : gstPct,
+          'gst_type': gstType,
+          'subtotal': rate,
+          'cgst': cgst,
+          'sgst': sgst,
+          'igst': igst,
+          'gst_amount': gstAmt,
+          'total': total,
+        }
+      ],
+    );
+
+    final baseNext = FinancialYear.parseDate(r['next_due_date']) ?? today;
+    final nextDue = _advanceRetainerDate(baseNext, (r['frequency'] ?? 'MONTHLY').toString());
+    await updateRecurringRetainer(retainerId, {
+      'last_billed_date': todayStr,
+      'next_due_date': nextDue.toIso8601String().split('T').first,
+    });
+    return newInvId;
+  }
+
+  // ----------------- GSTR-3B & ITC ESTIMATOR -----------------
+
+  Future<Map<String, dynamic>> getGstr3bItcSummary({
+    String? fyLabel,
+    DateTime? month,
+  }) async {
+    final invoices = await getInvoices();
+    final expenses = await getExpenses(fyLabel: fyLabel);
+
+    bool matchesFilter(dynamic rawDate) {
+      final dt = FinancialYear.parseDate(rawDate);
+      if (month != null) {
+        return dt != null && dt.year == month.year && dt.month == month.month;
+      }
+      if (fyLabel != null && fyLabel != FinancialYear.allTime) {
+        return FinancialYear.matches(rawDate, fyLabel);
+      }
+      return true;
+    }
+
+    double outTaxable = 0, outCgst = 0, outSgst = 0, outIgst = 0;
+    double cnTaxable = 0, cnCgst = 0, cnSgst = 0, cnIgst = 0;
+    int invCount = 0;
+    int cnCount = 0;
+
+    for (final inv in invoices) {
+      if (!matchesFilter(inv['invoice_date'])) continue;
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      final rawSub = (((inv['subtotal'] as num?)?.toDouble() ?? 0.0) -
+              ((inv['discount_amount'] as num?)?.toDouble() ?? 0.0))
+          .clamp(0.0, double.infinity);
+      final tot = (inv['total'] as num?)?.toDouble() ?? 0.0;
+      final gstAmt = (inv['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      final sub = rawSub > 0 ? rawSub : (tot - gstAmt).clamp(0.0, double.infinity);
+      final cg = (inv['cgst'] as num?)?.toDouble() ?? 0.0;
+      final sg = (inv['sgst'] as num?)?.toDouble() ?? 0.0;
+      final ig = (inv['igst'] as num?)?.toDouble() ?? 0.0;
+
+      if (dt == 'CREDIT_NOTE') {
+        cnCount++;
+        cnTaxable += sub;
+        cnCgst += cg;
+        cnSgst += sg;
+        cnIgst += ig;
+      } else if (dt.isEmpty || dt == 'INVOICE') {
+        invCount++;
+        outTaxable += sub;
+        outCgst += cg;
+        outSgst += sg;
+        outIgst += ig;
+      }
+    }
+
+    double inputItcTotal = 0.0;
+    int expWithGstCount = 0;
+    for (final e in expenses) {
+      if (!matchesFilter(e['expense_date'])) continue;
+      final gst = (e['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      if (gst > 0) {
+        expWithGstCount++;
+        inputItcTotal += gst;
+      }
+    }
+
+    final netTaxable = (outTaxable - cnTaxable).clamp(0.0, double.infinity);
+    final netCgst = (outCgst - cnCgst).clamp(0.0, double.infinity);
+    final netSgst = (outSgst - cnSgst).clamp(0.0, double.infinity);
+    final netIgst = (outIgst - cnIgst).clamp(0.0, double.infinity);
+    final netOutputTotal = netCgst + netSgst + netIgst;
+    final netGstPayable =
+        (netOutputTotal - inputItcTotal).clamp(0.0, double.infinity);
+    final itcCarryForward =
+        (inputItcTotal - netOutputTotal).clamp(0.0, double.infinity);
+
+    return {
+      'outwardTaxable': outTaxable,
+      'outwardCgst': outCgst,
+      'outwardSgst': outSgst,
+      'outwardIgst': outIgst,
+      'creditNoteTaxable': cnTaxable,
+      'creditNoteCgst': cnCgst,
+      'creditNoteSgst': cnSgst,
+      'creditNoteIgst': cnIgst,
+      'creditNoteTaxTotal': cnCgst + cnSgst + cnIgst,
+      'netTaxable': netTaxable,
+      'netOutputCgst': netCgst,
+      'netOutputSgst': netSgst,
+      'netOutputIgst': netIgst,
+      'netOutputTotal': netOutputTotal,
+      'inputItcTotal': inputItcTotal,
+      'inputItcCgst': inputItcTotal / 2.0,
+      'inputItcSgst': inputItcTotal / 2.0,
+      'netGstPayable': netGstPayable,
+      'itcCarryForward': itcCarryForward,
+      'invoiceCount': invCount,
+      'creditNoteCount': cnCount,
+      'expenseWithGstCount': expWithGstCount,
+    };
+  }
+
+  // ----------------- GLOBAL QUICK SEARCH (CTRL+K) -----------------
+
+  Future<Map<String, List<Map<String, dynamic>>>> globalSearch(
+      String query) async {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      return {
+        'customers': [],
+        'invoices': [],
+        'catalog': [],
+        'expenses': [],
+        'filings': [],
+      };
+    }
+
+    final customers = await getCustomers();
+    final invoices = await getInvoices();
+    final catalog = await getCatalogItems();
+    final expenses = await getExpenses();
+    final filings = await getComplianceFilings();
+
+    return {
+      'customers': customers
+          .where((c) {
+            return '${c['name']} ${c['business_name']} ${c['mobile']} ${c['gstin']} ${c['pan']}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(8)
+          .toList(),
+      'invoices': invoices
+          .where((i) {
+            return '${i['invoice_number']} ${i['service']} ${i['customer_name']} ${i['business_name']} ${i['doc_type']}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(8)
+          .toList(),
+      'catalog': catalog
+          .where((c) {
+            return '${c['name']} ${c['hsn_sac']} ${c['description']}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'expenses': expenses
+          .where((e) {
+            return '${e['title']} ${e['category']} ${e['vendor_name']}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'filings': filings
+          .where((f) {
+            return '${f['filing_type']} ${f['period_label']} ${f['client_name']} ${f['status']} ${f['arn_ack_no']}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+    };
   }
 }

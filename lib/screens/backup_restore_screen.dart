@@ -1,8 +1,10 @@
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -217,11 +219,17 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         mimeType: 'application/octet-stream',
       );
 
-      if (!mounted) return;
-
       if (savedUri == null) {
+        if (!mounted) return;
         _message('Backup cancelled.');
       } else {
+        if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+          final file = File(savedUri.toFilePath());
+          if (!await file.exists() || await file.length() == 0) {
+            await file.writeAsBytes(bytes, flush: true);
+          }
+        }
+        if (!mounted) return;
         _message('Backup saved successfully.');
       }
     } catch (e) {
