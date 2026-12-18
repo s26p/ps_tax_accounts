@@ -4,8 +4,11 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+
+import '../widgets/app_lock_gate.dart';
 
 class CsvExportService {
   static String sanitizeCsvCell(dynamic value) {
@@ -151,7 +154,9 @@ class CsvExportService {
 
   static Uint8List encodeCsvWithBom(String csvContent) {
     const bom = [0xEF, 0xBB, 0xBF];
-    final body = utf8.encode(csvContent);
+    final normalized =
+        csvContent.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
+    final body = utf8.encode(normalized);
     return Uint8List.fromList([...bom, ...body]);
   }
 
@@ -163,44 +168,26 @@ class CsvExportService {
   }) async {
     final safeName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final bytes = encodeCsvWithBom(csvContent);
-    if (share) {
-      if (kIsWeb) {
-        await SharePlus.instance.share(
-          ShareParams(
-            subject: safeName,
-            files: [XFile.fromData(bytes, name: safeName, mimeType: 'text/csv')],
-            fileNameOverrides: [safeName],
-          ),
-        );
-        return;
-      }
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$safeName');
-      await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(
-        ShareParams(
-          subject: safeName,
-          files: [XFile(file.path, name: safeName, mimeType: 'text/csv')],
-          fileNameOverrides: [safeName],
+
+    Future<void> saveViaPicker() async {
+      final savedUri = await AppLockGate.runWithoutLock(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Save CSV Export',
+          fileName: safeName,
+          bytes: bytes,
+          type: FileType.custom,
+          allowedExtensions: ['csv'],
         ),
       );
-      return;
-    }
-
-    final savedUri = await FilePicker.saveFile(
-      dialogTitle: 'Save CSV Export',
-      fileName: safeName,
-      bytes: bytes,
-      type: FileType.custom,
-      allowedExtensions: ['csv'],
-    );
-    if (savedUri != null && savedUri.toString().trim().isNotEmpty) {
-      if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+      final hasNativeUri =
+          savedUri != null && savedUri.toString().trim().isNotEmpty;
+      if (hasNativeUri &&
+          !kIsWeb &&
+          (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
         final file = File(savedUri.toFilePath());
-        if (!await file.exists() || await file.length() == 0) {
-          await file.writeAsBytes(bytes, flush: true);
-        }
+        await file.writeAsBytes(bytes, flush: true);
       }
+      if (!hasNativeUri && !kIsWeb) return;
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -209,5 +196,49 @@ class CsvExportService {
         ),
       );
     }
+
+    if (share) {
+      try {
+        late final ShareResult result;
+        if (kIsWeb) {
+          result = await AppLockGate.runWithoutLock(
+            () => SharePlus.instance.share(
+              ShareParams(
+                subject: safeName,
+                files: [
+                  XFile.fromData(bytes, name: safeName, mimeType: 'text/csv'),
+                ],
+                fileNameOverrides: [safeName],
+              ),
+            ),
+          );
+        } else {
+          final dir = await getTemporaryDirectory();
+          final file = File('${dir.path}${Platform.pathSeparator}$safeName');
+          await file.writeAsBytes(bytes, flush: true);
+          result = await AppLockGate.runWithoutLock(
+            () => SharePlus.instance.share(
+              ShareParams(
+                subject: safeName,
+                files: [XFile(file.path, name: safeName, mimeType: 'text/csv')],
+                fileNameOverrides: [safeName],
+              ),
+            ),
+          );
+        }
+        if (result.status == ShareResultStatus.unavailable) {
+          await saveViaPicker();
+        }
+      } on UnimplementedError {
+        await saveViaPicker();
+      } on MissingPluginException {
+        await saveViaPicker();
+      } on PlatformException {
+        await saveViaPicker();
+      }
+      return;
+    }
+
+    await saveViaPicker();
   }
 }

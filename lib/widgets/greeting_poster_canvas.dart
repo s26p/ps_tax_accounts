@@ -285,6 +285,11 @@ class GreetingPosterCanvas extends StatelessWidget {
         customBackgroundBytes!,
         fit: BoxFit.cover,
         alignment: Alignment.center,
+        errorBuilder: (_, _, _) => Container(
+          color: const Color(0xFF1E293B),
+          alignment: Alignment.center,
+          child: Icon(event.icon, color: Colors.white70, size: 48),
+        ),
       );
     }
     return Image.asset(

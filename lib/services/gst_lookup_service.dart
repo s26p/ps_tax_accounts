@@ -96,18 +96,19 @@ class GstLookupService {
     '99': 'Centre Jurisdiction',
   };
 
-  /// Normalizes GSTIN string (trimmed, uppercase, alphanumeric only).
+  /// Normalizes GSTIN string (trimmed, uppercase, stripping spaces/hyphens only).
   static String cleanGstin(String input) {
-    return input.trim().toUpperCase().replaceAll(RegExp(r'[^0-9A-Z]'), '');
+    return input.trim().toUpperCase().replaceAll(RegExp(r'[\s\-]'), '');
   }
 
   /// Validates standard 15-character GSTIN format:
-  /// 2 digits (state) + 10 chars (PAN) + 1 char (entity) + 'Z' + 1 checksum
+  /// 2 digits (valid Indian GST state code) + 10 chars (PAN) + 1 char (entity) + 'Z' + 1 checksum
   static bool isValidGstinFormat(String input) {
     final clean = cleanGstin(input);
     if (clean.length != 15) return false;
     final regex = RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$');
-    return regex.hasMatch(clean);
+    if (!regex.hasMatch(clean)) return false;
+    return stateMap.containsKey(clean.substring(0, 2));
   }
 
   /// Extracts constitution / entity type from the 4th character of PAN.
@@ -159,14 +160,30 @@ class GstLookupService {
     );
   }
 
-  /// Gets saved API key from SharedPreferences (or defaults to pre-configured key).
+  /// Gets saved API key from SharedPreferences (falling back to default key
+  /// only for the default gstinapi.in provider).
   static Future<String?> getSavedApiKey() async {
     final prefs = await SharedPreferences.getInstance();
     final key = prefs.getString(prefApiKey);
     if (key != null && key.trim().isNotEmpty) {
       return key.trim();
     }
-    return defaultApiKey;
+    final provider = (prefs.getString(prefApiProvider) ?? '').trim();
+    if (provider.isEmpty || provider == providerGstinApi) {
+      return defaultApiKey;
+    }
+    return null;
+  }
+
+  static String? _extractApiMessage(dynamic payload) {
+    if (payload is! Map) return null;
+    for (final key in const ['message', 'error', 'msg', 'statusDesc']) {
+      final raw = payload[key];
+      if (raw is String && raw.trim().isNotEmpty) {
+        return raw.trim();
+      }
+    }
+    return null;
   }
 
   /// Saves API key in SharedPreferences.
@@ -257,7 +274,7 @@ class GstLookupService {
     final offline = parseOffline(input);
     final clean = offline.gstin;
 
-    if (clean.length < 15) {
+    if (!isValidGstinFormat(clean)) {
       return GstDetails(
         gstin: clean,
         pan: offline.pan,
@@ -265,7 +282,9 @@ class GstLookupService {
         stateCode: offline.stateCode,
         constitution: offline.constitution,
         isOnlineVerified: false,
-        message: 'GSTIN must be 15 characters long.',
+        message: clean.length != 15
+            ? 'GSTIN must be 15 characters long.'
+            : 'Invalid GSTIN format or state code.',
       );
     }
 
@@ -422,23 +441,33 @@ class GstLookupService {
               address = '${offline.state}, India';
             }
 
+            if (tradeName.isNotEmpty || legalName.isNotEmpty) {
+              return GstDetails(
+                gstin: clean,
+                legalName: legalName,
+                tradeName: tradeName,
+                pan: offline.pan,
+                state: offline.state,
+                stateCode: offline.stateCode,
+                address: address,
+                status: status.isNotEmpty ? status : 'ACTIVE',
+                taxpayerType: taxpayerType,
+                constitution: constitution,
+                isOnlineVerified: true,
+                message: 'Verified successfully from GST portal',
+              );
+            }
             return GstDetails(
               gstin: clean,
-              legalName: legalName,
-              tradeName: tradeName,
               pan: offline.pan,
               state: offline.state,
               stateCode: offline.stateCode,
-              address: address,
-              status: status.isNotEmpty ? status : 'ACTIVE',
-              taxpayerType: taxpayerType,
-              constitution: constitution,
-              isOnlineVerified: true,
-              message: 'Verified successfully from GST portal',
+              constitution: offline.constitution,
+              isOnlineVerified: false,
+              message: _extractApiMessage(body) ?? '[$provider] GSTIN record not found',
             );
           } else {
-            final errMsg = body['message']?.toString() ??
-                body['error']?.toString() ??
+            final errMsg = _extractApiMessage(body) ??
                 'GSTIN not found or Invalid API key';
             return GstDetails(
               gstin: clean,
@@ -456,10 +485,8 @@ class GstLookupService {
       String errorMsg = 'HTTP ${response.statusCode} Error';
       try {
         final errJson = jsonDecode(response.body);
-        if (errJson is Map && (errJson['message'] != null || errJson['error'] != null)) {
-          final serverMsg = (errJson['message'] ?? errJson['error']).toString().trim();
-          if (serverMsg.isNotEmpty) errorMsg = serverMsg;
-        }
+        final serverMsg = _extractApiMessage(errJson);
+        if (serverMsg != null) errorMsg = serverMsg;
       } catch (_) {}
 
       if (response.statusCode == 402) {

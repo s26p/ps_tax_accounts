@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
@@ -11,6 +12,7 @@ import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/invoice_pdf_service.dart';
 import '../services/payment_reminder_service.dart';
+import '../widgets/app_lock_gate.dart';
 import 'bank_details_screen.dart';
 import 'create_invoice_screen.dart';
 import 'customer_details_screen.dart';
@@ -55,6 +57,29 @@ class _InvoiceDetailsScreenState
     _initCustomerFromInvoice();
     _loadPdfDesignPrefs();
     loadCustomer();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onSyncEvent);
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onSyncEvent);
+    super.dispose();
+  }
+
+  Future<void> _onSyncEvent() async {
+    if (!mounted || isGeneratingPdf) return;
+    final currentInv = _updatedInvoice ?? widget.invoice;
+    final invId = int.tryParse('${currentInv['id'] ?? ''}');
+    if (invId != null && invId > 0) {
+      try {
+        final fresh = await DatabaseHelper.instance.getInvoiceById(invId);
+        if (fresh != null && mounted) {
+          setState(() => _updatedInvoice = fresh);
+        }
+      } catch (_) {}
+    }
+    await loadCustomer();
   }
 
   Future<void> _loadPdfDesignPrefs() async {
@@ -235,252 +260,37 @@ class _InvoiceDetailsScreenState
     final invId = (inv['id'] as num?)?.toInt();
     if (invId == null) return;
 
-    final amountController =
-        TextEditingController(text: pendingDue.toStringAsFixed(2));
-    final notesController = TextEditingController();
-    String paymentMode = 'UPI';
-    DateTime paymentDate = DateTime.now();
-    bool isSaving = false;
-    String? modalError;
-
-    await showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+      builder: (_) => _RecordPaymentSheet(
+        invoiceId: invId,
+        invoiceNumber: (inv['invoice_number'] ?? '').toString(),
+        pendingDue: pendingDue,
+        onPaymentRecorded: (refreshed, amt) async {
+          if (!mounted) return;
+          setState(() {
+            if (refreshed != null) {
+              _updatedInvoice = refreshed;
+            }
+          });
+          await loadCustomer();
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully',
               ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.payments_rounded,
-                                color: Color(0xFF0F172A)),
-                            SizedBox(width: 8),
-                            Text(
-                              'Record Payment',
-                              style: TextStyle(
-                                  fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Invoice #${inv['invoice_number']} • Due: ₹${pendingDue.toStringAsFixed(2)}',
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade700),
-                    ),
-                    if (modalError != null) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFFECACA)),
-                        ),
-                        child: Text(
-                          modalError!,
-                          style: const TextStyle(
-                            color: Color(0xFFB91C1C),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: amountController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Payment Amount (₹) *',
-                        prefixIcon: Icon(Icons.currency_rupee),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Quick Chips
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ActionChip(
-                          label: Text(
-                              'Full Due (₹${pendingDue.toStringAsFixed(0)})'),
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          onPressed: () => setModalState(() =>
-                              amountController.text =
-                                  pendingDue.toStringAsFixed(2)),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Payment Mode
-                    const Text('Payment Mode',
-                        style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children:
-                          ['UPI', 'Cash', 'Bank Transfer', 'Cheque'].map((mode) {
-                        final isSel = paymentMode == mode;
-                        return ChoiceChip(
-                          label: Text(mode),
-                          selected: isSel,
-                          selectedColor: const Color(0xFF0F172A),
-                          labelStyle: TextStyle(
-                            color: isSel ? Colors.white : Colors.black87,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                          onSelected: (_) =>
-                              setModalState(() => paymentMode = mode),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 12),
-
-                    TextField(
-                      controller: notesController,
-                      decoration: const InputDecoration(
-                        labelText: 'Notes / Reference (Optional)',
-                        hintText: 'e.g. UPI Ref #, Cheque #',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.notes_rounded),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                        icon: isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    color: Colors.white, strokeWidth: 2))
-                            : const Icon(Icons.check_circle_rounded),
-                        label: Text(
-                          isSaving ? 'Saving...' : 'Confirm Payment',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                            onPressed: isSaving
-                                ? null
-                                : () async {
-                                    final amt = double.tryParse(
-                                            amountController.text.trim()) ??
-                                        0.0;
-                                    if (amt <= 0) {
-                                      setModalState(() => modalError =
-                                          'Enter a valid payment amount greater than ₹0.');
-                                      return;
-                                    }
-                                    if (amt > pendingDue + 0.01) {
-                                      setModalState(() => modalError =
-                                          'Amount cannot exceed pending due of ₹${pendingDue.toStringAsFixed(2)}.');
-                                      return;
-                                    }
-
-                                    setModalState(() {
-                                      isSaving = true;
-                                      modalError = null;
-                                    });
-                                    try {
-                                      await DatabaseHelper.instance
-                                          .recordInvoicePayment(
-                                        invoiceId: invId,
-                                        amount: amt,
-                                        paymentMode: paymentMode,
-                                        notes: notesController.text.trim(),
-                                        paymentDate: paymentDate,
-                                      );
-                                      FirestoreSyncService.instance
-                                          .triggerBackgroundSync();
-
-                                      final refreshed = await DatabaseHelper
-                                          .instance
-                                          .getInvoiceById(invId);
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                      if (!mounted) return;
-
-                                      setState(() {
-                                        _updatedInvoice = refreshed;
-                                      });
-
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                              'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully'),
-                                          backgroundColor: Colors.green,
-                                        ),
-                                      );
-                                    } catch (e) {
-                                      if (ctx.mounted) {
-                                        setModalState(() {
-                                          isSaving = false;
-                                          modalError =
-                                              'Unable to record payment: $e';
-                                        });
-                                      }
-                                    } finally {
-                                      if (ctx.mounted) {
-                                        setModalState(() => isSaving = false);
-                                      }
-                                    }
-                                  },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+              backgroundColor: Colors.green,
+            ),
+          );
+        },
+      ),
     );
-    amountController.dispose();
-    notesController.dispose();
   }
 
   // =====================================================
@@ -520,7 +330,7 @@ class _InvoiceDetailsScreenState
 
     final customerId =
         int.tryParse(
-              '${widget.invoice['customer_id'] ?? ''}',
+              '${currentInv['customer_id'] ?? ''}',
             ) ??
             0;
 
@@ -551,7 +361,11 @@ class _InvoiceDetailsScreenState
     }
   }
 
-  String _getCustomerField(String key, List<String> fallbackKeys) {
+  String _getCustomerValue(
+    String key,
+    List<String> fallbackKeys, {
+    String emptyFallback = '',
+  }) {
     if (customer != null && customer![key] != null) {
       final val = customer![key].toString().trim();
       if (val.isNotEmpty && val != '-') return val;
@@ -563,7 +377,11 @@ class _InvoiceDetailsScreenState
         if (val.isNotEmpty && val != '-') return val;
       }
     }
-    return '-';
+    return emptyFallback;
+  }
+
+  String _getCustomerField(String key, List<String> fallbackKeys) {
+    return _getCustomerValue(key, fallbackKeys, emptyFallback: '-');
   }
 
   // =====================================================
@@ -588,30 +406,7 @@ class _InvoiceDetailsScreenState
 
   Future<Uint8List> createPdf() async {
     final inv = _updatedInvoice ?? widget.invoice;
-    Map<String, dynamic> cust =
-        customer != null ? Map<String, dynamic>.from(customer!) : {};
-    if (cust.isEmpty ||
-        ((cust['name'] == null || cust['name'].toString().trim().isEmpty) &&
-            (cust['business_name'] == null ||
-                cust['business_name'].toString().trim().isEmpty))) {
-      cust = {
-        'id': inv['customer_id'],
-        'name': _getCustomerField(
-            'name', ['person_name', 'customer_name', 'name']),
-        'business_name': _getCustomerField(
-            'business_name', ['business_name', 'customer_business_name']),
-        'mobile': _getCustomerField(
-            'mobile', ['customer_mobile', 'mobile']),
-        'email': _getCustomerField(
-            'email', ['customer_email', 'email']),
-        'address': _getCustomerField(
-            'address', ['customer_address', 'address']),
-        'gstin': _getCustomerField(
-            'gstin', ['customer_gstin', 'gstin']),
-        'pan': _getCustomerField(
-            'pan', ['customer_pan', 'pan']),
-      };
-    }
+    final cust = _resolvedCustomerMap(inv);
 
     return await InvoicePdfService.createPdf(
       inv,
@@ -650,9 +445,11 @@ class _InvoiceDetailsScreenState
           ? 'PS_TAX_POS_${width58mm ? '58mm' : '80mm'} - $cleanInv'
           : 'PS_TAX_CONSULTANCY - INVOICE NO - $cleanInv';
 
-      await Printing.layoutPdf(
-        onLayout: (format) async => pdf,
-        name: pdfDocumentName,
+      await AppLockGate.runWithoutLock(
+        () => Printing.layoutPdf(
+          onLayout: (format) async => pdf,
+          name: pdfDocumentName,
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -675,24 +472,18 @@ class _InvoiceDetailsScreenState
   }
 
   Map<String, dynamic> _resolvedCustomerMap(Map<String, dynamic> inv) {
-    Map<String, dynamic> cust =
-        customer != null ? Map<String, dynamic>.from(customer!) : {};
-    if (cust.isEmpty ||
-        ((cust['name'] == null || cust['name'].toString().trim().isEmpty) &&
-            (cust['business_name'] == null ||
-                cust['business_name'].toString().trim().isEmpty))) {
-      cust = {
-        'id': inv['customer_id'],
-        'name': _getCustomerField('name', ['person_name', 'customer_name', 'name']),
-        'business_name': _getCustomerField('business_name', ['business_name', 'customer_business_name']),
-        'mobile': _getCustomerField('mobile', ['customer_mobile', 'mobile']),
-        'email': _getCustomerField('email', ['customer_email', 'email']),
-        'address': _getCustomerField('address', ['customer_address', 'address']),
-        'gstin': _getCustomerField('gstin', ['customer_gstin', 'gstin']),
-        'pan': _getCustomerField('pan', ['customer_pan', 'pan']),
-      };
-    }
-    return cust;
+    return {
+      ...?customer,
+      'id': customer?['id'] ?? inv['customer_id'],
+      'name': _getCustomerValue('name', ['person_name', 'customer_name', 'name']),
+      'business_name': _getCustomerValue(
+          'business_name', ['business_name', 'customer_business_name']),
+      'mobile': _getCustomerValue('mobile', ['customer_mobile', 'mobile']),
+      'email': _getCustomerValue('email', ['customer_email', 'email']),
+      'address': _getCustomerValue('address', ['customer_address', 'address']),
+      'gstin': _getCustomerValue('gstin', ['customer_gstin', 'gstin']),
+      'pan': _getCustomerValue('pan', ['customer_pan', 'pan']),
+    };
   }
 
   Future<void> _convertQuotationToTaxInvoice() async {
@@ -743,44 +534,80 @@ class _InvoiceDetailsScreenState
       final inv = _updatedInvoice ?? widget.invoice;
       final docType =
           (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
-      final docLabel = docType == 'QUOTATION'
-          ? 'Quotation'
-          : (docType == 'PROFORMA' ? 'Proforma Invoice' : 'Invoice');
-      final docTag = docType == 'QUOTATION'
-          ? 'QUOTATION NO'
-          : (docType == 'PROFORMA' ? 'PROFORMA NO' : 'INVOICE NO');
+      final String docLabel;
+      final String docTag;
+      switch (docType) {
+        case 'QUOTATION':
+          docLabel = 'Quotation';
+          docTag = 'QUOTATION NO';
+          break;
+        case 'PROFORMA':
+          docLabel = 'Proforma Invoice';
+          docTag = 'PROFORMA NO';
+          break;
+        case 'CREDIT_NOTE':
+          docLabel = 'Credit Note';
+          docTag = 'CREDIT NOTE NO';
+          break;
+        default:
+          docLabel = 'Invoice';
+          docTag = 'INVOICE NO';
+      }
       final rawInvNo = (inv['invoice_number'] ?? 'invoice').toString().trim();
       final cleanInvNo = rawInvNo.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-');
       final cleanInv = cleanInvNo.isNotEmpty ? cleanInvNo : '0001';
-      final total = inv['total']?.toString() ?? '0';
-      final clientContact = _getCustomerField(
+      final totalStr = numberValue(inv['total']).toStringAsFixed(2);
+      final clientContact = _getCustomerValue(
           'name', ['person_name', 'customer_name', 'name']);
       final resolvedContact =
-          clientContact != '-' ? clientContact : 'Sir/Madam';
+          clientContact.isNotEmpty ? clientContact : 'Sir/Madam';
 
       final shareText =
-          'Dear $resolvedContact,\n\nPlease find attached $docLabel #$rawInvNo for ₹$total from PS Tax Consultancy.\nThank you for your business!';
+          'Dear $resolvedContact,\n\nPlease find attached $docLabel #$rawInvNo for ₹$totalStr from $_bizName.\nThank you for your business!';
 
       final fileName = 'PS_TAX_CONSULTANCY - $docTag - $cleanInv.pdf';
 
-      // Write physical file to temporary directory so Android and WhatsApp preserve the exact filename!
-      final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/$fileName');
-      await file.writeAsBytes(pdf, flush: true);
+      late final XFile xFile;
+      if (kIsWeb) {
+        xFile = XFile.fromData(
+          pdf,
+          mimeType: 'application/pdf',
+          name: fileName,
+        );
+      } else {
+        // Write physical file to temporary directory so Android and WhatsApp preserve the exact filename.
+        final tempDir = await getTemporaryDirectory();
+        final file =
+            File('${tempDir.path}${Platform.pathSeparator}$fileName');
+        await file.writeAsBytes(pdf, flush: true);
 
-      final xFile = XFile(
-        file.path,
-        mimeType: 'application/pdf',
-        name: fileName,
-      );
+        xFile = XFile(
+          file.path,
+          mimeType: 'application/pdf',
+          name: fileName,
+        );
+      }
 
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [xFile],
-          text: shareText,
-          subject: 'PS_TAX_CONSULTANCY - INVOICE NO: $rawInvNo',
-        ),
-      );
+      try {
+        final result = await AppLockGate.runWithoutLock(
+          () => SharePlus.instance.share(
+            ShareParams(
+              files: [xFile],
+              text: shareText,
+              subject: 'PS_TAX_CONSULTANCY - $docTag: $rawInvNo',
+            ),
+          ),
+        );
+        if (result.status == ShareResultStatus.unavailable && mounted) {
+          await AppLockGate.runWithoutLock(
+            () => Printing.sharePdf(bytes: pdf, filename: fileName),
+          );
+        }
+      } on UnimplementedError {
+        await AppLockGate.runWithoutLock(
+          () => Printing.sharePdf(bytes: pdf, filename: fileName),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
 
@@ -1002,16 +829,7 @@ class _InvoiceDetailsScreenState
             icon: const Icon(Icons.edit_outlined),
             onPressed: () async {
               final currentInv = _updatedInvoice ?? widget.invoice;
-              final custPayload = customer ?? <String, dynamic>{
-                'id': currentInv['customer_id'],
-                'name': _getCustomerField('name', ['person_name', 'customer_name', 'name']),
-                'business_name': _getCustomerField('business_name', ['business_name', 'customer_business_name']),
-                'mobile': _getCustomerField('mobile', ['customer_mobile', 'mobile']),
-                'email': _getCustomerField('email', ['customer_email', 'email']),
-                'address': _getCustomerField('address', ['customer_address', 'address']),
-                'gstin': _getCustomerField('gstin', ['customer_gstin', 'gstin']),
-                'pan': _getCustomerField('pan', ['customer_pan', 'pan']),
-              };
+              final custPayload = _resolvedCustomerMap(currentInv);
 
               final updated = await Navigator.push<bool>(
                 context,
@@ -1037,7 +855,9 @@ class _InvoiceDetailsScreenState
               }
             },
           ),
-          if (isRealInvoice)
+          if (isRealInvoice &&
+              status != 'PAID' &&
+              (total - paidAmount) > 0.01)
             IconButton(
               tooltip: 'Send Payment Reminder',
               icon: const Icon(Icons.notifications_active_outlined),
@@ -1045,8 +865,8 @@ class _InvoiceDetailsScreenState
                 final due = (total - paidAmount).clamp(0.0, double.infinity);
                 PaymentReminderService.showReminderSheet(
                   context,
-                  customer: customer ?? <String, dynamic>{},
-                  pendingAmount: due > 0 ? due : total,
+                  customer: _resolvedCustomerMap(invoice),
+                  pendingAmount: due,
                   invoiceNumber: (invoice['invoice_number'] ?? '').toString(),
                   invoiceDate: (invoice['invoice_date'] ?? '').toString(),
                 );
@@ -1854,6 +1674,316 @@ class _InvoiceDetailsScreenState
                 ],
               ),
             ),
+    );
+  }
+}
+
+class _RecordPaymentSheet extends StatefulWidget {
+  final int invoiceId;
+  final String invoiceNumber;
+  final double pendingDue;
+  final Future<void> Function(
+    Map<String, dynamic>? refreshedInvoice,
+    double amount,
+  ) onPaymentRecorded;
+
+  const _RecordPaymentSheet({
+    required this.invoiceId,
+    required this.invoiceNumber,
+    required this.pendingDue,
+    required this.onPaymentRecorded,
+  });
+
+  @override
+  State<_RecordPaymentSheet> createState() => _RecordPaymentSheetState();
+}
+
+class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
+  late final TextEditingController _amountController;
+  final TextEditingController _notesController = TextEditingController();
+  List<String> _modes = ['UPI', 'Cash', 'Bank Transfer', 'Card', 'Cheque', 'Other'];
+  String _paymentMode = 'UPI';
+  DateTime _paymentDate = DateTime.now();
+  bool _isSaving = false;
+  String? _modalError;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController =
+        TextEditingController(text: widget.pendingDue.toStringAsFixed(2));
+    _loadPaymentModes();
+  }
+
+  Future<void> _loadPaymentModes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final defMode = prefs.getString('default_payment_method') ?? 'UPI';
+      final upiOn = prefs.getBool('payment_upi_enabled') ?? true;
+      final cashOn = prefs.getBool('payment_cash_enabled') ?? true;
+      final bankOn = prefs.getBool('payment_bank_enabled') ?? true;
+      final cardOn = prefs.getBool('payment_card_enabled') ?? true;
+      final enabled = <String>[
+        if (upiOn) 'UPI',
+        if (cashOn) 'Cash',
+        if (bankOn) 'Bank Transfer',
+        if (cardOn) 'Card',
+        'Cheque',
+        'Other',
+      ];
+      if (enabled.isEmpty) enabled.add('Cash');
+      if (!mounted) return;
+      setState(() {
+        _modes = enabled;
+        _paymentMode = enabled.contains(defMode) ? defMode : enabled.first;
+      });
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final initial = _paymentDate.isAfter(now)
+        ? now
+        : (_paymentDate.isBefore(DateTime(2000)) ? DateTime(2000) : _paymentDate);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (picked != null && mounted) {
+      setState(() => _paymentDate = picked);
+    }
+  }
+
+  Future<void> _submit() async {
+    final amt = double.tryParse(_amountController.text.trim()) ?? 0.0;
+    if (amt <= 0) {
+      setState(
+        () => _modalError = 'Enter a valid payment amount greater than ₹0.',
+      );
+      return;
+    }
+    if (amt > widget.pendingDue + 0.01) {
+      setState(
+        () => _modalError =
+            'Amount cannot exceed pending due of ₹${widget.pendingDue.toStringAsFixed(2)}.',
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _modalError = null;
+    });
+    try {
+      await DatabaseHelper.instance.recordInvoicePayment(
+        invoiceId: widget.invoiceId,
+        amount: amt,
+        paymentMode: _paymentMode,
+        notes: _notesController.text.trim(),
+        paymentDate: _paymentDate,
+      );
+      FirestoreSyncService.instance.triggerBackgroundSync();
+
+      final refreshed =
+          await DatabaseHelper.instance.getInvoiceById(widget.invoiceId);
+      if (!mounted) return;
+      Navigator.pop(context);
+      await widget.onPaymentRecorded(refreshed, amt);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _modalError = 'Unable to record payment: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _paymentDate;
+    final dateLabel =
+        '${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}';
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.payments_rounded, color: Color(0xFF0F172A)),
+                    SizedBox(width: 8),
+                    Text(
+                      'Record Payment',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: _isSaving ? null : () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Invoice #${widget.invoiceNumber} • Due: ₹${widget.pendingDue.toStringAsFixed(2)}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade700,
+              ),
+            ),
+            if (_modalError != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Text(
+                  _modalError!,
+                  style: const TextStyle(
+                    color: Color(0xFFB91C1C),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            TextField(
+              controller: _amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Payment Amount (₹) *',
+                prefixIcon: Icon(Icons.currency_rupee),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionChip(
+                  label: Text(
+                    'Full Due (₹${widget.pendingDue.toStringAsFixed(0)})',
+                  ),
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  onPressed: () => setState(
+                    () => _amountController.text =
+                        widget.pendingDue.toStringAsFixed(2),
+                  ),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.calendar_today_rounded, size: 15),
+                  label: Text('Date: $dateLabel'),
+                  backgroundColor: const Color(0xFFF1F5F9),
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  onPressed: _isSaving ? null : _pickDate,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Payment Mode',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Colors.grey,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: _modes.map((mode) {
+                final isSel = _paymentMode == mode;
+                return ChoiceChip(
+                  label: Text(mode),
+                  selected: isSel,
+                  selectedColor: const Color(0xFF0F172A),
+                  labelStyle: TextStyle(
+                    color: isSel ? Colors.white : Colors.black87,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                  onSelected: (_) => setState(() => _paymentMode = mode),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _notesController,
+              decoration: const InputDecoration(
+                labelText: 'Notes / Reference (Optional)',
+                hintText: 'e.g. UPI Ref #, Cheque #',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.notes_rounded),
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0F172A),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.check_circle_rounded),
+                label: Text(
+                  _isSaving ? 'Saving...' : 'Confirm Payment',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+                onPressed: _isSaving ? null : _submit,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import 'customer_list_screen.dart';
@@ -34,14 +37,18 @@ class HomeScreen extends StatefulWidget {
   final bool embeddedInShell;
   final ValueChanged<int>? onNavigateTab;
   final ValueListenable<int>? refreshSignal;
+  final ValueListenable<int>? activeTabNotifier;
   final VoidCallback? onQuickExpense;
+  final FocusNode? focusNode;
 
   const HomeScreen({
     super.key,
     this.embeddedInShell = false,
     this.onNavigateTab,
     this.refreshSignal,
+    this.activeTabNotifier,
     this.onQuickExpense,
+    this.focusNode,
   });
 
   @override
@@ -84,6 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String selectedFy = FinancialYear.allTime;
 
   bool isDashboardLoading = true;
+  String? _dashboardError;
 
   // ============================================================
   // INIT & DISPOSE
@@ -99,7 +107,11 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!FirestoreSyncService.instance.isInitialized &&
           Firebase.apps.isNotEmpty &&
           FirebaseAuth.instance.currentUser != null) {
-        FirestoreSyncService.instance.syncAll();
+        unawaited(
+          FirestoreSyncService.instance
+              .initialize()
+              .catchError((e) => debugPrint('Dashboard sync init error: $e')),
+        );
       }
     });
   }
@@ -127,25 +139,38 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final database = DatabaseHelper.instance;
 
-      final customers = await database.getCustomerCount();
-      final invoices = await database.getInvoiceCount();
+      final results = await Future.wait([
+        database.getCustomerCount(),
+        database.getInvoiceCount(),
+        database.getDashboardTotals(fyLabel: requestFy),
+        database.getTodaySales(),
+        database.getThisMonthSales(),
+        database.getTodayCollected(),
+        database.getTotalExpenses(fyLabel: requestFy),
+        database.getRecentInvoices(limit: 5),
+        database.getOverdueInvoices(limit: 8),
+        database.getMonthlyRevenueVsExpense(months: 6),
+        database.getExpiringDscCustomers(daysThreshold: 30),
+        database.getTodayBirthdays(),
+        database.getLowStockCatalogItems(),
+      ]);
 
-      final totals = await database.getDashboardTotals(fyLabel: requestFy);
+      final customers = results[0] as int;
+      final invoices = results[1] as int;
+      final totals = results[2] as Map<String, double>;
       final billing = totals['billing'] ?? 0.0;
       final paid = totals['paid'] ?? 0.0;
       final outstanding = totals['outstanding'] ?? 0.0;
-
-      final tSales = await database.getTodaySales();
-      final mSales = await database.getThisMonthSales();
-      final tColl = await database.getTodayCollected();
-      final fyExpenses = await database.getTotalExpenses(fyLabel: requestFy);
-      final rInvoices = await database.getRecentInvoices(limit: 5);
-      final overdue = await database.getOverdueInvoices(limit: 8);
-      final monthlySeries = await database.getMonthlyRevenueVsExpense(months: 6);
-      final expiring =
-          await database.getExpiringDscCustomers(daysThreshold: 30);
-      final birthdays = await database.getTodayBirthdays();
-      final lowStock = await database.getLowStockCatalogItems();
+      final tSales = results[3] as double;
+      final mSales = results[4] as double;
+      final tColl = results[5] as double;
+      final fyExpenses = results[6] as double;
+      final rInvoices = results[7] as List<Map<String, dynamic>>;
+      final overdue = results[8] as List<Map<String, dynamic>>;
+      final monthlySeries = results[9] as List<Map<String, dynamic>>;
+      final expiring = results[10] as List<Map<String, dynamic>>;
+      final birthdays = results[11] as List<Map<String, dynamic>>;
+      final lowStock = results[12] as List<Map<String, dynamic>>;
 
       if (!mounted || reqSeq != _dashboardLoadSeq || requestFy != selectedFy) {
         return;
@@ -168,12 +193,14 @@ class _HomeScreenState extends State<HomeScreen> {
         expiringDscCustomers = expiring;
         _todayBirthdays = birthdays;
         _lowStockItems = lowStock;
+        _dashboardError = null;
         isDashboardLoading = false;
       });
     } catch (e) {
       if (!mounted || reqSeq != _dashboardLoadSeq) return;
 
       setState(() {
+        _dashboardError = 'Unable to load dashboard summary: $e';
         isDashboardLoading = false;
       });
     }
@@ -429,17 +456,16 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       trailing: const Icon(Icons.arrow_forward_ios_rounded,
                           size: 14),
-                      onTap: () {
+                      onTap: () async {
                         Navigator.pop(ctx);
-                        Navigator.push(
+                        await Navigator.push(
                           context,
                           MaterialPageRoute(
                             builder: (context) =>
                                 CustomerDetailsScreen(customer: c),
                           ),
-                        ).then((_) {
-                          if (mounted) _loadDashboardData();
-                        });
+                        );
+                        if (mounted) _loadDashboardData();
                       },
                     );
                   },
@@ -460,7 +486,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final List<Map<String, dynamic>> customers;
     final Map<int, double> customerBalances = <int, double>{};
     try {
-      customers = await DatabaseHelper.instance.getCustomers();
+      final results = await Future.wait([
+        DatabaseHelper.instance.getCustomers(),
+        DatabaseHelper.instance.getAllCustomerAccountSummaries(),
+      ]);
+      customers = results[0] as List<Map<String, dynamic>>;
       if (customers.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -471,11 +501,11 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
+      final summaries = results[1] as Map<int, Map<String, double>>;
       for (final c in customers) {
         final id = int.tryParse('${c['id'] ?? ''}') ?? 0;
         if (id > 0) {
-          customerBalances[id] =
-              await DatabaseHelper.instance.getCustomerOutstanding(id);
+          customerBalances[id] = summaries[id]?['outstanding'] ?? 0.0;
         }
       }
     } catch (e) {
@@ -524,9 +554,34 @@ class _HomeScreenState extends State<HomeScreen> {
       amountController.text = custDue.toStringAsFixed(2);
     }
     final notesController = TextEditingController();
-    String paymentMode = 'UPI / GPay';
+
+    List<String> availablePaymentModes = ['UPI', 'Cash', 'Bank Transfer', 'Card', 'Cheque'];
+    String paymentMode = 'UPI';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final defaultMode = prefs.getString('default_payment_method') ?? 'UPI';
+      final upiOn = prefs.getBool('payment_upi_enabled') ?? true;
+      final cashOn = prefs.getBool('payment_cash_enabled') ?? true;
+      final bankOn = prefs.getBool('payment_bank_enabled') ?? true;
+      final cardOn = prefs.getBool('payment_card_enabled') ?? true;
+      availablePaymentModes = [
+        if (upiOn) 'UPI',
+        if (cashOn) 'Cash',
+        if (bankOn) 'Bank Transfer',
+        if (cardOn) 'Card',
+        'Cheque',
+      ];
+      if (availablePaymentModes.isEmpty) {
+        availablePaymentModes = ['Cash'];
+      }
+      paymentMode = availablePaymentModes.contains(defaultMode)
+          ? defaultMode
+          : availablePaymentModes.first;
+    } catch (_) {}
+
     bool isSavingPayment = false;
     String? paymentModalError;
+    int custFetchSeq = 0;
 
     if (!mounted) {
       amountController.dispose();
@@ -623,7 +678,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             backgroundColor: const Color(0xFFF1F5F9),
                             foregroundColor: const Color(0xFF475569),
                           ),
-                          onPressed: () => Navigator.pop(ctx),
+                          onPressed:
+                              isSavingPayment ? null : () => Navigator.pop(ctx),
                         ),
                       ],
                     ),
@@ -776,57 +832,72 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         );
                       }).toList(),
-                      onChanged: (newId) async {
-                        if (newId != null) {
-                          final cust = sortedCustomers.firstWhere(
-                            (c) => (int.tryParse('${c['id'] ?? ''}') ?? 0) == newId,
-                            orElse: () => sortedCustomers.first,
-                          );
-                          final newDue = customerBalances[newId] ?? 0.0;
-                          List<Map<String, dynamic>> unpaidInvs = [];
-                          try {
-                            final allCustInvs = await DatabaseHelper.instance
-                                .getCustomerInvoices(newId);
-                            unpaidInvs = allCustInvs.where((i) {
-                              final dt = (i['doc_type'] ?? 'INVOICE')
-                                  .toString()
-                                  .trim()
-                                  .toUpperCase();
-                              final st = (i['payment_status'] ?? '')
-                                  .toString()
-                                  .toUpperCase();
-                              return (dt.isEmpty || dt == 'INVOICE') && st != 'PAID';
-                            }).toList();
-                          } catch (_) {}
+                      onChanged: isSavingPayment
+                          ? null
+                          : (newId) async {
+                              if (newId == null) return;
+                              final reqSeq = ++custFetchSeq;
+                              final cust = sortedCustomers.firstWhere(
+                                (c) =>
+                                    (int.tryParse('${c['id'] ?? ''}') ?? 0) ==
+                                    newId,
+                                orElse: () => sortedCustomers.first,
+                              );
+                              final newDue = customerBalances[newId] ?? 0.0;
+                              List<Map<String, dynamic>> unpaidInvs = [];
+                              try {
+                                final allCustInvs = await DatabaseHelper
+                                    .instance
+                                    .getCustomerInvoices(newId);
+                                unpaidInvs = allCustInvs.where((i) {
+                                  final dt = (i['doc_type'] ?? 'INVOICE')
+                                      .toString()
+                                      .trim()
+                                      .toUpperCase();
+                                  final st = (i['payment_status'] ?? '')
+                                      .toString()
+                                      .toUpperCase();
+                                  return (dt.isEmpty || dt == 'INVOICE') &&
+                                      st != 'PAID';
+                                }).toList();
+                              } catch (_) {}
 
-                          if (!ctx.mounted) return;
-                          setModalState(() {
-                            selectedCustomerId = newId;
-                            selectedCust = cust;
-                            custDue = newDue;
-                            selectedInvoiceId = null;
-                            customerPendingInvoices = unpaidInvs;
-                            if (custDue > 0) {
-                              amountController.text =
-                                  custDue.toStringAsFixed(2);
-                            } else {
-                              amountController.clear();
-                            }
-                          });
-                        }
-                      },
+                              if (!ctx.mounted || reqSeq != custFetchSeq) return;
+                              setModalState(() {
+                                selectedCustomerId = newId;
+                                selectedCust = cust;
+                                custDue = newDue;
+                                selectedInvoiceId = null;
+                                customerPendingInvoices = unpaidInvs;
+                                if (custDue > 0) {
+                                  amountController.text =
+                                      custDue.toStringAsFixed(2);
+                                } else {
+                                  amountController.clear();
+                                }
+                              });
+                            },
                     ),
 
                     if (customerPendingInvoices.isNotEmpty) ...[
                       const SizedBox(height: 12),
-                      const Text('Select Invoice to Settle (Optional)',
-                          style: TextStyle(
+                      Text(
+                          AppStrings.t(
+                            'Select Invoice to Settle (Optional)',
+                            'கட்டணம் சேர்க்க பில்லைத் தேர்ந்தெடுக்க (விருப்பத்தேர்வு)',
+                          ),
+                          style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
                               color: Colors.grey)),
                       const SizedBox(height: 6),
                       DropdownButtonFormField<int?>(
-                        initialValue: selectedInvoiceId,
+                        key: ValueKey('inv_${selectedCustomerId}_${customerPendingInvoices.length}'),
+                        initialValue: customerPendingInvoices.any((i) =>
+                                (int.tryParse('${i['id'] ?? ''}') ?? 0) ==
+                                selectedInvoiceId)
+                            ? selectedInvoiceId
+                            : null,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),
@@ -834,11 +905,14 @@ class _HomeScreenState extends State<HomeScreen> {
                               horizontal: 12, vertical: 10),
                         ),
                         items: [
-                          const DropdownMenuItem<int?>(
+                          DropdownMenuItem<int?>(
                             value: null,
                             child: Text(
-                              'Auto-settle pending invoices (Oldest first)',
-                              style: TextStyle(
+                              AppStrings.t(
+                                'Auto-settle pending invoices (Oldest first)',
+                                'பழைய நிலுவை பில்களில் தானாக வரவு வை',
+                              ),
+                              style: const TextStyle(
                                   fontSize: 13, fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -862,29 +936,34 @@ class _HomeScreenState extends State<HomeScreen> {
                             );
                           }),
                         ],
-                        onChanged: (invId) {
-                          setModalState(() {
-                            selectedInvoiceId = invId;
-                            if (invId != null) {
-                              final matched = customerPendingInvoices
-                                  .firstWhere((i) =>
-                                      (int.tryParse('${i['id'] ?? ''}') ?? 0) ==
-                                      invId);
-                              final total =
-                                  (matched['total'] as num?)?.toDouble() ?? 0.0;
-                              final paid =
-                                  (matched['paid_amount'] as num?)?.toDouble() ??
-                                      0.0;
-                              final invDue =
-                                  (total - paid).clamp(0.0, double.infinity);
-                              amountController.text = invDue.toStringAsFixed(2);
-                            } else {
-                              amountController.text = custDue > 0
-                                  ? custDue.toStringAsFixed(2)
-                                  : '';
-                            }
-                          });
-                        },
+                        onChanged: isSavingPayment
+                            ? null
+                            : (invId) {
+                                setModalState(() {
+                                  selectedInvoiceId = invId;
+                                  if (invId != null) {
+                                    final matched = customerPendingInvoices
+                                        .firstWhere((i) =>
+                                            (int.tryParse('${i['id'] ?? ''}') ??
+                                                0) ==
+                                            invId);
+                                    final total =
+                                        (matched['total'] as num?)?.toDouble() ??
+                                            0.0;
+                                    final paid = (matched['paid_amount'] as num?)
+                                            ?.toDouble() ??
+                                        0.0;
+                                    final invDue = (total - paid)
+                                        .clamp(0.0, double.infinity);
+                                    amountController.text =
+                                        invDue.toStringAsFixed(2);
+                                  } else {
+                                    amountController.text = custDue > 0
+                                        ? custDue.toStringAsFixed(2)
+                                        : '';
+                                  }
+                                });
+                              },
                       ),
                     ],
 
@@ -1064,12 +1143,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
-                      children: [
-                        'UPI / GPay',
-                        'Cash',
-                        'Bank Transfer',
-                        'Cheque'
-                      ].map((mode) {
+                      children: availablePaymentModes.map((mode) {
                         final isSel = paymentMode == mode;
                         return ChoiceChip(
                           label: Text(mode),
@@ -1087,8 +1161,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             fontWeight: FontWeight.bold,
                             fontSize: 11.5,
                           ),
-                          onSelected: (_) =>
-                              setModalState(() => paymentMode = mode),
+                          onSelected: isSavingPayment
+                              ? null
+                              : (_) => setModalState(() => paymentMode = mode),
                         );
                       }).toList(),
                     ),
@@ -1243,8 +1318,10 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
     );
-    amountController.dispose();
-    notesController.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      amountController.dispose();
+      notesController.dispose();
+    });
   }
 
   // ============================================================
@@ -1583,29 +1660,40 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return ValueListenableBuilder<String>(
       valueListenable: AppStrings.locale,
-      builder: (context, _, _) => CallbackShortcuts(
+      builder: (context, _, _) {
+        bool isHomeActive() =>
+            (ModalRoute.of(context)?.isCurrent ?? true) &&
+            (widget.activeTabNotifier == null ||
+                widget.activeTabNotifier!.value == 0);
+        void ifHomeActive(VoidCallback action) {
+          if (isHomeActive()) action();
+        }
+        return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () async {
+          if (!isHomeActive()) return;
           if (await GlobalSearchDialog.open(context) && mounted) {
             _loadDashboardData();
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyN, control: true):
-            _quickCreateInvoice,
+            () => ifHomeActive(_quickCreateInvoice),
         const SingleActivator(LogicalKeyboardKey.keyP, control: true):
-            _openQuickPaymentModal,
+            () => ifHomeActive(_openQuickPaymentModal),
         const SingleActivator(LogicalKeyboardKey.keyL, control: true):
-            _openCustomerList,
+            () => ifHomeActive(_openCustomerList),
         const SingleActivator(LogicalKeyboardKey.keyI, control: true):
-            _openInvoiceList,
+            () => ifHomeActive(_openInvoiceList),
         const SingleActivator(LogicalKeyboardKey.keyR, control: true):
-            _loadDashboardData,
-        const SingleActivator(LogicalKeyboardKey.f5): _loadDashboardData,
+            () => ifHomeActive(_loadDashboardData),
+        const SingleActivator(LogicalKeyboardKey.f5):
+            () => ifHomeActive(_loadDashboardData),
         const SingleActivator(LogicalKeyboardKey.comma, control: true):
-            _openSettings,
+            () => ifHomeActive(_openSettings),
       },
       child: Focus(
-        autofocus: true,
+        focusNode: widget.focusNode,
+        autofocus: !widget.embeddedInShell,
         child: Scaffold(
       backgroundColor: background,
 
@@ -1886,6 +1974,41 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 12),
 
+              if (_dashboardError != null) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.crimsonSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.crimsonBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.warning_amber_rounded,
+                          color: AppColors.crimson, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _dashboardError!,
+                          style: const TextStyle(
+                            color: AppColors.crimson,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadDashboardData,
+                        child: Text(AppStrings.t('Retry', 'மீண்டும் முயற்சி')),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
               _buildMncKpiMatrix(),
 
               const SizedBox(height: 14),
@@ -1989,12 +2112,16 @@ class _HomeScreenState extends State<HomeScreen> {
                               children: [
                                 const Text("Today's Billed", style: TextStyle(color: Colors.white70, fontSize: 11)),
                                 const SizedBox(height: 4),
-                                Text(
-                                  _money(todaySales),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _money(todaySales),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2014,12 +2141,16 @@ class _HomeScreenState extends State<HomeScreen> {
                               children: [
                                 const Text("This Month", style: TextStyle(color: Colors.white70, fontSize: 11)),
                                 const SizedBox(height: 4),
-                                Text(
-                                  _money(thisMonthSales),
-                                  style: const TextStyle(
-                                    color: AppColors.sapphireBright,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _money(thisMonthSales),
+                                    style: const TextStyle(
+                                      color: AppColors.sapphireBright,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2039,12 +2170,16 @@ class _HomeScreenState extends State<HomeScreen> {
                               children: [
                                 const Text("Today Coll.", style: TextStyle(color: Colors.white70, fontSize: 11)),
                                 const SizedBox(height: 4),
-                                Text(
-                                  _money(todayCollected),
-                                  style: const TextStyle(
-                                    color: AppColors.emeraldBright,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _money(todayCollected),
+                                    style: const TextStyle(
+                                      color: AppColors.emeraldBright,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2578,12 +2713,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 4),
 
-              Center(
+              const Center(
                 child: Text(
                   'Professional Tax & Accounting Solutions',
                   style: TextStyle(
                     fontSize: 11,
-                    color: Colors.grey.shade400,
+                    color: AppColors.textMuted,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ),
@@ -2604,9 +2740,10 @@ class _HomeScreenState extends State<HomeScreen> {
           return dashboardBody;
         },
       ),
-    ),
       ),
     ),
+    );
+      },
     );
   }
 
@@ -3999,15 +4136,14 @@ class _HomeScreenState extends State<HomeScreen> {
         label: AppStrings.actCompliance,
         icon: Icons.fact_check_rounded,
         color: const Color(0xFFD97706),
-        onTap: () {
-          Navigator.push(
+        onTap: () async {
+          await Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => const ComplianceRetainerScreen(),
             ),
-          ).then((_) {
-            if (mounted) _loadDashboardData();
-          });
+          );
+          if (mounted) _loadDashboardData();
         },
       ),
       (
@@ -4238,16 +4374,16 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _legendDot(AppColors.sapphire, 'Billed'),
+                  _legendDot(AppColors.sapphire, AppStrings.t('Billed', 'பில்')),
                   const SizedBox(width: 10),
-                  _legendDot(AppColors.crimson, 'Expense'),
+                  _legendDot(AppColors.crimson, AppStrings.t('Expense', 'செலவு')),
                 ],
               ),
             ],
           ),
           const SizedBox(height: 14),
-          SizedBox(
-            height: 112,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 112),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: _monthlySeries.map((m) {
@@ -4384,16 +4520,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   foregroundColor: AppColors.crimson,
                   visualDensity: VisualDensity.compact,
                 ),
-                child: const Text(
-                  'View All',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                child: Text(
+                  AppStrings.t('View All', 'அனைத்தும்'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 76,
+            height: 82,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _overdueInvoices.length,
@@ -4459,7 +4595,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 borderRadius: BorderRadius.circular(5),
                               ),
                               child: Text(
-                                '${days}d late',
+                                AppStrings.t('${days}d late', '$days நாள் தாமதம்'),
                                 style: const TextStyle(
                                   fontSize: 9.5,
                                   fontWeight: FontWeight.w800,
@@ -4472,14 +4608,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              invNo,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                color: AppColors.textSecondary,
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Text(
+                                invNo,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: AppColors.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 6),
                             Text(
                               _money(bal),
                               style: const TextStyle(

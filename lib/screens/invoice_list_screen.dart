@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
 import '../theme/app_theme.dart';
+import '../utils/financial_year.dart';
 import '../widgets/executive_ui.dart';
 import 'create_invoice_screen.dart';
 import 'invoice_details_screen.dart';
@@ -37,6 +38,9 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   String selectedFilter = 'ALL';
   String selectedDocTypeFilter = 'ALL'; // ALL | INVOICE | QUOTATION
   final Set<int> _convertingIds = {};
+  double _bannerBilling = 0.0;
+  double _bannerRealized = 0.0;
+  double _bannerPending = 0.0;
 
   bool _matchesDocType(Map<String, dynamic> inv, String filterKey) {
     final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
@@ -48,7 +52,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
   bool _matchesStatus(Map<String, dynamic> inv, String filterKey) {
     if (filterKey == 'ALL') return true;
-    final st = (inv['payment_status'] ?? 'PENDING').toString().trim().toUpperCase();
+    final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+    if (dt.isNotEmpty && dt != 'INVOICE') return false;
+    final st =
+        (inv['payment_status'] ?? 'PENDING').toString().trim().toUpperCase();
     return st == filterKey;
   }
 
@@ -91,12 +98,20 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
     }
 
     try {
-      final data = await DatabaseHelper.instance.getInvoices();
+      final results = await Future.wait([
+        DatabaseHelper.instance.getInvoices(),
+        DatabaseHelper.instance.getDashboardTotals(),
+      ]);
+      final data = results[0] as List<Map<String, dynamic>>;
+      final totals = results[1] as Map<String, double>;
 
       if (!mounted) return;
 
       setState(() {
         invoices = data;
+        _bannerBilling = totals['billing'] ?? 0.0;
+        _bannerRealized = totals['paid'] ?? 0.0;
+        _bannerPending = totals['outstanding'] ?? 0.0;
         isLoading = false;
       });
       _applyFilters();
@@ -523,17 +538,17 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
       return '-';
     }
 
-    try {
-      final date = DateTime.parse(value.toString());
+    final text = value.toString().trim();
+    if (text.isEmpty) return '-';
 
-      final day = date.day.toString().padLeft(2, '0');
-      final month = date.month.toString().padLeft(2, '0');
-      final year = date.year.toString();
+    final date = FinancialYear.parseDate(text);
+    if (date == null) return text;
 
-      return '$day-$month-$year';
-    } catch (_) {
-      return value.toString();
-    }
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final year = date.year.toString();
+
+    return '$day-$month-$year';
   }
 
   Widget _buildDocTypeChip(String key, String label) {
@@ -803,6 +818,9 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             ) ??
             0;
 
+    final normDocType =
+        (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+    final isRealInvoiceDoc = normDocType.isEmpty || normDocType == 'INVOICE';
     final paidAmount = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
     final paymentStatus = (invoice['payment_status'] ?? 'PENDING')
         .toString()
@@ -895,16 +913,24 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                             const SizedBox(width: 6),
                             Flexible(
                               child: AppStatusPill(
-                                label: isPaid
-                                    ? 'PAID'
-                                    : isPartial
-                                        ? 'PARTIAL (Due: ₹${due.toStringAsFixed(0)})'
-                                        : 'PENDING',
-                                tone: isPaid
-                                    ? SemanticTone.emerald
-                                    : isPartial
-                                        ? SemanticTone.amber
-                                        : SemanticTone.crimson,
+                                label: !isRealInvoiceDoc
+                                    ? (normDocType == 'CREDIT_NOTE'
+                                        ? 'CREDIT NOTE'
+                                        : normDocType)
+                                    : (isPaid
+                                        ? 'PAID'
+                                        : isPartial
+                                            ? 'PARTIAL (Due: ₹${due.toStringAsFixed(0)})'
+                                            : 'PENDING'),
+                                tone: !isRealInvoiceDoc
+                                    ? (normDocType == 'CREDIT_NOTE'
+                                        ? SemanticTone.emerald
+                                        : SemanticTone.amber)
+                                    : (isPaid
+                                        ? SemanticTone.emerald
+                                        : isPartial
+                                            ? SemanticTone.amber
+                                            : SemanticTone.crimson),
                               ),
                             ),
                           ],
@@ -1359,21 +1385,9 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                         children: [
                           Builder(
                             builder: (context) {
-                              double totalVolume = 0;
-                              double realized = 0;
-                              double pending = 0;
-                              for (final inv in invoices) {
-                                final dType = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
-                                if (dType.isNotEmpty && dType != 'INVOICE') continue;
-                                final t = (inv['total'] as num?)?.toDouble() ?? 0.0;
-                                final p = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
-                                final st = (inv['payment_status'] ?? '').toString().toUpperCase();
-                                totalVolume += t;
-                                realized += st == 'PAID' ? t : p;
-                                if (st != 'PAID') {
-                                  pending += (t - p) > 0 ? (t - p) : 0.0;
-                                }
-                              }
+                              final totalVolume = _bannerBilling;
+                              final realized = _bannerRealized;
+                              final pending = _bannerPending;
                               return Container(
                                 width: double.infinity,
                                 padding: const EdgeInsets.all(18),

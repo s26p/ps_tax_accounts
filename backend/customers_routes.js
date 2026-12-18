@@ -1,5 +1,7 @@
 const express = require('express');
 
+class ValidationError extends Error {}
+
 function createCustomersRouter({ pool, requireFirebaseAuth }) {
   if (!pool || typeof requireFirebaseAuth !== 'function') {
     throw new Error('Customer router configuration is incomplete.');
@@ -23,7 +25,7 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
     const value = body[field];
 
     if (required && typeof value !== 'string') {
-      throw new Error(`${field} is required.`);
+      throw new ValidationError(`${field} is required.`);
     }
 
     if (value === undefined || value === null) {
@@ -31,17 +33,17 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
     }
 
     if (typeof value !== 'string') {
-      throw new Error(`${field} must be text.`);
+      throw new ValidationError(`${field} must be text.`);
     }
 
     const cleaned = value.trim();
 
     if (required && !cleaned) {
-      throw new Error(`${field} cannot be empty.`);
+      throw new ValidationError(`${field} cannot be empty.`);
     }
 
     if (cleaned.length > maxLength) {
-      throw new Error(`${field} exceeds the allowed length.`);
+      throw new ValidationError(`${field} exceeds the allowed length.`);
     }
 
     if (field === 'pan' || field === 'gstin') {
@@ -52,7 +54,10 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
   }
 
   function validId(id) {
-    return typeof id === 'string' && /^[1-9]\d*$/.test(id);
+    if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id)) {
+      return false;
+    }
+    return BigInt(id) <= 9223372036854775807n;
   }
 
   function canWrite(req, res, next) {
@@ -215,10 +220,22 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
         customer: result.rows[0],
       });
     } catch (error) {
-      if (error.code === undefined) {
+      if (error instanceof ValidationError) {
         return res.status(400).json({
           success: false,
           error: error.message,
+        });
+      }
+      if (error.code === '23505') {
+        return res.status(409).json({
+          success: false,
+          error: 'Customer conflicts with an existing record.',
+        });
+      }
+      if (error.code === '22P02') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid customer data format.',
         });
       }
 
@@ -300,10 +317,22 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
         customer: result.rows[0],
       });
     } catch (error) {
-      if (error.code === undefined) {
+      if (error instanceof ValidationError) {
         return res.status(400).json({
           success: false,
           error: error.message,
+        });
+      }
+      if (error.code === '23505') {
+        return res.status(409).json({
+          success: false,
+          error: 'Customer conflicts with an existing record.',
+        });
+      }
+      if (error.code === '22P02') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid customer data format.',
         });
       }
 

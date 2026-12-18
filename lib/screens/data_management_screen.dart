@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 
 class DataManagementScreen extends StatefulWidget {
   const DataManagementScreen({super.key});
@@ -27,10 +28,25 @@ class _DataManagementScreenState
   void initState() {
     super.initState();
     _loadData();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
   }
 
-  Future<void> _loadData() async {
-    if (mounted) {
+  int _loadSeq = 0;
+
+  void _onRemoteSync() {
+    if (mounted) _loadData(showSpinner: false);
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
+  }
+
+  Future<void> _loadData({bool showSpinner = true}) async {
+    final reqSeq = ++_loadSeq;
+    if (mounted && (showSpinner || _isLoading)) {
       setState(() {
         _isLoading = true;
         _errorMessage = null;
@@ -39,28 +55,36 @@ class _DataManagementScreenState
 
     try {
       final db = DatabaseHelper.instance;
+      final results = await Future.wait([
+        db.getCustomerCount(),
+        db.getInvoiceCount(),
+        db.getPaymentCount(),
+        db.getTotalInvoiceAmount(),
+        db.getTotalPaidAmount(),
+        db.getTotalOutstandingAmount(),
+      ]);
 
-      final customers = await db.getCustomerCount();
-      final invoices = await db.getInvoiceCount();
-      final payments = await db.getAllPayments();
-      final billing = await db.getTotalInvoiceAmount();
-      final paid = await db.getTotalPaidAmount();
-      final outstanding =
-          await db.getTotalOutstandingAmount();
+      final customers = results[0] as int;
+      final invoices = results[1] as int;
+      final paymentCount = results[2] as int;
+      final billing = results[3] as double;
+      final paid = results[4] as double;
+      final outstanding = results[5] as double;
 
-      if (!mounted) return;
+      if (!mounted || reqSeq != _loadSeq) return;
 
       setState(() {
         _customerCount = customers;
         _invoiceCount = invoices;
-        _paymentCount = payments.length;
+        _paymentCount = paymentCount;
         _totalBilling = billing;
         _totalPaid = paid;
         _outstanding = outstanding;
+        _errorMessage = null;
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqSeq != _loadSeq) return;
 
       setState(() {
         _isLoading = false;
@@ -331,12 +355,20 @@ class _DataManagementScreenState
           ),
         ),
         subtitle: const Text('Based on saved records'),
-        trailing: Text(
-          amount,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 15,
-            color: Color(0xFF0F172A),
+        trailing: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 140),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              amount,
+              maxLines: 1,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+                color: Color(0xFF0F172A),
+              ),
+            ),
           ),
         ),
       ),

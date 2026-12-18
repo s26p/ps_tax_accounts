@@ -34,21 +34,36 @@ class BulkReminderSheet extends StatefulWidget {
 
 class _BulkReminderSheetState extends State<BulkReminderSheet> {
   final Set<int> _sentIds = {};
+  final Set<int> _sendingIds = {};
+  String? _statusMessage;
+
+  double _effectiveDueFor(Map<String, dynamic> inv) {
+    final effective = inv['effective_due'];
+    if (effective is num) {
+      return effective.toDouble().clamp(0.0, double.infinity);
+    }
+    final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+    final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+    return (total - paid).clamp(0.0, double.infinity);
+  }
 
   Future<void> _sendForInvoice(Map<String, dynamic> inv) async {
     final cid = (inv['customer_id'] as num?)?.toInt();
     final invId = (inv['id'] as num?)?.toInt() ?? 0;
-    final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
-    final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
-    final due = (total - paid).clamp(0.0, double.infinity);
+    if (_sendingIds.contains(invId)) return;
+    final due = _effectiveDueFor(inv);
     if (due <= 0.009) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('This invoice has no pending due.')),
-      );
+      setState(() {
+        _statusMessage = 'This invoice has no pending due.';
+      });
       return;
     }
 
+    setState(() {
+      _sendingIds.add(invId);
+      _statusMessage = null;
+    });
     try {
       Map<String, dynamic> cust = {
         'name': inv['customer_name'] ?? inv['business_name'] ?? 'Customer',
@@ -63,11 +78,10 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
       final mobile = (cust['mobile'] ?? '').toString().trim();
       if (mobile.isEmpty) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Customer mobile number is missing for WhatsApp reminder.'),
-          ),
-        );
+        setState(() {
+          _statusMessage =
+              'Customer mobile number is missing for WhatsApp reminder.';
+        });
         return;
       }
 
@@ -86,17 +100,19 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
       if (ok) {
         setState(() => _sentIds.add(invId));
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not open WhatsApp for this client.'),
-          ),
-        );
+        setState(() {
+          _statusMessage = 'Could not open WhatsApp for this client.';
+        });
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Unable to send reminder: $e')),
-      );
+      setState(() {
+        _statusMessage = 'Unable to send reminder: $e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _sendingIds.remove(invId));
+      }
     }
   }
 
@@ -145,6 +161,41 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
               'Tap WhatsApp next to each party to send invoice amount + UPI/Bank details.',
               style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
             ),
+            if (_statusMessage != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.crimsonSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: AppColors.crimson.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded,
+                        size: 16, color: AppColors.crimson),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _statusMessage!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.crimson,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => setState(() => _statusMessage = null),
+                      child: const Icon(Icons.close_rounded,
+                          size: 16, color: AppColors.crimson),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Expanded(
               child: ListView.separated(
@@ -154,9 +205,7 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
                   final inv = widget.overdueInvoices[idx];
                   final invId = (inv['id'] as num?)?.toInt() ?? 0;
                   final isSent = _sentIds.contains(invId);
-                  final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
-                  final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
-                  final due = (total - paid).clamp(0.0, double.infinity);
+                  final due = _effectiveDueFor(inv);
                   final days = (inv['days_overdue'] as num?)?.toInt() ?? 0;
                   final name = (inv['customer_name'] ??
                           inv['business_name'] ??
@@ -197,7 +246,10 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
                         style: const TextStyle(
                             fontSize: 11.5, fontWeight: FontWeight.w700),
                       ),
-                      onPressed: () => _sendForInvoice(inv),
+                      onPressed:
+                          _sendingIds.contains(invId)
+                              ? null
+                              : () => _sendForInvoice(inv),
                     ),
                   );
                 },

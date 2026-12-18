@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
@@ -18,6 +19,7 @@ class _SecuritySettingsScreenState
 
   bool loginProtection = true;
   bool passwordVisibilityControl = true;
+  bool _deviceLockSupported = true;
 
   bool isLoading = true;
   bool isSaving = false;
@@ -48,6 +50,13 @@ class _SecuritySettingsScreenState
         'security_password_visibility',
       );
 
+      bool deviceSupported = false;
+      try {
+        deviceSupported = await LocalAuthentication().isDeviceSupported();
+      } catch (_) {
+        deviceSupported = false;
+      }
+
       if (!mounted) return;
 
       setState(() {
@@ -57,23 +66,10 @@ class _SecuritySettingsScreenState
         passwordVisibilityControl =
             savedPasswordVisibility ?? true;
 
+        _deviceLockSupported = deviceSupported;
+
         isLoading = false;
       });
-
-      // Save defaults on first use.
-      if (savedLoginProtection == null) {
-        await preferences.setBool(
-          'security_login_protection',
-          true,
-        );
-      }
-
-      if (savedPasswordVisibility == null) {
-        await preferences.setBool(
-          'security_password_visibility',
-          true,
-        );
-      }
     } catch (e) {
       if (!mounted) return;
 
@@ -129,6 +125,7 @@ class _SecuritySettingsScreenState
   }
 
   Future<void> _resetSecuritySettings() async {
+    if (isSaving) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -173,7 +170,8 @@ class _SecuritySettingsScreenState
       },
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    setState(() => isSaving = true);
 
     try {
       final preferences =
@@ -205,6 +203,10 @@ class _SecuritySettingsScreenState
       _showMessage(
         'Unable to reset security settings.',
       );
+    } finally {
+      if (mounted) {
+        setState(() => isSaving = false);
+      }
     }
   }
 
@@ -248,20 +250,21 @@ class _SecuritySettingsScreenState
           color: const Color(0xFFE2E8F0),
         ),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment:
             CrossAxisAlignment.start,
         children: [
-          Icon(
+          const Icon(
             Icons.info_outline_rounded,
             color: Color(0xFF0F172A),
           ),
-          SizedBox(width: 12),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Username and password are managed from Account Settings. '
-              'These security options control app security preferences.',
-              style: TextStyle(
+              _deviceLockSupported
+                  ? 'App Lock uses your device PIN, pattern, or biometric authentication whenever enabled.'
+                  : 'Device PIN/biometrics is not configured on this device. Set up a system screen lock in OS Settings to enforce App Lock.',
+              style: const TextStyle(
                 fontSize: 12,
                 color: Colors.black87,
                 height: 1.4,
@@ -462,7 +465,7 @@ class _SecuritySettingsScreenState
                       height: 48,
                       child: OutlinedButton.icon(
                         onPressed:
-                            _resetSecuritySettings,
+                            isSaving ? null : _resetSecuritySettings,
                         icon: const Icon(
                           Icons.restart_alt_rounded,
                         ),

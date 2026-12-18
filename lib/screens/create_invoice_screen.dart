@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../services/gst_lookup_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
 import 'invoice_details_screen.dart';
@@ -69,6 +70,7 @@ class _CreateInvoiceScreenState
   bool taxInclusive = false;
   bool markPaidFull = false;
   String instantPaymentMode = 'UPI';
+  List<String> availablePaymentModes = ['UPI', 'Cash', 'Bank Transfer', 'Card'];
   bool isLoadingNextNumber = false;
 
   double subtotal = 0;
@@ -103,6 +105,14 @@ class _CreateInvoiceScreenState
     return value == value.roundToDouble()
         ? value.toStringAsFixed(0)
         : value.toStringAsFixed(2);
+  }
+
+  double _round2(double value) => (value * 100).roundToDouble() / 100.0;
+
+  DateTime _clampPickerDate(DateTime d, DateTime min, DateTime max) {
+    if (d.isBefore(min)) return min;
+    if (d.isAfter(max)) return max;
+    return d;
   }
 
   // =====================================================
@@ -150,7 +160,9 @@ class _CreateInvoiceScreenState
         discountController.text = formatGst(savedDiscAmt);
       }
       autoRoundOff = ((widget.invoice?['round_off'] as num?)?.toDouble() ?? 0.0).abs() > 0.001;
+      taxInclusive = ((widget.invoice?['tax_inclusive'] as num?)?.toInt() ?? 0) == 1;
       notesController.text = (widget.invoice?['notes'] ?? '').toString();
+      _loadPaymentModePreferences();
       loadExistingInvoice();
     } else {
       // CREATE MODE:
@@ -158,18 +170,51 @@ class _CreateInvoiceScreenState
       docType = widget.initialDocType.toUpperCase();
       _initAutoInvoiceNumber();
       addServiceItem();
+      _loadPaymentModePreferences();
       loadDefaultInvoiceSettings();
     }
   }
 
+  Future<void> _loadPaymentModePreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final defaultMode = prefs.getString('default_payment_method') ?? 'UPI';
+      final upiOn = prefs.getBool('payment_upi_enabled') ?? true;
+      final cashOn = prefs.getBool('payment_cash_enabled') ?? true;
+      final bankOn = prefs.getBool('payment_bank_enabled') ?? true;
+      final cardOn = prefs.getBool('payment_card_enabled') ?? true;
+      final modes = <String>[
+        if (upiOn) 'UPI',
+        if (cashOn) 'Cash',
+        if (bankOn) 'Bank Transfer',
+        if (cardOn) 'Card',
+      ];
+      if (modes.isEmpty) modes.add('Cash');
+      setState(() {
+        availablePaymentModes = modes;
+        if (!modes.contains(instantPaymentMode)) {
+          instantPaymentMode =
+              modes.contains(defaultMode) ? defaultMode : modes.first;
+        } else if (!isEditMode && modes.contains(defaultMode)) {
+          instantPaymentMode = defaultMode;
+        }
+      });
+    } catch (_) {}
+  }
+
   Future<void> _initAutoInvoiceNumber({bool force = false}) async {
     if (invoiceNumberController.text.trim().isNotEmpty && !force) return;
+    final requestedDocType = docType;
     setState(() => isLoadingNextNumber = true);
     try {
-      final autoNum = await DatabaseHelper.instance.peekNextVoucherNumber(docType);
+      final autoNum =
+          await DatabaseHelper.instance.peekNextVoucherNumber(requestedDocType);
       if (mounted) {
         setState(() {
-          invoiceNumberController.text = autoNum;
+          if (requestedDocType == docType) {
+            invoiceNumberController.text = autoNum;
+          }
           isLoadingNextNumber = false;
         });
       }
@@ -181,7 +226,11 @@ class _CreateInvoiceScreenState
   Future<void> _pickDueDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: selectedDueDate,
+      initialDate: _clampPickerDate(
+        selectedDueDate,
+        DateTime(2020),
+        DateTime(2035),
+      ),
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
       helpText: 'Select Payment Due Date',
@@ -205,8 +254,9 @@ class _CreateInvoiceScreenState
     final gstVal = (selected['gst_percent'] as num?)?.toDouble() ?? defaultGst;
 
     // Fill the first empty row if only 1 empty row exists; else add new row
-    if (serviceItems.length == 1 &&
-        (serviceItems.first['service']?.text.trim().isEmpty ?? true)) {
+    final wasSingleEmptyRow = serviceItems.length == 1 &&
+        (serviceItems.first['service']?.text.trim().isEmpty ?? true);
+    if (wasSingleEmptyRow) {
       serviceItems.first['service']!.text = name;
       serviceItems.first['sac_code']!.text = sac;
       if (rateVal > 0) serviceItems.first['rate']!.text = formatGst(rateVal);
@@ -219,7 +269,18 @@ class _CreateInvoiceScreenState
       );
     }
     if (gstType != 'WITHOUT_GST' && gstVal >= 0) {
-      gstController.text = formatGst(gstVal);
+      final currentGstText = gstController.text.trim();
+      final defaultGstText = formatGst(defaultGst);
+      if (wasSingleEmptyRow ||
+          currentGstText.isEmpty ||
+          currentGstText == defaultGstText) {
+        gstController.text = formatGst(gstVal);
+      } else if ((double.tryParse(currentGstText) ?? 0) != gstVal) {
+        showMessage(
+          'Item added. Header GST rate remains $currentGstText% for this invoice.',
+          const Color(0xFF0F172A),
+        );
+      }
     }
     calculateTotal();
   }
@@ -227,7 +288,11 @@ class _CreateInvoiceScreenState
   Future<void> _pickInvoiceDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: selectedInvoiceDate,
+      initialDate: _clampPickerDate(
+        selectedInvoiceDate,
+        DateTime(2020),
+        DateTime(2035),
+      ),
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
       helpText: 'Select Invoice Issue Date',
@@ -280,22 +345,28 @@ class _CreateInvoiceScreenState
       // -------------------------------------------------
 
       final String homeGstin =
-          (prefs.getString('business_gstin') ?? '').trim().toUpperCase();
-      final String homeStateCode = homeGstin.length >= 2 &&
-              RegExp(r'^\d{2}$').hasMatch(homeGstin.substring(0, 2))
-          ? homeGstin.substring(0, 2)
-          : '33';
+          ((prefs.getString('business_gstin') ?? prefs.getString('gstin')) ??
+                  '')
+              .trim()
+              .toUpperCase();
+      final String homePrefix =
+          homeGstin.length >= 2 ? homeGstin.substring(0, 2) : '';
+      final String homeStateCode =
+          GstLookupService.stateMap.containsKey(homePrefix)
+              ? homePrefix
+              : '33';
 
       final String custGstin =
           (widget.customer['gstin'] ?? '').toString().trim().toUpperCase();
 
-      if (custGstin.length >= 2) {
+      if (savedGstType == 'WITHOUT_GST') {
+        gstType = 'WITHOUT_GST';
+      } else if (custGstin.length >= 2 &&
+          GstLookupService.stateMap.containsKey(custGstin.substring(0, 2))) {
         final custStateCode = custGstin.substring(0, 2);
         // Compare against business home state code (defaults to Tamil Nadu 33)
         if (custStateCode != homeStateCode && custStateCode != '00') {
           gstType = 'INTERSTATE';
-        } else if (savedGstType == 'WITHOUT_GST') {
-          gstType = 'WITHOUT_GST';
         } else {
           gstType = 'LOCAL';
         }
@@ -321,11 +392,13 @@ class _CreateInvoiceScreenState
       final savedServices = prefs.getStringList('consultancy_services');
       if (savedServices != null && savedServices.isNotEmpty) {
         availableServices = savedServices.map((str) {
-          if (str.contains('|')) {
-            final parts = str.split('|');
+          final sepIdx = str.lastIndexOf('|');
+          if (sepIdx > 0) {
+            final sName = str.substring(0, sepIdx).trim();
+            final sac = str.substring(sepIdx + 1).trim();
             return {
-              'name': parts[0].trim(),
-              'sac': parts.length > 1 ? parts[1].trim() : '998233',
+              'name': sName,
+              'sac': sac.isNotEmpty ? sac : _defaultSac(sName),
             };
           }
           return {
@@ -501,12 +574,20 @@ class _CreateInvoiceScreenState
 
       final String savedGstType =
           (invoice['gst_type'] ?? 'LOCAL')
-              .toString();
+              .toString()
+              .trim()
+              .toUpperCase();
 
-      if (savedGstType == 'LOCAL' ||
-          savedGstType == 'INTERSTATE' ||
-          savedGstType == 'WITHOUT_GST') {
-        gstType = savedGstType;
+      if (savedGstType == 'INTERSTATE' ||
+          savedGstType == 'INTER-STATE' ||
+          savedGstType == 'INTER_STATE' ||
+          savedGstType == 'IGST') {
+        gstType = 'INTERSTATE';
+      } else if (savedGstType == 'WITHOUT_GST' ||
+          savedGstType == 'WITHOUT GST' ||
+          savedGstType == 'NO_GST' ||
+          savedGstType == 'NO GST') {
+        gstType = 'WITHOUT_GST';
       } else {
         gstType = 'LOCAL';
       }
@@ -528,6 +609,21 @@ class _CreateInvoiceScreenState
 
       if (gstType == 'WITHOUT_GST') {
         gstController.text = '0';
+      }
+
+      // Restore tax-inclusive flat discount in edit mode (saved DB discount_amount is tax-exclusive).
+      final savedDiscPct =
+          (invoice['discount_percent'] as num?)?.toDouble() ?? 0.0;
+      final savedDiscAmt =
+          (invoice['discount_amount'] as num?)?.toDouble() ?? 0.0;
+      if (taxInclusive &&
+          savedDiscPct <= 0 &&
+          savedDiscAmt > 0 &&
+          gstType != 'WITHOUT_GST' &&
+          savedGst > 0) {
+        discountIsPercent = false;
+        discountController.text =
+            formatGst(_round2(savedDiscAmt * (1.0 + savedGst / 100.0)));
       }
 
       // -------------------------------------------------
@@ -573,10 +669,15 @@ class _CreateInvoiceScreenState
                       ?.toDouble() ??
                   1;
 
-          final double rate =
+          final double rawLoadedRate =
               (item['rate'] as num?)
                       ?.toDouble() ??
                   0;
+          final double rate = (taxInclusive &&
+                  gstType != 'WITHOUT_GST' &&
+                  savedGst > 0)
+              ? _round2(rawLoadedRate * (1.0 + savedGst / 100.0))
+              : rawLoadedRate;
 
           addServiceItem(
             service: service,
@@ -601,10 +702,15 @@ class _CreateInvoiceScreenState
                     ?.toDouble() ??
                 1;
 
-        final double rate =
+        final double rawLoadedRate =
             (invoice['rate'] as num?)
                     ?.toDouble() ??
                 0;
+        final double rate = (taxInclusive &&
+                gstType != 'WITHOUT_GST' &&
+                savedGst > 0)
+            ? _round2(rawLoadedRate * (1.0 + savedGst / 100.0))
+            : rawLoadedRate;
 
         addServiceItem(
           service: service,
@@ -760,6 +866,7 @@ class _CreateInvoiceScreenState
     for (final item in serviceItems) {
       rawGrossSum += getServiceAmount(item);
     }
+    rawGrossSum = _round2(rawGrossSum);
 
     final gstPercent =
         double.tryParse(gstController.text.trim()) ?? 0;
@@ -772,16 +879,17 @@ class _CreateInvoiceScreenState
       if (rawDisc > 0 && rawGrossSum > 0) {
         if (discountIsPercent) {
           calcDiscPct = rawDisc.clamp(0.0, 100.0);
-          calcDiscAmt = rawGrossSum * calcDiscPct / 100.0;
+          calcDiscAmt = _round2(rawGrossSum * calcDiscPct / 100.0);
         } else {
-          calcDiscAmt = rawDisc.clamp(0.0, rawGrossSum);
+          calcDiscAmt = _round2(rawDisc.clamp(0.0, rawGrossSum));
           calcDiscPct = 0.0;
         }
       }
       final rawTotal =
-          (rawGrossSum - calcDiscAmt).clamp(0.0, double.infinity);
-      final finalTotal = autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
-      final rOff = finalTotal - rawTotal;
+          _round2((rawGrossSum - calcDiscAmt).clamp(0.0, double.infinity));
+      final finalTotal =
+          autoRoundOff ? rawTotal.roundToDouble() : _round2(rawTotal);
+      final rOff = _round2(finalTotal - rawTotal);
       if (!mounted) return;
 
       setState(() {
@@ -813,34 +921,39 @@ class _CreateInvoiceScreenState
       if (rawDisc > 0 && rawGrossSum > 0) {
         if (discountIsPercent) {
           calcDiscPct = rawDisc.clamp(0.0, 100.0);
-          netInclusive = rawGrossSum * (1.0 - calcDiscPct / 100.0);
+          netInclusive = _round2(rawGrossSum * (1.0 - calcDiscPct / 100.0));
         } else {
-          final clampedDisc = rawDisc.clamp(0.0, rawGrossSum);
-          netInclusive = rawGrossSum - clampedDisc;
+          final clampedDisc = _round2(rawDisc.clamp(0.0, rawGrossSum));
+          netInclusive = _round2(rawGrossSum - clampedDisc);
           calcDiscPct = 0.0;
         }
       }
       final divisor = 1.0 + (gstPercent / 100.0);
-      calculatedSubtotal = rawGrossSum / divisor;
-      taxableBase = netInclusive / divisor;
-      calcDiscAmt = (calculatedSubtotal - taxableBase).clamp(0.0, double.infinity);
-      calculatedGst = (netInclusive - taxableBase).clamp(0.0, double.infinity);
+      calculatedSubtotal = _round2(rawGrossSum / divisor);
+      taxableBase = _round2(netInclusive / divisor);
+      calcDiscAmt = _round2(
+        (calculatedSubtotal - taxableBase).clamp(0.0, double.infinity),
+      );
+      calculatedGst = _round2(
+        (netInclusive - taxableBase).clamp(0.0, double.infinity),
+      );
       rawTotal = netInclusive;
     } else {
       calculatedSubtotal = rawGrossSum;
       if (rawDisc > 0 && calculatedSubtotal > 0) {
         if (discountIsPercent) {
           calcDiscPct = rawDisc.clamp(0.0, 100.0);
-          calcDiscAmt = calculatedSubtotal * calcDiscPct / 100.0;
+          calcDiscAmt = _round2(calculatedSubtotal * calcDiscPct / 100.0);
         } else {
-          calcDiscAmt = rawDisc.clamp(0.0, calculatedSubtotal);
+          calcDiscAmt = _round2(rawDisc.clamp(0.0, calculatedSubtotal));
           calcDiscPct = 0.0;
         }
       }
-      taxableBase =
-          (calculatedSubtotal - calcDiscAmt).clamp(0.0, double.infinity);
-      calculatedGst = taxableBase * gstPercent / 100.0;
-      rawTotal = taxableBase + calculatedGst;
+      taxableBase = _round2(
+        (calculatedSubtotal - calcDiscAmt).clamp(0.0, double.infinity),
+      );
+      calculatedGst = _round2(taxableBase * gstPercent / 100.0);
+      rawTotal = _round2(taxableBase + calculatedGst);
     }
 
     double calculatedCgst = 0;
@@ -848,14 +961,15 @@ class _CreateInvoiceScreenState
     double calculatedIgst = 0;
 
     if (gstType == 'LOCAL') {
-      calculatedCgst = calculatedGst / 2;
-      calculatedSgst = calculatedGst / 2;
+      calculatedCgst = _round2(calculatedGst / 2);
+      calculatedSgst = _round2(calculatedGst - calculatedCgst);
     } else if (gstType == 'INTERSTATE') {
       calculatedIgst = calculatedGst;
     }
 
-    final finalTotal = autoRoundOff ? rawTotal.roundToDouble() : rawTotal;
-    final rOff = finalTotal - rawTotal;
+    final finalTotal =
+        autoRoundOff ? rawTotal.roundToDouble() : _round2(rawTotal);
+    final rOff = _round2(finalTotal - rawTotal);
 
     if (!mounted) return;
 
@@ -1006,6 +1120,21 @@ class _CreateInvoiceScreenState
     });
 
     try {
+      final int customerId = int.tryParse(
+            widget.customer['id']?.toString() ??
+                widget.customer['customer_id']?.toString() ??
+                '',
+          ) ??
+          0;
+      if (customerId <= 0) {
+        showMessage(
+          'Customer record ID is missing. Please re-select the customer.',
+          Colors.red,
+        );
+        if (mounted) setState(() => isSaving = false);
+        return;
+      }
+
       // ---------------------------------------------------
       // INVOICE NUMBER
       // ---------------------------------------------------
@@ -1057,68 +1186,125 @@ class _CreateInvoiceScreenState
       // PREPARE DATABASE ITEMS
       // ---------------------------------------------------
 
-      final List<Map<String, dynamic>> items = [];
+      final bool useInclusiveSplit =
+          taxInclusive && gstType != 'WITHOUT_GST' && gstPercent > 0;
+      final double divisor = useInclusiveSplit ? (1.0 + gstPercent / 100.0) : 1.0;
 
+      final List<Map<String, dynamic>> rawItems = [];
+      double rawTaxableTotal = 0.0;
+      double rawGrossInclusiveTotal = 0.0;
       for (final item in serviceItems) {
-        final service =
-            item['service']!.text.trim();
-
+        final service = item['service']!.text.trim();
         final quantity =
-            double.tryParse(
-          item['quantity']!.text.trim(),
-        ) ?? 1.0;
+            double.tryParse(item['quantity']!.text.trim()) ?? 1.0;
+        final rawRate = double.tryParse(item['rate']!.text.trim()) ?? 0.0;
+        final double unitExclRate = _round2(rawRate / divisor);
+        final double rawItemSub = _round2(quantity * (rawRate / divisor));
+        final double rawInclGross = _round2(quantity * rawRate);
+        rawTaxableTotal += rawItemSub;
+        rawGrossInclusiveTotal += rawInclGross;
+        rawItems.add({
+          'service': service,
+          'sac_code': item['sac_code']!.text.trim(),
+          'quantity': quantity,
+          'rate': unitExclRate,
+          'raw_sub': rawItemSub,
+          'raw_incl': rawInclGross,
+        });
+      }
 
-        final rawRate =
-            double.tryParse(
-          item['rate']!.text.trim(),
-        ) ?? 0.0;
+      final double headerTaxableBase = _round2(
+        (subtotal - discountAmount).clamp(0.0, double.infinity),
+      );
+      final double headerNetInclusive = _round2(headerTaxableBase + gstAmount);
+      final double totalInclDiscount = _round2(
+        (rawGrossInclusiveTotal - headerNetInclusive).clamp(0.0, rawGrossInclusiveTotal),
+      );
 
-        final double rate = (taxInclusive &&
-                gstType != 'WITHOUT_GST' &&
-                gstPercent > 0)
-            ? (rawRate / (1.0 + gstPercent / 100.0))
-            : rawRate;
+      final List<Map<String, dynamic>> items = [];
+      double allocatedDisc = 0.0;
+      double allocatedInclDisc = 0.0;
+      double sumItemSubtotals = 0.0;
+      double sumItemGsts = 0.0;
+      for (int i = 0; i < rawItems.length; i++) {
+        final rawItem = rawItems[i];
+        final rawSub = rawItem['raw_sub'] as double;
+        final rawIncl = rawItem['raw_incl'] as double;
 
-        final itemSubtotal =
-            quantity * rate;
+        late double itemSubtotal;
+        late double itemGstAmount;
+        late double itemTotal;
+
+        if (useInclusiveSplit) {
+          double itemInclDisc = 0.0;
+          if (totalInclDiscount > 0 && rawGrossInclusiveTotal > 0) {
+            if (i == rawItems.length - 1) {
+              itemInclDisc = _round2(
+                (totalInclDiscount - allocatedInclDisc).clamp(0.0, rawIncl),
+              );
+            } else {
+              itemInclDisc = _round2(
+                (totalInclDiscount * (rawIncl / rawGrossInclusiveTotal))
+                    .clamp(0.0, rawIncl),
+              );
+              allocatedInclDisc += itemInclDisc;
+            }
+          }
+          final itemNetIncl = _round2((rawIncl - itemInclDisc).clamp(0.0, rawIncl));
+          itemSubtotal = _round2(itemNetIncl / divisor);
+          itemGstAmount = _round2((itemNetIncl - itemSubtotal).clamp(0.0, itemNetIncl));
+          itemTotal = itemNetIncl;
+
+          if (i == rawItems.length - 1 && itemNetIncl > 0) {
+            final targetSub = _round2(headerTaxableBase - sumItemSubtotals);
+            final targetGst = _round2(gstAmount - sumItemGsts);
+            if ((targetSub + targetGst - itemNetIncl).abs() <= 0.02 &&
+                targetSub >= 0 &&
+                targetGst >= 0) {
+              itemSubtotal = targetSub;
+              itemGstAmount = targetGst;
+            }
+          }
+          sumItemSubtotals += itemSubtotal;
+          sumItemGsts += itemGstAmount;
+        } else {
+          double itemDisc = 0.0;
+          if (discountAmount > 0 && rawTaxableTotal > 0) {
+            if (i == rawItems.length - 1) {
+              itemDisc = _round2(
+                (discountAmount - allocatedDisc).clamp(0.0, rawSub),
+              );
+            } else {
+              itemDisc = _round2(
+                (discountAmount * (rawSub / rawTaxableTotal)).clamp(0.0, rawSub),
+              );
+              allocatedDisc += itemDisc;
+            }
+          }
+          itemSubtotal = _round2((rawSub - itemDisc).clamp(0.0, rawSub));
+          itemGstAmount = gstType != 'WITHOUT_GST'
+              ? _round2(itemSubtotal * gstPercent / 100)
+              : 0.0;
+          itemTotal = _round2(itemSubtotal + itemGstAmount);
+        }
 
         double itemCgst = 0;
         double itemSgst = 0;
         double itemIgst = 0;
-        double itemGstAmount = 0;
-
-        if (gstType != 'WITHOUT_GST') {
-          itemGstAmount =
-              itemSubtotal *
-                  gstPercent /
-                  100;
-
-          if (gstType == 'LOCAL') {
-            itemCgst =
-                itemGstAmount / 2;
-
-            itemSgst =
-                itemGstAmount / 2;
-          } else if (gstType == 'INTERSTATE') {
-            itemIgst =
-                itemGstAmount;
-          }
+        if (gstType == 'LOCAL') {
+          itemCgst = _round2(itemGstAmount / 2);
+          itemSgst = _round2(itemGstAmount - itemCgst);
+        } else if (gstType == 'INTERSTATE') {
+          itemIgst = itemGstAmount;
         }
 
-        final itemTotal =
-            itemSubtotal +
-                itemGstAmount;
-
         items.add({
-          'service': service,
-          'description': service,
-          'sac_code': item['sac_code']!.text.trim(),
-          'quantity': quantity,
-          'rate': rate,
-          'gst_percent':
-              gstType == 'WITHOUT_GST'
-                  ? 0
-                  : gstPercent,
+          'service': rawItem['service'],
+          'description': rawItem['service'],
+          'sac_code': rawItem['sac_code'],
+          'quantity': rawItem['quantity'],
+          'rate': rawItem['rate'],
+          'gst_percent': gstType == 'WITHOUT_GST' ? 0 : gstPercent,
           'gst_type': gstType,
           'subtotal': itemSubtotal,
           'cgst': itemCgst,
@@ -1160,10 +1346,7 @@ class _CreateInvoiceScreenState
         'invoice_date':
             invoiceDate,
 
-        'customer_id': int.tryParse(widget.customer['id']?.toString() ??
-                widget.customer['customer_id']?.toString() ??
-                '') ??
-            0,
+        'customer_id': customerId,
 
         // Backward compatibility
         'service':
@@ -1184,27 +1367,28 @@ class _CreateInvoiceScreenState
             gstType,
 
         'subtotal':
-            subtotal,
+            _round2(subtotal),
 
         'cgst':
-            cgst,
+            _round2(cgst),
 
         'sgst':
-            sgst,
+            _round2(sgst),
 
         'igst':
-            igst,
+            _round2(igst),
 
         'gst_amount':
-            gstAmount,
+            _round2(gstAmount),
 
         'total':
-            total,
+            _round2(total),
 
         'doc_type': docType,
-        'discount_amount': discountAmount,
-        'discount_percent': discountPercent,
-        'round_off': roundOffAmount,
+        'discount_amount': _round2(discountAmount),
+        'discount_percent': _round2(discountPercent),
+        'round_off': _round2(roundOffAmount),
+        'tax_inclusive': taxInclusive ? 1 : 0,
         'due_date': dueDate,
         'notes': notesController.text.trim(),
 
@@ -1213,14 +1397,16 @@ class _CreateInvoiceScreenState
             ? (() {
                 final existingPaid =
                     (widget.invoice?['paid_amount'] as num?)?.toDouble() ?? 0.0;
-                if (existingPaid >= total - 0.001 && total > 0) {
+                if (existingPaid >= total - 0.01) {
                   return 'PAID';
-                } else if (existingPaid > 0) {
+                } else if (existingPaid > 0.005) {
                   return 'PARTIAL';
                 }
                 return 'PENDING';
               })()
-            : (widget.invoice?['payment_status'] ?? 'PENDING'),
+            : (total <= 0.005
+                ? 'PAID'
+                : (widget.invoice?['payment_status'] ?? 'PENDING')),
 
         'paid_amount':
             widget.invoice?['paid_amount'] ??
@@ -1382,6 +1568,7 @@ class _CreateInvoiceScreenState
     String message,
     Color color,
   ) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(
       SnackBar(
@@ -2365,7 +2552,7 @@ class _CreateInvoiceScreenState
             BoxDecoration(
           color: selected
               ? const Color(
-                  0xFFFFEBEE,
+                  0xFFF1F5F9,
                 )
               : Colors.white,
           borderRadius:
@@ -3019,7 +3206,9 @@ class _CreateInvoiceScreenState
                         if (discountAmount > 0.001) ...[
                           const SizedBox(height: 8),
                           amountRow(
-                            'Discount (${discountPercent.toStringAsFixed(1)}%)',
+                            discountPercent > 0
+                                ? 'Discount (${discountPercent.toStringAsFixed(1)}%)'
+                                : 'Discount (Flat)',
                             '- ₹ ${discountAmount.toStringAsFixed(2)}',
                           ),
                         ],
@@ -3198,7 +3387,7 @@ class _CreateInvoiceScreenState
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Taxable: ₹${subtotal.toStringAsFixed(2)}  •  Tax: ₹${gstAmount.toStringAsFixed(2)}',
+                                'Taxable: ₹${(subtotal - discountAmount).clamp(0.0, double.infinity).toStringAsFixed(2)}  •  Tax: ₹${gstAmount.toStringAsFixed(2)}',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: Colors.white.withValues(alpha: 0.5),
@@ -3318,15 +3507,19 @@ class _CreateInvoiceScreenState
                               const SizedBox(width: 8),
                               Expanded(
                                 flex: 2,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: instantPaymentMode,
+                                  child: DropdownButtonFormField<String>(
+                                  key: ValueKey(availablePaymentModes.join('|')),
+                                  initialValue: availablePaymentModes.contains(
+                                          instantPaymentMode)
+                                      ? instantPaymentMode
+                                      : availablePaymentModes.first,
                                   isExpanded: true,
                                   decoration: const InputDecoration(
                                     labelText: 'Mode',
                                     isDense: true,
                                   ),
-                                  items: const ['UPI', 'Cash', 'Bank Transfer', 'Card']
-                                      .map((m) => DropdownMenuItem(value: m, child: Text(m, style: TextStyle(fontSize: 12))))
+                                  items: availablePaymentModes
+                                      .map((m) => DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 12))))
                                       .toList(),
                                   onChanged: (v) {
                                     if (v != null) setState(() => instantPaymentMode = v);

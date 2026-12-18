@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/firestore_sync_service.dart';
 import '../utils/validators.dart';
 
 class BusinessProfileScreen extends StatefulWidget {
@@ -50,6 +51,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   void initState() {
     super.initState();
     _loadBusinessProfile();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
     // Update live banner when business name or owner changes
     businessNameController.addListener(_onFieldChanged);
     ownerNameController.addListener(_onFieldChanged);
@@ -57,9 +59,16 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     panController.addListener(_onFieldChanged);
   }
 
+  void _onRemoteSync() {
+    if (mounted && !isSaving) {
+      _loadBusinessProfile();
+    }
+  }
+
   Future<void> _loadBusinessProfile() async {
     try {
       final preferences = await SharedPreferences.getInstance();
+      if (!mounted) return;
 
       businessNameController.text =
           preferences.getString('business_name') ?? 'PS Tax Consultancy';
@@ -171,18 +180,20 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       await preferences.setString('ifsc_code', ifsc);
       await preferences.setString('bank_branch', branch);
       await preferences.setString('branch', branch);
-      await preferences.setString(
-        'invoice_prefix',
-        invoicePrefix.isEmpty ? 'PSTC-INV' : invoicePrefix,
-      );
+      final cleanedPrefix = invoicePrefix
+          .replaceAll(RegExp(r'\s+'), '')
+          .replaceAll(RegExp(r'-+$'), '');
+      final resolvedPrefix = cleanedPrefix.isEmpty ? 'PSTC-INV' : cleanedPrefix;
+      await preferences.setString('invoice_prefix', resolvedPrefix);
 
-      bool cloudSynced = false;
+      bool profileSynced = false;
+      bool bankSynced = false;
       await preferences.setBool('business_profile_dirty', true);
       await preferences.setBool('bank_details_dirty', true);
       final user = Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
       if (user != null) {
         final updatedBy = user.email ?? user.phoneNumber ?? user.uid;
-        final nowIso = DateTime.now().toIso8601String();
+        final nowIso = DateTime.now().toUtc().toIso8601String();
         try {
           await FirebaseFirestore.instance
               .collection('pstc_company_profile')
@@ -196,11 +207,17 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             'business_address': address,
             'business_gstin': gstin,
             'business_pan': pan,
-            'invoice_prefix': invoicePrefix.isEmpty ? 'PSTC-INV' : invoicePrefix,
+            'invoice_prefix': resolvedPrefix,
             'updated_at': nowIso,
             'updated_by': updatedBy,
-          }, SetOptions(merge: true));
+          }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
+          await preferences.setBool('business_profile_dirty', false);
+          profileSynced = true;
+        } catch (cloudError) {
+          debugPrint('Firestore business profile sync notice: $cloudError');
+        }
 
+        try {
           await FirebaseFirestore.instance
               .collection('pstc_company_profile')
               .doc('bank_details')
@@ -211,14 +228,14 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             'bank_branch': branch,
             'updated_at': nowIso,
             'updated_by': updatedBy,
-          }, SetOptions(merge: true));
-          await preferences.setBool('business_profile_dirty', false);
+          }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
           await preferences.setBool('bank_details_dirty', false);
-          cloudSynced = true;
+          bankSynced = true;
         } catch (cloudError) {
-          debugPrint('Firestore business profile sync notice: $cloudError');
+          debugPrint('Firestore bank details sync notice: $cloudError');
         }
       }
+      final cloudSynced = profileSynced && bankSynced;
 
       if (!mounted) return;
       setState(() => isSaving = false);
@@ -267,6 +284,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     businessNameController.removeListener(_onFieldChanged);
     ownerNameController.removeListener(_onFieldChanged);
     gstinController.removeListener(_onFieldChanged);

@@ -180,8 +180,21 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
       ..._paymentModes,
       if (!_paymentModes.contains(mode)) mode,
     ];
+    String gstType = (existing?['gst_type'] ?? 'LOCAL')
+        .toString()
+        .trim()
+        .toUpperCase();
+    if (gstType != 'INTERSTATE') {
+      gstType = (gstType == 'INTER-STATE' ||
+              gstType == 'INTER_STATE' ||
+              gstType == 'IGST')
+          ? 'INTERSTATE'
+          : 'LOCAL';
+    }
     DateTime expenseDate = FinancialYear.parseDate(existing?['expense_date']) ??
         DateTime.now();
+    if (expenseDate.isBefore(DateTime(2020))) expenseDate = DateTime(2020);
+    if (expenseDate.isAfter(DateTime(2035))) expenseDate = DateTime(2035);
     String? modalError;
     bool isSaving = false;
 
@@ -295,6 +308,26 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: gstType,
+                      decoration: const InputDecoration(
+                        labelText: 'Input GST Credit Type',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'LOCAL',
+                          child: Text('Intra-State (CGST + SGST)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'INTERSTATE',
+                          child: Text('Inter-State (IGST)'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setModalState(() => gstType = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
@@ -404,6 +437,11 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                                       modalError = 'GST amount cannot be negative.');
                                   return;
                                 }
+                                if (gstAmt > amt) {
+                                  setModalState(() => modalError =
+                                      'Input GST cannot exceed total expense amount.');
+                                  return;
+                                }
 
                                 setModalState(() {
                                   modalError = null;
@@ -416,6 +454,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                                     'vendor_name': vendorCtrl.text.trim(),
                                     'amount': amt,
                                     'gst_amount': gstAmt,
+                                    'gst_type': gstType,
                                     'payment_mode': mode,
                                     'expense_date': expenseDate
                                         .toIso8601String()
@@ -458,11 +497,13 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
       },
     );
 
-    titleCtrl.dispose();
-    vendorCtrl.dispose();
-    amountCtrl.dispose();
-    gstCtrl.dispose();
-    notesCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      titleCtrl.dispose();
+      vendorCtrl.dispose();
+      amountCtrl.dispose();
+      gstCtrl.dispose();
+      notesCtrl.dispose();
+    });
 
     if (saved == true) {
       await _loadData();
@@ -596,7 +637,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         onPressed: () => _openExpenseModal(),
         icon: const Icon(Icons.remove_circle_outline_rounded),
         label: const Text(
-          '+ Add Expense',
+          'Add Expense',
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
@@ -987,6 +1028,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
           ..._expenses.map((exp) {
             final amt = (exp['amount'] as num?)?.toDouble() ?? 0.0;
             final gst = (exp['gst_amount'] as num?)?.toDouble() ?? 0.0;
+            final expGt =
+                (exp['gst_type'] ?? 'LOCAL').toString().trim().toUpperCase();
+            final gstLabel = expGt == 'INTERSTATE' ? 'IGST' : 'Input GST';
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               decoration: BoxDecoration(
@@ -1013,7 +1057,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                 ),
                 subtitle: Text(
                   '${exp['category']} • ${exp['payment_mode']} • ${_formatDate((exp['expense_date'] ?? '').toString())}'
-                  '${gst > 0 ? ' • Input GST ₹${gst.toStringAsFixed(0)}' : ''}',
+                  '${gst > 0 ? ' • $gstLabel ₹${gst.toStringAsFixed(0)}' : ''}',
                   style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                 ),
                 trailing: Row(

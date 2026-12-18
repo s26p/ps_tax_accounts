@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS customers (
     address TEXT,
     gstin TEXT,
     pan TEXT,
+    dsc_expiry_date TEXT,
+    dob TEXT,
     sync_id UUID NOT NULL DEFAULT gen_random_uuid(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -66,6 +68,15 @@ CREATE TABLE IF NOT EXISTS invoices (
     paid_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
     payment_date TEXT,
     payment_mode TEXT,
+    doc_type TEXT NOT NULL DEFAULT 'INVOICE',
+    discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
+    discount_percent NUMERIC(8,4) NOT NULL DEFAULT 0,
+    round_off NUMERIC(18,4) NOT NULL DEFAULT 0,
+    tax_inclusive BOOLEAN NOT NULL DEFAULT FALSE,
+    due_date TEXT,
+    notes TEXT,
+    converted_from_id BIGINT,
+    prepared_by TEXT,
     sync_id UUID NOT NULL DEFAULT gen_random_uuid(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -74,7 +85,6 @@ CREATE TABLE IF NOT EXISTS invoices (
     version BIGINT NOT NULL DEFAULT 1 CHECK (version >= 1),
     CONSTRAINT invoices_org_id_unique UNIQUE (organization_id, id),
     CONSTRAINT invoices_org_sync_unique UNIQUE (organization_id, sync_id),
-    CONSTRAINT invoices_org_number_unique UNIQUE (organization_id, invoice_number),
     CONSTRAINT invoices_customer_same_org_fk
         FOREIGN KEY (organization_id, customer_id)
         REFERENCES customers (organization_id, id)
@@ -194,5 +204,24 @@ CREATE INDEX IF NOT EXISTS idx_payments_org_customer_date
 
 CREATE INDEX IF NOT EXISTS idx_payments_org_invoice_date
     ON payments (organization_id, invoice_id, payment_date DESC, id DESC)
+    WHERE deleted_at IS NULL;
+
+-- Idempotent column & constraint migrations for existing development databases
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS dsc_expiry_date TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS dob TEXT;
+
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS doc_type TEXT NOT NULL DEFAULT 'INVOICE';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_percent NUMERIC(8,4) NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS round_off NUMERIC(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS tax_inclusive BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS due_date TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS converted_from_id BIGINT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS prepared_by TEXT;
+
+ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_org_number_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_org_active_number_unique
+    ON invoices (organization_id, invoice_number)
     WHERE deleted_at IS NULL;
 

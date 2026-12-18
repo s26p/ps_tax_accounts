@@ -7,21 +7,37 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 
 class PaymentReminderService {
+  static String _firstNonEmptyPref(
+    SharedPreferences prefs,
+    List<String> keys, {
+    String fallback = '',
+  }) {
+    for (final k in keys) {
+      final v = (prefs.getString(k) ?? '').trim();
+      if (v.isNotEmpty && v.toLowerCase() != 'null') return v;
+    }
+    return fallback;
+  }
+
   static Future<String> _shareSubject() async {
     final prefs = await SharedPreferences.getInstance();
-    final biz = (prefs.getString('business_name') ?? '').trim();
-    return 'Payment Reminder - ${biz.isNotEmpty ? biz : 'PS Tax Consultancy'}';
+    final biz = _firstNonEmptyPref(prefs, ['business_name'], fallback: 'PS Tax Consultancy');
+    return 'Payment Reminder - $biz';
   }
 
   static Future<bool> _shareFallback(String message) async {
     try {
       final subject = await _shareSubject();
-      final result = await SharePlus.instance.share(
-        ShareParams(text: message, subject: subject),
+      final result = await AppLockGate.runWithoutLock(
+        () => SharePlus.instance.share(
+          ShareParams(text: message, subject: subject),
+        ),
       );
-      return result.status != ShareResultStatus.dismissed;
+      return result.status != ShareResultStatus.dismissed &&
+          result.status != ShareResultStatus.unavailable;
     } catch (_) {
       return false;
     }
@@ -35,41 +51,42 @@ class PaymentReminderService {
   }) async {
     final prefs = await SharedPreferences.getInstance();
 
-    final businessName =
-        (prefs.getString('business_name') ?? 'PS TAX CONSULTANCY').trim();
-    final businessPhone = (prefs.getString('business_phone') ??
-            prefs.getString('business_mobile') ??
-            '7339533148 / 7010309360')
-        .trim();
-    final businessEmail = (prefs.getString('business_email') ??
-            'pskumarconsultant@gmail.com')
-        .trim();
+    final businessName = _firstNonEmptyPref(
+      prefs,
+      ['business_name'],
+      fallback: 'PS TAX CONSULTANCY',
+    );
+    final businessPhone = _firstNonEmptyPref(
+      prefs,
+      ['business_phone', 'business_mobile', 'business_whatsapp'],
+      fallback: '7339533148 / 7010309360',
+    );
+    final businessEmail = _firstNonEmptyPref(
+      prefs,
+      ['business_email', 'email'],
+      fallback: 'pskumarconsultant@gmail.com',
+    );
 
     // Bank Details
-    final bankName = (prefs.getString('bank_name') ?? '').trim();
-    final bankHolder =
-        (prefs.getString('bank_account_holder') ?? businessName).trim();
-    final bankAcc = (prefs.getString('bank_account_number') ??
-            prefs.getString('account_number') ??
-            '')
-        .trim();
-    final bankIfsc = (prefs.getString('bank_ifsc') ??
-            prefs.getString('ifsc_code') ??
-            '')
-        .trim();
-    final bankBranch = (prefs.getString('bank_branch') ??
-            prefs.getString('branch') ??
-            '')
-        .trim();
-    final upiId = (prefs.getString('bank_upi') ??
-            prefs.getString('upi_id') ??
-            '')
-        .trim();
+    final bankName = _firstNonEmptyPref(prefs, ['bank_name']);
+    final bankHolder = _firstNonEmptyPref(
+      prefs,
+      ['bank_account_holder'],
+      fallback: businessName,
+    );
+    final bankAcc = _firstNonEmptyPref(
+      prefs,
+      ['bank_account_number', 'account_number'],
+    );
+    final bankIfsc = _firstNonEmptyPref(prefs, ['bank_ifsc', 'ifsc_code']);
+    final bankBranch = _firstNonEmptyPref(prefs, ['bank_branch', 'branch']);
+    final upiId = _firstNonEmptyPref(prefs, ['bank_upi', 'upi_id']);
 
     final name = (customer['name'] ?? customer['customer_name'] ?? 'Sir/Madam')
         .toString();
     final business = (customer['business_name'] ?? '').toString().trim();
-    final amountFormatted = '₹${pendingAmount.toStringAsFixed(2)}';
+    final safePending = pendingAmount < 0 ? 0.0 : pendingAmount;
+    final amountFormatted = '₹${safePending.toStringAsFixed(2)}';
     String formattedDate = '';
     if (invoiceDate != null && invoiceDate.trim().isNotEmpty) {
       final parsed = FinancialYear.parseDate(invoiceDate);
@@ -97,12 +114,16 @@ class PaymentReminderService {
       );
     }
 
-    buffer.writeln();
-    buffer.writeln('Kindly arrange to clear the dues via UPI or Bank Transfer:');
-    buffer.writeln();
+    final hasBankSection =
+        bankAcc.isNotEmpty || bankName.isNotEmpty || bankIfsc.isNotEmpty;
+    if (hasBankSection || upiId.isNotEmpty) {
+      buffer.writeln();
+      buffer.writeln('Kindly arrange to clear the dues via UPI or Bank Transfer:');
+      buffer.writeln();
+    }
 
     // Bank section
-    if (bankAcc.isNotEmpty || bankName.isNotEmpty || bankIfsc.isNotEmpty) {
+    if (hasBankSection) {
       buffer.writeln('🏦 BANK ACCOUNT DETAILS:');
       if (bankHolder.isNotEmpty) buffer.writeln('• Account Name: $bankHolder');
       if (bankName.isNotEmpty) buffer.writeln('• Bank: $bankName');
@@ -119,10 +140,16 @@ class PaymentReminderService {
       buffer.writeln();
     }
 
-    buffer.writeln(
-      'For any queries regarding your statement, please feel free to reach out to us at $businessPhone${businessEmail.isNotEmpty ? ' or $businessEmail' : ''}.',
-    );
-    buffer.writeln();
+    final contactParts = [
+      if (businessPhone.isNotEmpty) businessPhone,
+      if (businessEmail.isNotEmpty) businessEmail,
+    ];
+    if (contactParts.isNotEmpty) {
+      buffer.writeln(
+        'For any queries regarding your statement, please feel free to reach out to us at ${contactParts.join(' or ')}.',
+      );
+      buffer.writeln();
+    }
     buffer.writeln('Thank you for your valued association!');
     buffer.writeln(businessName);
 
@@ -131,7 +158,18 @@ class PaymentReminderService {
 
   /// Formats phone number for WhatsApp with India (+91) country code.
   static String formatPhoneForWhatsApp(String rawPhone) {
-    String digits = rawPhone.replaceAll(RegExp(r'\D'), '');
+    final segments = rawPhone.split(RegExp(r'[/,;|]'));
+    String digits = '';
+    for (final seg in segments) {
+      final d = seg.replaceAll(RegExp(r'\D'), '');
+      if (d.length >= 7) {
+        digits = d;
+        break;
+      }
+      if (digits.isEmpty && d.isNotEmpty) {
+        digits = d;
+      }
+    }
     if (digits.isEmpty) return '';
 
     // If 10 digits Indian mobile, prefix with 91
@@ -149,7 +187,11 @@ class PaymentReminderService {
 
   /// Formats phone number for SMS.
   static String formatPhoneForSms(String rawPhone) {
-    return rawPhone.trim();
+    final primary = rawPhone.split(RegExp(r'[/,;|]')).first.trim();
+    if (primary.startsWith('+')) {
+      return '+${primary.substring(1).replaceAll(RegExp(r'\D'), '')}';
+    }
+    return primary.replaceAll(RegExp(r'\D'), '');
   }
 
   /// Sends reminder directly via WhatsApp.
@@ -188,13 +230,16 @@ class PaymentReminderService {
 
     for (final uri in urisToTry) {
       try {
-        if (await canLaunchUrl(uri)) {
-          final launched = await launchUrl(
-            uri,
-            mode: LaunchMode.externalApplication,
-          );
-          if (launched) return true;
-        }
+        final launched = await AppLockGate.runWithoutLock(() async {
+          if (await canLaunchUrl(uri)) {
+            return await launchUrl(
+              uri,
+              mode: LaunchMode.externalApplication,
+            );
+          }
+          return false;
+        });
+        if (launched) return true;
       } catch (_) {
         // Try next URI
       }
@@ -212,18 +257,20 @@ class PaymentReminderService {
     final phone = formatPhoneForSms(rawPhone);
 
     try {
-      // Encode body with %20 instead of '+' so Android/iOS SMS apps do not render '+'
-      final encodedPhone = Uri.encodeComponent(phone);
+      // Keep unencoded phone digits/+ in sms: opaque URI while encoding body with %20
       final encodedBody = Uri.encodeComponent(message);
-      final Uri smsUri = Uri.parse('sms:$encodedPhone?body=$encodedBody');
+      final Uri smsUri = Uri.parse('sms:$phone?body=$encodedBody');
 
-      if (await canLaunchUrl(smsUri)) {
-        final launched = await launchUrl(
-          smsUri,
-          mode: LaunchMode.externalApplication,
-        );
-        if (launched) return true;
-      }
+      final launched = await AppLockGate.runWithoutLock(() async {
+        if (await canLaunchUrl(smsUri)) {
+          return await launchUrl(
+            smsUri,
+            mode: LaunchMode.externalApplication,
+          );
+        }
+        return false;
+      });
+      if (launched) return true;
     } catch (_) {
       // Fallback
     }

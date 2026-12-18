@@ -120,6 +120,27 @@ class InvoicePdfService {
   // CREATE PDF
   // ============================================================
   static bool _useRsFallback = false;
+  static pw.Font? _cachedRegularFont;
+  static pw.Font? _cachedBoldFont;
+
+  static Future<(pw.Font, pw.Font)> _loadPdfFonts() async {
+    if (_cachedRegularFont != null && _cachedBoldFont != null) {
+      return (_cachedRegularFont!, _cachedBoldFont!);
+    }
+    try {
+      final regularFontData =
+          await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
+      final boldFontData =
+          await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
+      _cachedRegularFont = pw.Font.ttf(regularFontData);
+      _cachedBoldFont = pw.Font.ttf(boldFontData);
+      _useRsFallback = false;
+      return (_cachedRegularFont!, _cachedBoldFont!);
+    } catch (_) {
+      _useRsFallback = true;
+      return (pw.Font.helvetica(), pw.Font.helveticaBold());
+    }
+  }
 
   static Future<Uint8List> createPdf(
     Map<String, dynamic> invoice,
@@ -160,10 +181,13 @@ class InvoicePdfService {
         (preferences.getBool('invoice_pdf_show_footer') ?? true);
     final includeTerms =
         preferences.getBool('invoice_include_terms_conditions') ?? true;
-    final customFooter = safeText(
-      customFooterOverride ?? preferences.getString('invoice_pdf_footer_text'),
-      fallback: 'Thank you for your business.',
-    );
+    final rawFooterOverride = customFooterOverride;
+    final customFooter = rawFooterOverride != null
+        ? rawFooterOverride.trim()
+        : safeText(
+            preferences.getString('invoice_pdf_footer_text'),
+            fallback: 'Thank you for your business.',
+          );
 
     pw.MemoryImage? logoImage;
     if (showLogo) {
@@ -186,23 +210,9 @@ class InvoicePdfService {
     }
 
     // ----------------------------------------------------------
-    // FONTS (WITH SAFE FALLBACK)
+    // FONTS (WITH SAFE CACHED FALLBACK)
     // ----------------------------------------------------------
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regularFontData =
-          await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldFontData =
-          await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regularFontData);
-      boldFont = pw.Font.ttf(boldFontData);
-      _useRsFallback = false;
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-      _useRsFallback = true;
-    }
+    final (regularFont, boldFont) = await _loadPdfFonts();
 
     // ----------------------------------------------------------
     // REAL BUSINESS PROFILE (ORIGINAL STORED DATA)
@@ -421,12 +431,12 @@ class InvoicePdfService {
     String placeOfSupply = firstNonEmpty([invoice['place_of_supply']]);
     if (placeOfSupply.isEmpty) {
       if (customerGstin.startsWith(homeStateCode)) {
-        placeOfSupply = '${_getStateNameFromCode(homeStateCode)} (State Code: $homeStateCode)';
+        placeOfSupply = _getStateNameFromCode(homeStateCode);
       } else if (customerGstin.length >= 2) {
         final code = customerGstin.substring(0, 2);
         placeOfSupply = _getStateNameFromCode(code);
       } else {
-        placeOfSupply = '${_getStateNameFromCode(homeStateCode)} (State Code: $homeStateCode)';
+        placeOfSupply = _getStateNameFromCode(homeStateCode);
       }
     }
 
@@ -486,11 +496,12 @@ class InvoicePdfService {
     double subtotal = toDouble(invoice['subtotal']);
     if (subtotal <= 0) {
       subtotal = items.fold(0.0, (acc, item) {
-        final s = toDouble(item['subtotal']);
-        if (s > 0) return acc + s;
         final qty = toDouble(item['quantity']);
         final r = toDouble(item['rate']);
-        return acc + (qty > 0 && r > 0 ? qty * r : toDouble(item['amount']));
+        if (qty > 0 && r > 0) return acc + qty * r;
+        final s = toDouble(item['subtotal']);
+        if (item.containsKey('subtotal')) return acc + s;
+        return acc + toDouble(item['amount']);
       });
     }
 
@@ -506,10 +517,17 @@ class InvoicePdfService {
     final bool hasStoredTax = cgst > 0 || sgst > 0 || igst > 0;
 
     String gstType = safeText(invoice['gst_type'], fallback: 'LOCAL').toUpperCase();
-    final isExplicitNoGst = gstType == 'WITHOUT_GST' ||
+    if (gstType == 'INTER-STATE' ||
+        gstType == 'INTER_STATE' ||
+        gstType == 'IGST') {
+      gstType = 'INTERSTATE';
+    } else if (gstType == 'WITHOUT_GST' ||
         gstType == 'NO_GST' ||
         gstType == 'NO GST' ||
-        gstType == 'WITHOUT GST';
+        gstType == 'WITHOUT GST') {
+      gstType = 'WITHOUT_GST';
+    }
+    final isExplicitNoGst = gstType == 'WITHOUT_GST';
     if (hasConfiguredHomeGstin &&
         !isExplicitNoGst &&
         !hasStoredTax &&
@@ -520,10 +538,11 @@ class InvoicePdfService {
 
     if (cgst == 0 && sgst == 0 && igst == 0 && gstPercent > 0 && !isExplicitNoGst) {
       if (gstType == 'INTERSTATE') {
-        igst = taxableBase * (gstPercent / 100.0);
+        igst = (taxableBase * (gstPercent / 100.0) * 100).roundToDouble() / 100.0;
       } else {
-        cgst = taxableBase * ((gstPercent / 2.0) / 100.0);
-        sgst = taxableBase * ((gstPercent / 2.0) / 100.0);
+        final rawGst = (taxableBase * (gstPercent / 100.0) * 100).roundToDouble() / 100.0;
+        cgst = (rawGst / 2.0 * 100).roundToDouble() / 100.0;
+        sgst = ((rawGst - cgst) * 100).roundToDouble() / 100.0;
       }
     }
 
@@ -534,7 +553,9 @@ class InvoicePdfService {
 
     final paidAmount = toDouble(invoice['paid_amount']);
     final paymentStatus = safeText(invoice['payment_status']).toUpperCase();
-    final isPaid = paymentStatus == 'PAID';
+    final isPaid = paymentStatus == 'PAID' ||
+        total <= 0.005 ||
+        paidAmount >= (total - 0.01);
     final payableAmount = (isPaid || isNonPayableDoc)
         ? 0.0
         : ((total - paidAmount) > 0 ? (total - paidAmount) : 0.0);
@@ -1488,14 +1509,23 @@ class InvoicePdfService {
                       style: pw.TextStyle(font: regularFont, fontSize: 5.9, color: grey),
                     ),
                   ],
+                  if (showBusinessDetails &&
+                      (businessMobile.isNotEmpty || email.isNotEmpty)) ...[
+                    pw.SizedBox(height: 1.5),
+                    pw.Text(
+                      [
+                        if (businessMobile.isNotEmpty) 'Ph: $businessMobile',
+                        if (email.isNotEmpty) email,
+                      ].join('  •  '),
+                      style: pw.TextStyle(font: regularFont, fontSize: 5.8, color: darkGrey),
+                    ),
+                  ],
                   if (showGstDetails && (gstin.isNotEmpty || pan.isNotEmpty)) ...[
                     pw.SizedBox(height: 1.5),
                     pw.Text(
                       [
                         if (gstin.isNotEmpty) 'GSTIN: $gstin',
                         if (pan.isNotEmpty) 'PAN: $pan',
-                        if (showBusinessDetails && businessMobile.isNotEmpty) 'Ph: $businessMobile',
-                        if (showBusinessDetails && email.isNotEmpty) email,
                       ].join('  •  '),
                       style: pw.TextStyle(font: regularFont, fontSize: 5.8, color: darkGrey),
                     ),
@@ -1938,9 +1968,10 @@ class InvoicePdfService {
 
       final rate = toDouble(it['rate']);
       final subVal = toDouble(it['subtotal']);
-      final amount = subVal > 0
-          ? subVal
-          : (qty > 0 && rate > 0 ? qty * rate : toDouble(it['amount']));
+      // Show pre-discount line total (qty * rate) to reconcile with Taxable Subtotal - Discount.
+      final amount = (qty > 0 && rate > 0)
+          ? qty * rate
+          : (it.containsKey('subtotal') ? subVal : toDouble(it['amount']));
 
       rows.add(
         pw.TableRow(
@@ -2070,7 +2101,7 @@ class InvoicePdfService {
         bankBranch.isNotEmpty ||
         upiId.isNotEmpty;
 
-    final upiUri = (!isPaid && upiId.isNotEmpty)
+    final upiUri = (!isPaid && upiId.isNotEmpty && totalAmount > 0.01)
         ? buildUpiUri(
             upiId: upiId,
             businessName: businessName,
@@ -2591,6 +2622,7 @@ class InvoicePdfService {
   }
 
   static String formatIndianNumber(double value) {
+    if (!value.isFinite) return '0.00';
     final isNegative = value < 0;
     final absVal = value.abs();
     final parts = absVal.toStringAsFixed(2).split('.');
@@ -2622,11 +2654,13 @@ class InvoicePdfService {
   }
 
   static String formatQuantity(double value) {
+    if (!value.isFinite) return '0';
     if (value == value.roundToDouble()) return value.toInt().toString();
     return value.toStringAsFixed(2);
   }
 
   static String formatPercent(double value) {
+    if (!value.isFinite) return '0';
     if (value == value.roundToDouble()) return value.toInt().toString();
     return value.toStringAsFixed(2);
   }
@@ -2747,24 +2781,15 @@ class InvoicePdfService {
         (preferences.getBool('invoice_pdf_show_gst_details') ?? true);
     final showFooter = showFooterOverride ??
         (preferences.getBool('invoice_pdf_show_footer') ?? true);
-    final customFooter = safeText(
-      customFooterOverride ?? preferences.getString('invoice_pdf_footer_text'),
-      fallback: 'Thank you for your business!',
-    );
+    final rawFooterOverride = customFooterOverride;
+    final customFooter = rawFooterOverride != null
+        ? rawFooterOverride.trim()
+        : safeText(
+            preferences.getString('invoice_pdf_footer_text'),
+            fallback: 'Thank you for your business!',
+          );
 
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      regularFont =
-          pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Regular.ttf'));
-      boldFont =
-          pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSans-Bold.ttf'));
-      _useRsFallback = false;
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-      _useRsFallback = true;
-    }
+    final (regularFont, boldFont) = await _loadPdfFonts();
 
     final businessName = safeText(
       preferences.getString('business_name'),
@@ -2823,31 +2848,67 @@ class InvoicePdfService {
     }
 
     final discount = toDouble(invoice['discount_amount']);
-    final cgst = toDouble(invoice['cgst']);
-    final sgst = toDouble(invoice['sgst']);
-    final igst = toDouble(invoice['igst']);
+    final gstPercent = toDouble(invoice['gst_percent']);
     final roundOff = toDouble(invoice['round_off']);
     double subtotal = toDouble(invoice['subtotal']);
     if (subtotal <= 0) {
       subtotal = items.fold(0.0, (acc, it) {
-        final s = toDouble(it['subtotal']);
-        if (s > 0) return acc + s;
         final q = toDouble(it['quantity']);
         final r = toDouble(it['rate']);
-        return acc + (q > 0 && r > 0 ? q * r : toDouble(it['total']));
+        if (q > 0 && r > 0) return acc + q * r;
+        final s = toDouble(it['subtotal']);
+        if (it.containsKey('subtotal')) return acc + s;
+        return acc + toDouble(it['total']);
       });
     }
+    final taxableBase =
+        (subtotal - discount).clamp(0.0, double.infinity);
+
+    double cgst = toDouble(invoice['cgst']);
+    double sgst = toDouble(invoice['sgst']);
+    double igst = toDouble(invoice['igst']);
+    final String custGstin =
+        firstNonEmpty([customer['gstin'], invoice['customer_gstin']]).toUpperCase();
+    final String homeStateCode =
+        businessGstin.length >= 2 ? businessGstin.substring(0, 2) : '33';
+    String gstType = safeText(invoice['gst_type'], fallback: 'LOCAL')
+        .toUpperCase()
+        .replaceAll('-', '_')
+        .replaceAll(' ', '_');
+    if (gstType == 'INTER_STATE' || gstType == 'IGST') {
+      gstType = 'INTERSTATE';
+    } else if (gstType == 'NO_GST' || gstType == 'WITHOUT GST') {
+      gstType = 'WITHOUT_GST';
+    }
+    final isNoGst = gstType == 'WITHOUT_GST';
+    if (!isNoGst &&
+        cgst == 0 &&
+        sgst == 0 &&
+        igst == 0 &&
+        custGstin.length >= 2 &&
+        businessGstin.length >= 2 &&
+        !custGstin.startsWith(homeStateCode)) {
+      gstType = 'INTERSTATE';
+    }
+    if (!isNoGst && cgst == 0 && sgst == 0 && igst == 0 && gstPercent > 0) {
+      final rawGst = (taxableBase * (gstPercent / 100.0) * 100).roundToDouble() / 100.0;
+      if (gstType == 'INTERSTATE') {
+        igst = rawGst;
+      } else {
+        cgst = (rawGst / 2.0 * 100).roundToDouble() / 100.0;
+        sgst = ((rawGst - cgst) * 100).roundToDouble() / 100.0;
+      }
+    }
+
     double total = toDouble(invoice['total']);
     if (total <= 0) {
-      total = (subtotal - discount).clamp(0.0, double.infinity) +
-          cgst +
-          sgst +
-          igst +
-          roundOff;
+      total = taxableBase + cgst + sgst + igst + roundOff;
     }
     final paid = toDouble(invoice['paid_amount']);
     final status = safeText(invoice['payment_status']).toUpperCase();
-    final isPaid = status == 'PAID';
+    final isPaid = status == 'PAID' ||
+        total <= 0.005 ||
+        paid >= (total - 0.01);
     final isNonPayableDoc = docType == 'QUOTATION' ||
         docType == 'PROFORMA' ||
         docType == 'CREDIT_NOTE';
@@ -2918,8 +2979,11 @@ class InvoicePdfService {
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
-                pw.Text('Bill: $invNo',
-                    style: pw.TextStyle(font: boldFont, fontSize: baseSize)),
+                pw.Expanded(
+                  child: pw.Text('Bill: $invNo',
+                      style: pw.TextStyle(font: boldFont, fontSize: baseSize)),
+                ),
+                pw.SizedBox(width: 6),
                 pw.Text(invDate,
                     style: pw.TextStyle(font: regularFont, fontSize: baseSize)),
               ],
@@ -2957,10 +3021,10 @@ class InvoicePdfService {
               final r = toDouble(it['rate']);
               final sub = toDouble(it['subtotal']);
               final itemAmt = toDouble(it['amount']);
-              final amt = sub > 0
-                  ? sub
-                  : (q > 0 && r > 0
-                      ? q * r
+              final amt = (q > 0 && r > 0)
+                  ? q * r
+                  : (it.containsKey('subtotal')
+                      ? sub
                       : (itemAmt > 0 ? itemAmt : toDouble(it['total'])));
               return pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(vertical: 1.5),

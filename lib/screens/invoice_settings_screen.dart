@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 
 class InvoiceSettingsScreen extends StatefulWidget {
   const InvoiceSettingsScreen({super.key});
@@ -24,6 +25,7 @@ class _InvoiceSettingsScreenState
   String dateFormat = 'DD-MM-YYYY';
 
   String nextInvoiceNumber = 'Loading...';
+  String _invoicePrefixDisplay = 'PSTC-INV-';
 
   bool isLoading = true;
   bool isSaving = false;
@@ -32,10 +34,19 @@ class _InvoiceSettingsScreenState
   void initState() {
     super.initState();
     loadSettings();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !isSaving) {
+      loadNextInvoiceNumber();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     gstController.dispose();
     super.dispose();
   }
@@ -57,6 +68,16 @@ class _InvoiceSettingsScreenState
 
       final savedDateFormat =
           prefs.getString('invoice_date_format');
+
+      final rawPrefix =
+          (prefs.getString('invoice_prefix') ?? '').trim().toUpperCase();
+      final cleanedPrefix = rawPrefix.replaceAll(RegExp(r'-+$'), '');
+      _invoicePrefixDisplay = (rawPrefix.isEmpty ||
+              rawPrefix == 'PSTC-INV' ||
+              rawPrefix == 'PSTC-INV-' ||
+              cleanedPrefix.isEmpty)
+          ? 'PSTC-INV-'
+          : '$cleanedPrefix-';
 
       gstController.text =
           (savedGst ?? 18).toStringAsFixed(
@@ -174,10 +195,6 @@ class _InvoiceSettingsScreenState
 
       if (!mounted) return;
 
-      setState(() {
-        isSaving = false;
-      });
-
       ScaffoldMessenger.of(context)
           .showSnackBar(
         const SnackBar(
@@ -190,7 +207,7 @@ class _InvoiceSettingsScreenState
       );
 
       await Future.delayed(
-        const Duration(milliseconds: 700),
+        const Duration(milliseconds: 500),
       );
 
       if (!mounted) return;
@@ -218,6 +235,7 @@ class _InvoiceSettingsScreenState
     String message,
     Color color,
   ) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(
       SnackBar(
@@ -357,9 +375,9 @@ class _InvoiceSettingsScreenState
                                 ),
                               ),
 
-                              const Text(
-                                'PSTC-INV-',
-                                style: TextStyle(
+                              Text(
+                                _invoicePrefixDisplay,
+                                style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight:
                                       FontWeight.w800,
@@ -409,9 +427,9 @@ class _InvoiceSettingsScreenState
 
                           const SizedBox(height: 10),
 
-                          const Text(
-                            'Default sequence is PSTC-INV-. You can now freely edit, customize, or backdate invoice numbers on the Create Invoice screen.',
-                            style: TextStyle(
+                          Text(
+                            'Active prefix is $_invoicePrefixDisplay (configured in Business Profile). You can edit, customize, or backdate invoice numbers on the Create Invoice screen.',
+                            style: const TextStyle(
                               fontSize: 12,
                               color: Colors.grey,
                             ),

@@ -80,13 +80,16 @@ class FinancialYear {
   /// Safe date parser supporting ISO strings and DD-MM-YYYY / YYYY-MM-DD.
   static DateTime? parseDate(dynamic value) {
     if (value == null) return null;
-    if (value is DateTime) return value;
+    if (value is DateTime) {
+      return value.isUtc ? value.toLocal() : value;
+    }
 
     final text = value.toString().trim();
     if (text.isEmpty) return null;
 
     final ymdMatch = RegExp(
-      r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[\sT].*)',
+      r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$)',
+      caseSensitive: false,
     ).firstMatch(text);
     if (ymdMatch != null) {
       final y = int.tryParse(ymdMatch.group(1)!);
@@ -95,6 +98,8 @@ class FinancialYear {
       if (y == null ||
           m == null ||
           d == null ||
+          y < 1900 ||
+          y > 9999 ||
           m < 1 ||
           m > 12 ||
           d < 1 ||
@@ -107,26 +112,42 @@ class FinancialYear {
           strictDate.day != d) {
         return null;
       }
+      if (!text.contains(RegExp(r'[T\s]'))) {
+        return strictDate;
+      }
       final parsed = DateTime.tryParse(text.replaceAll('/', '-'));
-      return parsed ?? strictDate;
+      if (parsed == null) return strictDate;
+      return parsed.isUtc ? parsed.toLocal() : parsed;
     }
 
-    final parts = text.split(RegExp(r'[-/]'));
-    if (parts.length == 3) {
-      try {
-        final d = int.parse(parts[0]);
-        final m = int.parse(parts[1]);
-        final y = int.parse(parts[2]);
-        if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-        final dt = DateTime(y, m, d);
-        if (dt.year != y || dt.month != m || dt.day != d) return null;
-        return dt;
-      } catch (_) {
+    final dmyMatch = RegExp(
+      r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:$|[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (dmyMatch != null) {
+      final d = int.tryParse(dmyMatch.group(1)!);
+      final m = int.tryParse(dmyMatch.group(2)!);
+      final y = int.tryParse(dmyMatch.group(3)!);
+      if (d == null ||
+          m == null ||
+          y == null ||
+          y < 1900 ||
+          y > 9999 ||
+          m < 1 ||
+          m > 12 ||
+          d < 1 ||
+          d > 31) {
         return null;
       }
+      final dt = DateTime(y, m, d);
+      if (dt.year != y || dt.month != m || dt.day != d) return null;
+      return dt;
     }
 
-    return DateTime.tryParse(text);
+    final parsed = DateTime.tryParse(text);
+    if (parsed == null) return null;
+    if (parsed.year < 1900 || parsed.year > 9999) return null;
+    return parsed.isUtc ? parsed.toLocal() : parsed;
   }
 }
 

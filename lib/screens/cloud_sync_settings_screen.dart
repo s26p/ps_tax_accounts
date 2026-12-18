@@ -66,6 +66,8 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
     super.dispose();
   }
 
+  int _queueLoadSeq = 0;
+
   void _onSyncEventUpdate() {
     if (mounted) {
       _loadPendingQueue();
@@ -73,6 +75,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   }
 
   Future<void> _loadPendingQueue() async {
+    final reqSeq = ++_queueLoadSeq;
     try {
       final results = await Future.wait([
         DatabaseHelper.instance.getPendingSyncQueue(limit: 500),
@@ -85,8 +88,11 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       final localCounts = results[1] as Map<String, int>;
       final breakdown = results[2] as Map<String, int>;
       final preview = results[3] as List<Map<String, dynamic>>;
+      final user =
+          Firebase.apps.isNotEmpty ? FirebaseAuth.instance.currentUser : null;
+      final isAuth = user != null;
 
-      if (!mounted) return;
+      if (!mounted || reqSeq != _queueLoadSeq) return;
 
       setState(() {
         _queueLoaded = true;
@@ -99,6 +105,13 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
           FirestoreSyncService.instance.lastCloudCountsNotifier.value,
         );
         _lastSyncError = FirestoreSyncService.instance.lastErrorNotifier.value;
+        _connected = isAuth;
+        _userAccount = user?.email ?? user?.phoneNumber ?? user?.uid;
+        if (!_syncing) {
+          _statusTitle = Firebase.apps.isEmpty
+              ? 'Offline / Firebase Unavailable'
+              : (isAuth ? 'Connected (Online)' : 'Not Signed In');
+        }
       });
     } catch (_) {
       if (!mounted) return;
@@ -144,6 +157,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
 
   Future<void> _syncNow() async {
     if (_checking || _syncing) return;
+    if (FirestoreSyncService.instance.isSyncing) {
+      _showSnack('Cloud sync is already running in the background.', isNeutral: true);
+      return;
+    }
 
     setState(() {
       _syncing = true;
@@ -173,6 +190,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
 
   Future<void> _forceReuploadAll() async {
     if (_checking || _syncing) return;
+    if (FirestoreSyncService.instance.isSyncing) {
+      _showSnack('A sync cycle is already in progress. Please wait.', isNeutral: true);
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -192,8 +213,12 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
         ),
         content: Text(
           'This will queue all ${_localCounts['customers'] ?? 0} clients, '
-          '${_localCounts['invoices'] ?? 0} invoices, and '
-          '${_localCounts['payments'] ?? 0} payments on this device for '
+          '${_localCounts['invoices'] ?? 0} invoices, '
+          '${_localCounts['payments'] ?? 0} payments, '
+          '${_localCounts['expenses'] ?? 0} expenses, '
+          '${_localCounts['catalog_items'] ?? 0} catalog items, '
+          '${_localCounts['compliance_filings'] ?? 0} filings, and '
+          '${_localCounts['recurring_retainers'] ?? 0} retainers on this device for '
           'immediate Cloud upload.',
           style: const TextStyle(fontSize: 13.5, height: 1.4),
         ),
@@ -232,6 +257,9 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+      setState(() {
+        _statusTitle = 'Force Upload Error';
+      });
       _showSnack('Force upload error: $e', isNeutral: false);
     } finally {
       if (mounted) {
@@ -244,6 +272,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
 
   Future<void> _retryFailed() async {
     if (_checking || _syncing) return;
+    if (FirestoreSyncService.instance.isSyncing) {
+      _showSnack('A sync cycle is already in progress. Please wait.', isNeutral: true);
+      return;
+    }
     setState(() => _syncing = true);
     try {
       final count = await FirestoreSyncService.instance.retryFailedUploads();
@@ -252,6 +284,9 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
       _handleSyncOutcome('Retried $count failed upload item(s).');
     } catch (e) {
       if (mounted) {
+        setState(() {
+          _statusTitle = 'Retry Error';
+        });
         _showSnack('Retry failed: $e', isNeutral: false);
       }
     } finally {
@@ -377,9 +412,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               builder: (context, lastSync, _) {
                 final isActive =
                     progress.isActive || syncState == SyncState.syncing;
+                final failedCount = _pendingBreakdown['failed'] ?? 0;
                 final badgeText = isActive
                     ? 'UPLOADING'
-                    : syncState == SyncState.error
+                    : failedCount > 0 || syncState == SyncState.error
                         ? 'ATTENTION'
                         : (_connected ? 'ONLINE' : 'OFFLINE');
 
@@ -485,12 +521,18 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                           minHeight: 7,
                           value: isActive
                               ? progress.fraction
-                              : (_pendingCount == 0 && _queueLoaded ? 1.0 : 0.0),
+                              : (_pendingCount == 0 &&
+                                      failedCount == 0 &&
+                                      _queueLoaded
+                                  ? 1.0
+                                  : 0.0),
                           backgroundColor: Colors.white.withValues(alpha: 0.14),
                           valueColor: AlwaysStoppedAnimation<Color>(
                             isActive
                                 ? AppColors.sapphireBright
-                                : AppColors.emeraldBright,
+                                : (failedCount > 0
+                                    ? AppColors.amber
+                                    : AppColors.emeraldBright),
                           ),
                         ),
                       ),
@@ -503,9 +545,11 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                                   ? (progress.currentEntity.isNotEmpty
                                       ? 'Processing: ${progress.currentEntity}'
                                       : 'Synchronizing records...')
-                                  : (_pendingCount > 0
-                                      ? '$_pendingCount record(s) queued for Cloud upload'
-                                      : _formatLastSync(lastSync)),
+                                  : (failedCount > 0
+                                      ? '$_pendingCount pending • $failedCount failed item(s) need retry'
+                                      : (_pendingCount > 0
+                                          ? '$_pendingCount record(s) queued for Cloud upload'
+                                          : _formatLastSync(lastSync))),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -567,16 +611,25 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              label,
-              style: const TextStyle(color: Colors.white70, fontSize: 11),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
             ),
-            Text(
-              value,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ],
@@ -781,12 +834,16 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               children: [
                 Icon(icon, size: 17, color: primaryObsidian),
                 const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: primaryObsidian,
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: primaryObsidian,
+                    ),
                   ),
                 ),
               ],

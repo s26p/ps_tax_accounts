@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -19,6 +22,7 @@ import '../data/greeting_presets.dart';
 import '../database/database_helper.dart';
 import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_lock_gate.dart';
 import '../widgets/greeting_poster_canvas.dart';
 import 'festivals_screen.dart';
 
@@ -341,9 +345,14 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Future<void> _pickAnyCalendarDate() async {
+    final safeInitial = _selectedDate.isBefore(DateTime(2024, 1, 1))
+        ? DateTime(2024, 1, 1)
+        : (_selectedDate.isAfter(DateTime(2030, 12, 31))
+            ? DateTime(2030, 12, 31)
+            : _selectedDate);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedDate,
+      initialDate: safeInitial,
       firstDate: DateTime(2024, 1, 1),
       lastDate: DateTime(2030, 12, 31),
       helpText: 'Select Date (365-Day Observances)',
@@ -367,7 +376,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
 
   Future<void> _pickCustomBackgroundPhoto() async {
     try {
-      final picked = await FilePicker.pickFile(type: FileType.image);
+      final picked = await AppLockGate.runWithoutLock(
+        () => FilePicker.pickFile(type: FileType.image),
+      );
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
@@ -470,10 +481,6 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       if (bytes == null) throw Exception('Could not render HD poster');
 
       final fileName = _makePosterFileName();
-      final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/$fileName');
-      await file.writeAsBytes(bytes, flush: true);
-
       final caption = _buildCurrentCaption();
       final recipientPhone = _selectedCustomer?['mobile']?.toString().trim() ?? '';
 
@@ -483,9 +490,14 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           final waUri = Uri.parse(
             'https://wa.me/$cleanPhone?text=${Uri.encodeComponent(caption)}',
           );
-          if (await canLaunchUrl(waUri)) {
-            await Clipboard.setData(ClipboardData(text: caption));
-            await launchUrl(waUri, mode: LaunchMode.externalApplication);
+          final launched = await AppLockGate.runWithoutLock(() async {
+            if (await canLaunchUrl(waUri)) {
+              await Clipboard.setData(ClipboardData(text: caption));
+              return await launchUrl(waUri, mode: LaunchMode.externalApplication);
+            }
+            return false;
+          });
+          if (launched) {
             if (mounted) {
               _showToast('Opened WhatsApp chat! Use Share Poster to attach PNG.');
             }
@@ -494,14 +506,52 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         }
       }
 
-      await SharePlus.instance.share(
-        ShareParams(
-          text: caption,
-          subject: _titleController.text.replaceAll('\n', ' '),
-          files: [XFile(file.path, name: fileName, mimeType: 'image/png')],
-          fileNameOverrides: [fileName],
-        ),
-      );
+      try {
+        late final ShareResult result;
+        if (kIsWeb) {
+          result = await AppLockGate.runWithoutLock(
+            () => SharePlus.instance.share(
+              ShareParams(
+                text: caption,
+                subject: _titleController.text.replaceAll('\n', ' '),
+                files: [
+                  XFile.fromData(
+                    bytes,
+                    name: fileName,
+                    mimeType: 'image/png',
+                  ),
+                ],
+                fileNameOverrides: [fileName],
+              ),
+            ),
+          );
+        } else {
+          final tempDir = await getTemporaryDirectory();
+          final file =
+              File('${tempDir.path}${Platform.pathSeparator}$fileName');
+          await file.writeAsBytes(bytes, flush: true);
+
+          result = await AppLockGate.runWithoutLock(
+            () => SharePlus.instance.share(
+              ShareParams(
+                text: caption,
+                subject: _titleController.text.replaceAll('\n', ' '),
+                files: [XFile(file.path, name: fileName, mimeType: 'image/png')],
+                fileNameOverrides: [fileName],
+              ),
+            ),
+          );
+        }
+        if (result.status == ShareResultStatus.unavailable && mounted) {
+          setState(() => _isExporting = false);
+          await _savePosterPng();
+        }
+      } on UnimplementedError {
+        if (mounted) {
+          setState(() => _isExporting = false);
+          await _savePosterPng();
+        }
+      }
     } catch (e) {
       if (mounted) _showToast('Share failed: $e', isError: true);
     } finally {
@@ -516,19 +566,21 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       final bytes = await _capturePosterPng();
       if (bytes == null) throw Exception('Could not render HD poster');
 
-      final savedUri = await FilePicker.saveFile(
-        dialogTitle: 'Save 3x HD Greeting Poster',
-        fileName: _makePosterFileName(),
-        type: FileType.custom,
-        allowedExtensions: const ['png'],
-        bytes: bytes,
+      final savedUri = await AppLockGate.runWithoutLock(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Save 3x HD Greeting Poster',
+          fileName: _makePosterFileName(),
+          type: FileType.custom,
+          allowedExtensions: const ['png'],
+          bytes: bytes,
+        ),
       );
-      if (savedUri != null) {
-        if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+      if (savedUri != null || kIsWeb) {
+        if (!kIsWeb &&
+            savedUri != null &&
+            (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
           final file = File(savedUri.toFilePath());
-          if (!await file.exists() || await file.length() == 0) {
-            await file.writeAsBytes(bytes, flush: true);
-          }
+          await file.writeAsBytes(bytes, flush: true);
         }
         if (!mounted) return;
         _showToast('3x HD Poster saved cleanly!');
@@ -605,9 +657,11 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       );
 
       final pdfBytes = await doc.save();
-      await Printing.layoutPdf(
-        name: _makePosterFileName(ext: 'pdf'),
-        onLayout: (_) async => pdfBytes,
+      await AppLockGate.runWithoutLock(
+        () => Printing.layoutPdf(
+          name: _makePosterFileName(ext: 'pdf'),
+          onLayout: (_) async => pdfBytes,
+        ),
       );
     } catch (e) {
       if (mounted) _showToast('PDF export failed: $e', isError: true);
@@ -2437,6 +2491,23 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                 final cleanWeb = _websiteController.text.trim();
                 final prefs = await SharedPreferences.getInstance();
                 await prefs.setString('business_website', cleanWeb);
+                await prefs.setBool('business_profile_dirty', true);
+                final user = Firebase.apps.isNotEmpty
+                    ? FirebaseAuth.instance.currentUser
+                    : null;
+                if (user != null) {
+                  try {
+                    await FirebaseFirestore.instance
+                        .collection('pstc_company_profile')
+                        .doc('business_profile')
+                        .set({
+                      'business_website': cleanWeb,
+                      'updated_at': DateTime.now().toIso8601String(),
+                      'updated_by': user.email ?? user.phoneNumber ?? user.uid,
+                    }, SetOptions(merge: true));
+                    await prefs.setBool('business_profile_dirty', false);
+                  } catch (_) {}
+                }
                 if (!mounted) return;
                 setState(() => _showWebsite = cleanWeb.isNotEmpty);
                 _showToast('Website updated for posters & bills!');

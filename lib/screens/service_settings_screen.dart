@@ -189,129 +189,10 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
   }
 
   Future<void> addService() async {
-    final nameController = TextEditingController();
-    final sacController = TextEditingController(text: '998233');
-
     final result = await showDialog<ConsultancyService>(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-              title: const Text(
-                'Add Master Service & SAC',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      autofocus: true,
-                      textCapitalization: TextCapitalization.words,
-                      onChanged: (text) {
-                        setDialogState(() {
-                          sacController.text =
-                              ConsultancyService.defaultSacForService(text);
-                        });
-                      },
-                      decoration: InputDecoration(
-                        labelText: 'Service Name',
-                        hintText: 'e.g. GST Audit or Income Tax Filing',
-                        prefixIcon: const Icon(
-                          Icons.business_center_outlined,
-                          color: primaryRed,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: sacController,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'SAC Code',
-                        hintText: 'e.g. 998233',
-                        prefixIcon: const Icon(
-                          Icons.qr_code_2_rounded,
-                          color: primaryRed,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Common SAC Codes:',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.black54,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        _sacChip('998233 (Tax)', () {
-                          setDialogState(() => sacController.text = '998233');
-                        }),
-                        _sacChip('998231 (Accounts)', () {
-                          setDialogState(() => sacController.text = '998231');
-                        }),
-                        _sacChip('998232 (Audit)', () {
-                          setDialogState(() => sacController.text = '998232');
-                        }),
-                        _sacChip('998311 (Consultancy)', () {
-                          setDialogState(() => sacController.text = '998311');
-                        }),
-                        _sacChip('998319 (Business Support)', () {
-                          setDialogState(() => sacController.text = '998319');
-                        }),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryRed,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () {
-                    final name = nameController.text.trim();
-                    final sac = sacController.text.trim().isNotEmpty
-                        ? sacController.text.trim()
-                        : '998233';
-                    if (name.isNotEmpty) {
-                      Navigator.pop(ctx, ConsultancyService(name: name, sacCode: sac));
-                    }
-                  },
-                  child: const Text('Add Service'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => const _ServiceEditorDialog(),
     );
-
-    nameController.dispose();
-    sacController.dispose();
 
     if (result == null) return;
 
@@ -333,8 +214,14 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
     });
 
     final saved = await saveServices();
+    if (!saved && mounted) {
+      setState(() {
+        services.removeLast();
+      });
+      return;
+    }
 
-    if (!mounted || !saved) return;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Service and SAC code added successfully'),
@@ -345,120 +232,10 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
 
   Future<void> editService(int index) async {
     final item = services[index];
-    final nameController = TextEditingController(text: item.name);
-    final sacController = TextEditingController(text: item.sacCode);
-
     final result = await showDialog<ConsultancyService>(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-              title: const Text(
-                'Edit Service & SAC Code',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: InputDecoration(
-                        labelText: 'Service Name',
-                        prefixIcon: const Icon(
-                          Icons.edit_outlined,
-                          color: primaryRed,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: sacController,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'SAC Code',
-                        prefixIcon: const Icon(
-                          Icons.qr_code_2_rounded,
-                          color: primaryRed,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Common SAC Codes:',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.black54,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        _sacChip('998233 (Tax)', () {
-                          setDialogState(() => sacController.text = '998233');
-                        }),
-                        _sacChip('998231 (Accounts)', () {
-                          setDialogState(() => sacController.text = '998231');
-                        }),
-                        _sacChip('998232 (Audit)', () {
-                          setDialogState(() => sacController.text = '998232');
-                        }),
-                        _sacChip('998311 (Consultancy)', () {
-                          setDialogState(() => sacController.text = '998311');
-                        }),
-                        _sacChip('998319 (Business Support)', () {
-                          setDialogState(() => sacController.text = '998319');
-                        }),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryRed,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () {
-                    final name = nameController.text.trim();
-                    final sac = sacController.text.trim().isNotEmpty
-                        ? sacController.text.trim()
-                        : '998233';
-                    if (name.isNotEmpty) {
-                      Navigator.pop(ctx, ConsultancyService(name: name, sacCode: sac));
-                    }
-                  },
-                  child: const Text('Save'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _ServiceEditorDialog(initial: item),
     );
-
-    nameController.dispose();
-    sacController.dispose();
 
     if (result == null || !mounted) return;
 
@@ -474,13 +251,20 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       return;
     }
 
+    final previous = services[index];
     setState(() {
       services[index] = result;
     });
 
     final saved = await saveServices();
+    if (!saved && mounted) {
+      setState(() {
+        services[index] = previous;
+      });
+      return;
+    }
 
-    if (!mounted || !saved) return;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Service updated successfully'),
@@ -514,13 +298,20 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    final removed = services[index];
     setState(() {
       services.removeAt(index);
     });
 
     final saved = await saveServices();
+    if (!saved && mounted) {
+      setState(() {
+        services.insert(index, removed);
+      });
+      return;
+    }
 
-    if (!mounted || !saved) return;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Service removed')),
     );
@@ -553,40 +344,24 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    final previous = List<ConsultancyService>.from(services);
     setState(() {
       services = List<ConsultancyService>.from(defaultServices);
     });
 
     final saved = await saveServices();
+    if (!saved && mounted) {
+      setState(() {
+        services = previous;
+      });
+      return;
+    }
 
-    if (!mounted || !saved) return;
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Default services and SAC codes restored'),
         backgroundColor: Colors.green,
-      ),
-    );
-  }
-
-  Widget _sacChip(String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: primaryRed.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: primaryRed.withValues(alpha: 0.2)),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.bold,
-            color: primaryRed,
-          ),
-        ),
       ),
     );
   }
@@ -687,7 +462,7 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
                 const SizedBox(height: 8),
                 for (int i = 0; i < services.length; i++)
                   _buildServiceCard(i, services[i]),
-                const SizedBox(height: 30),
+                const SizedBox(height: 92),
               ],
             ),
       floatingActionButton: FloatingActionButton.extended(
@@ -764,6 +539,181 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ServiceEditorDialog extends StatefulWidget {
+  final ConsultancyService? initial;
+
+  const _ServiceEditorDialog({this.initial});
+
+  @override
+  State<_ServiceEditorDialog> createState() => _ServiceEditorDialogState();
+}
+
+class _ServiceEditorDialogState extends State<_ServiceEditorDialog> {
+  static const Color primaryRed = Color(0xFF0F172A);
+  late final TextEditingController _nameController;
+  late final TextEditingController _sacController;
+  late bool _sacManuallyEdited;
+  String? _nameError;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initial?.name ?? '');
+    _sacController =
+        TextEditingController(text: widget.initial?.sacCode ?? '998233');
+    _sacManuallyEdited = widget.initial != null;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _sacController.dispose();
+    super.dispose();
+  }
+
+  Widget _sacChip(String label, String sacCode) {
+    return InkWell(
+      onTap: () {
+        setState(() {
+          _sacController.text = sacCode;
+          _sacManuallyEdited = true;
+        });
+      },
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: primaryRed.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: primaryRed.withValues(alpha: 0.2)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: primaryRed,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _nameError = 'Please enter a service name');
+      return;
+    }
+    final sac = _sacController.text.trim().isNotEmpty
+        ? _sacController.text.trim()
+        : ConsultancyService.defaultSacForService(name);
+    Navigator.pop(context, ConsultancyService(name: name, sacCode: sac));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEdit = widget.initial != null;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text(
+        isEdit ? 'Edit Service & SAC Code' : 'Add Master Service & SAC',
+        style: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameController,
+              autofocus: !isEdit,
+              textCapitalization: TextCapitalization.words,
+              onChanged: (text) {
+                setState(() {
+                  if (_nameError != null && text.trim().isNotEmpty) {
+                    _nameError = null;
+                  }
+                  if (!_sacManuallyEdited) {
+                    _sacController.text =
+                        ConsultancyService.defaultSacForService(text);
+                  }
+                });
+              },
+              decoration: InputDecoration(
+                labelText: 'Service Name',
+                hintText: 'e.g. GST Audit or Income Tax Filing',
+                errorText: _nameError,
+                prefixIcon: Icon(
+                  isEdit
+                      ? Icons.edit_outlined
+                      : Icons.business_center_outlined,
+                  color: primaryRed,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _sacController,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => _sacManuallyEdited = true,
+              decoration: InputDecoration(
+                labelText: 'SAC Code',
+                hintText: 'e.g. 998233',
+                prefixIcon: const Icon(
+                  Icons.qr_code_2_rounded,
+                  color: primaryRed,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Common SAC Codes:',
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.black54,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _sacChip('998233 (Tax)', '998233'),
+                _sacChip('998231 (Accounts)', '998231'),
+                _sacChip('998232 (Audit)', '998232'),
+                _sacChip('998311 (Consultancy)', '998311'),
+                _sacChip('998319 (Business Support)', '998319'),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: primaryRed,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _submit,
+          child: Text(isEdit ? 'Save' : 'Add Service'),
+        ),
+      ],
     );
   }
 }

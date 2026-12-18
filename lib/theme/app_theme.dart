@@ -43,6 +43,14 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       fontFamily: 'NotoSans',
+      fontFamilyFallback: const [
+        'Nirmala UI',
+        'Latha',
+        'Noto Sans Tamil',
+        'NotoSansTamil',
+        'Roboto',
+        'sans-serif',
+      ],
       colorScheme: ColorScheme.fromSeed(
         seedColor: AppColors.obsidian,
         primary: AppColors.obsidian,

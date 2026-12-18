@@ -45,6 +45,10 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   double totalInvoiced = 0.0;
   double totalPaid = 0.0;
   double outstanding = 0.0;
+  double advanceCredit = 0.0;
+  double creditNotesTotal = 0.0;
+  List<Map<String, dynamic>> unpaidInvoices = [];
+  int? selectedInvoiceId;
 
   @override
   void initState() {
@@ -78,7 +82,20 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
           await database.getCustomerTotalPaid(customerId);
 
       final netOutstanding =
-          await database.getCustomerOutstanding(customerId);
+          await database.getCustomerNetBalance(customerId);
+
+      final crTotal =
+          await database.getCustomerTotalCreditNotes(customerId);
+
+      final allInvoices = await database.getCustomerInvoices(customerId);
+      final openInvoices = allInvoices.where((inv) {
+        final dType =
+            (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+        if (dType != 'INVOICE' && dType.isNotEmpty) return false;
+        final totalAmt = (inv['total'] as num?)?.toDouble() ?? 0.0;
+        final paidAmt = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+        return (totalAmt - paidAmt) > 0.01;
+      }).toList();
 
       final prefs = await SharedPreferences.getInstance();
       final defaultMode = prefs.getString('default_payment_method') ?? 'UPI';
@@ -107,6 +124,14 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         totalInvoiced = invoiced;
         totalPaid = paid;
         outstanding = netOutstanding < 0 ? 0 : netOutstanding;
+        advanceCredit = netOutstanding < -0.005 ? -netOutstanding : 0.0;
+        creditNotesTotal = crTotal;
+        unpaidInvoices = openInvoices;
+        if (selectedInvoiceId != null &&
+            !openInvoices.any((inv) =>
+                ((inv['id'] as num?)?.toInt()) == selectedInvoiceId)) {
+          selectedInvoiceId = null;
+        }
         isLoading = false;
       });
     } catch (e) {
@@ -128,11 +153,17 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   // ============================================================
 
   Future<void> _selectDate() async {
+    final now = DateTime.now();
+    final safeInitial = selectedDate.isAfter(now)
+        ? now
+        : (selectedDate.isBefore(DateTime(2000))
+            ? DateTime(2000)
+            : selectedDate);
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: selectedDate,
+      initialDate: safeInitial,
       firstDate: DateTime(2000),
-      lastDate: DateTime.now(),
+      lastDate: now,
     );
 
     if (picked != null && mounted) {
@@ -189,20 +220,66 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       return;
     }
 
-    if (outstanding <= 0) {
+    final customerId = (widget.customer['id'] as num?)?.toInt() ??
+        int.tryParse(widget.customer['id']?.toString() ?? '') ??
+        0;
+    if (customerId <= 0) {
       _showMessage(
-        'This customer has no outstanding amount.',
+        'Customer record ID is missing.',
         isError: true,
       );
       return;
     }
 
-    if (amount > outstanding + 0.01) {
-      _showMessage(
-        'Payment cannot be greater than outstanding amount.',
-        isError: true,
+    double selectedDue = outstanding;
+    String? selectedInvoiceNo;
+    if (selectedInvoiceId != null) {
+      for (final inv in unpaidInvoices) {
+        if (((inv['id'] as num?)?.toInt()) == selectedInvoiceId) {
+          final t = (inv['total'] as num?)?.toDouble() ?? 0.0;
+          final p = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+          selectedDue = (t - p).clamp(0.0, double.infinity);
+          selectedInvoiceNo = (inv['invoice_number'] ?? '').toString();
+          break;
+        }
+      }
+    }
+
+    final bool isOverpaymentOrAdvance = outstanding <= 0.005 ||
+        amount > outstanding + 0.01 ||
+        (selectedInvoiceId != null && amount > selectedDue + 0.01);
+
+    if (isOverpaymentOrAdvance) {
+      final double excess = selectedInvoiceId != null
+          ? (amount - selectedDue).clamp(0.0, double.infinity)
+          : (amount - outstanding).clamp(0.0, double.infinity);
+      final String detailMsg = outstanding <= 0.005
+          ? 'This customer currently has ₹0.00 pending balance.\n\nRecord ${_money(amount)} as Advance Payment / On-Account credit?'
+          : (selectedInvoiceId != null && amount > selectedDue + 0.01
+              ? 'Amount ${_money(amount)} exceeds Invoice #$selectedInvoiceNo due (${_money(selectedDue)}) by ${_money(excess)}.\n\nThe excess ${_money(excess)} will be saved as customer Advance Credit.'
+              : 'Amount ${_money(amount)} exceeds total outstanding (${_money(outstanding)}) by ${_money(excess)}.\n\nThe excess ${_money(excess)} will be recorded as customer Advance Credit.');
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Record Advance Payment?'),
+          content: Text(detailMsg),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0F172A),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Confirm & Save'),
+            ),
+          ],
+        ),
       );
-      return;
+      if (proceed != true || !mounted) return;
     }
 
     setState(() {
@@ -212,12 +289,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     try {
       final database = DatabaseHelper.instance;
 
-      final customerId = (widget.customer['id'] as num?)?.toInt() ??
-          int.tryParse(widget.customer['id']?.toString() ?? '') ??
-          0;
-
       // ========================================================
-      // RECORD PAYMENT & AUTO-SETTLE INVOICES
+      // RECORD PAYMENT & AUTO-SETTLE INVOICES / ADVANCE
       // ========================================================
 
       await database.recordQuickPayment(
@@ -226,6 +299,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         paymentMode: selectedPaymentMode,
         notes: notesController.text.trim(),
         paymentDate: selectedDate,
+        specificInvoiceId: selectedInvoiceId,
       );
 
       FirestoreSyncService.instance.triggerBackgroundSync();
@@ -238,7 +312,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
           await database.getCustomerTotalPaid(customerId);
 
       final updatedOutstanding =
-          await database.getCustomerOutstanding(customerId);
+          await database.getCustomerNetBalance(customerId);
 
       if (!mounted) return;
 
@@ -246,7 +320,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         totalPaid = updatedPaid;
         outstanding =
             updatedOutstanding < 0 ? 0 : updatedOutstanding;
-        isSaving = false;
+        advanceCredit =
+            updatedOutstanding < -0.005 ? -updatedOutstanding : 0.0;
       });
 
       // ========================================================
@@ -521,7 +596,107 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       ],
                     ),
 
-                    const SizedBox(height: 26),
+                    if (creditNotesTotal > 0.005 || advanceCredit > 0.005) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (creditNotesTotal > 0.005)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: const Color(0xFFA7F3D0)),
+                              ),
+                              child: Text(
+                                'Credit Notes Applied: ${_money(creditNotesTotal)}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF065F46),
+                                ),
+                              ),
+                            ),
+                          if (advanceCredit > 0.005)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: const Color(0xFFBFDBFE)),
+                              ),
+                              child: Text(
+                                'Advance Credit: ${_money(advanceCredit)}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1E40AF),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+
+                    const SizedBox(height: 22),
+
+                    if (unpaidInvoices.isNotEmpty) ...[
+                      _sectionLabel('Apply Payment To'),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<int?>(
+                        initialValue: selectedInvoiceId,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 14),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: Colors.grey.shade300),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(color: Colors.grey.shade300),
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text(
+                              'Auto-Settle Oldest Invoices (FIFO)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          ...unpaidInvoices.map((inv) {
+                            final invId = (inv['id'] as num).toInt();
+                            final invNo =
+                                (inv['invoice_number'] ?? '#$invId').toString();
+                            final dueAmt =
+                                ((inv['total'] as num?)?.toDouble() ?? 0.0) -
+                                    ((inv['paid_amount'] as num?)?.toDouble() ??
+                                        0.0);
+                            return DropdownMenuItem<int?>(
+                              value: invId,
+                              child: Text(
+                                '$invNo • Due ${_money(dueAmt.clamp(0.0, double.infinity))}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }),
+                        ],
+                        onChanged: isSaving
+                            ? null
+                            : (val) => setState(() => selectedInvoiceId = val),
+                      ),
+                      const SizedBox(height: 18),
+                    ],
 
                     // ==========================================
                     // PAYMENT DETAILS TITLE
@@ -873,7 +1048,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
                           Expanded(
                             child: Text(
-                              'Payment will be recorded separately for this customer.',
+                              'Payments automatically settle unpaid invoices oldest-first (FIFO), or apply directly to a chosen invoice. Any excess stays as customer advance credit.',
                               style: TextStyle(
                                 fontSize: 12,
                                 color:

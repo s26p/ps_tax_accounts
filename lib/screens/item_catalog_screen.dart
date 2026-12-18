@@ -244,7 +244,7 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
         );
       },
     );
-    qtyCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), qtyCtrl.dispose);
     if (adjusted == true) {
       await _loadItems();
     }
@@ -687,13 +687,15 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
       },
     );
 
-    nameCtrl.dispose();
-    hsnCtrl.dispose();
-    rateCtrl.dispose();
-    purchaseCtrl.dispose();
-    stockCtrl.dispose();
-    lowAlertCtrl.dispose();
-    descCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      nameCtrl.dispose();
+      hsnCtrl.dispose();
+      rateCtrl.dispose();
+      purchaseCtrl.dispose();
+      stockCtrl.dispose();
+      lowAlertCtrl.dispose();
+      descCtrl.dispose();
+    });
 
     if (saved == true) {
       await _loadItems();

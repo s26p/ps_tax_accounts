@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/gst_lookup_service.dart';
+import '../utils/financial_year.dart';
 import '../utils/validators.dart';
 
 class AddCustomerScreen extends StatefulWidget {
@@ -80,12 +81,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
       final dscStr = customer['dsc_expiry_date']?.toString();
       if (dscStr != null && dscStr.isNotEmpty) {
-        _dscExpiryDate = DateTime.tryParse(dscStr);
+        _dscExpiryDate = FinancialYear.parseDate(dscStr);
       }
 
       final dobStr = customer['dob']?.toString();
       if (dobStr != null && dobStr.isNotEmpty) {
-        _dobDate = DateTime.tryParse(dobStr);
+        _dobDate = FinancialYear.parseDate(dobStr);
       }
     }
 
@@ -467,8 +468,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         );
       },
     );
-    keyController.dispose();
-    clientIdController.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      keyController.dispose();
+      clientIdController.dispose();
+    });
   }
 
   // ==========================================================
@@ -493,7 +496,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     final name = nameController.text.trim();
     final mobile = mobileController.text.trim();
     final email = emailController.text.trim();
-    final gstin = gstinController.text.trim().toUpperCase();
+    final gstin = GstLookupService.cleanGstin(gstinController.text);
     final pan = panController.text.trim().toUpperCase();
 
     if (name.isEmpty) {

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 import 'invoice_pdf_service.dart';
 
 class CustomerLedgerPdfService {
@@ -50,45 +52,52 @@ class CustomerLedgerPdfService {
     final pdf = pw.Document();
     final prefs = await SharedPreferences.getInstance();
 
-    final businessName = (prefs.getString('business_name') ?? '').trim().isNotEmpty
-        ? prefs.getString('business_name')!.trim()
-        : 'PS TAX CONSULTANCY';
-    final businessTagline = (prefs.getString('business_tagline') ?? '').trim().isNotEmpty
-        ? prefs.getString('business_tagline')!.trim()
-        : 'Taxation, GST, Auditing & Accounting Services';
-    final businessAddress = (prefs.getString('business_address') ?? '').trim();
-    final businessMobile = (prefs.getString('business_mobile') ??
-            prefs.getString('business_phone') ??
-            prefs.getString('business_whatsapp') ??
-            '')
-        .trim();
-    final businessEmail = (prefs.getString('business_email') ?? '').trim();
-    final businessGstin = (prefs.getString('business_gstin') ??
-            prefs.getString('gstin') ??
-            '')
-        .trim();
+    final businessName = InvoicePdfService.firstNonEmpty([
+      prefs.getString('business_name'),
+    ], fallback: 'PS TAX CONSULTANCY');
+    final businessTagline = InvoicePdfService.firstNonEmpty([
+      prefs.getString('business_tagline'),
+    ], fallback: 'Taxation, GST, Auditing & Accounting Services');
+    final businessAddress = InvoicePdfService.firstNonEmpty([
+      prefs.getString('business_address'),
+      prefs.getString('address'),
+    ]);
+    final businessMobile = InvoicePdfService.firstNonEmpty([
+      prefs.getString('business_mobile'),
+      prefs.getString('business_phone'),
+      prefs.getString('business_whatsapp'),
+    ]);
+    final businessEmail = InvoicePdfService.firstNonEmpty([
+      prefs.getString('business_email'),
+    ]);
+    final businessGstin = InvoicePdfService.firstNonEmpty([
+      prefs.getString('business_gstin'),
+      prefs.getString('gstin'),
+    ]);
 
     // Bank Details
-    final bankName = (prefs.getString('bank_name') ?? '').trim();
-    final bankHolder = (prefs.getString('bank_account_holder') ?? '').trim().isNotEmpty
-        ? (prefs.getString('bank_account_holder') ?? '').trim()
-        : businessName;
-    final bankAcc = (prefs.getString('bank_account_number') ??
-            prefs.getString('account_number') ??
-            '')
-        .trim();
-    final bankIfsc = (prefs.getString('bank_ifsc') ??
-            prefs.getString('ifsc_code') ??
-            '')
-        .trim();
-    final bankBranch = (prefs.getString('bank_branch') ??
-            prefs.getString('branch') ??
-            '')
-        .trim();
-    final upiId = (prefs.getString('bank_upi') ??
-            prefs.getString('upi_id') ??
-            '')
-        .trim();
+    final bankName = InvoicePdfService.firstNonEmpty([
+      prefs.getString('bank_name'),
+    ]);
+    final bankHolder = InvoicePdfService.firstNonEmpty([
+      prefs.getString('bank_account_holder'),
+    ], fallback: businessName);
+    final bankAcc = InvoicePdfService.firstNonEmpty([
+      prefs.getString('bank_account_number'),
+      prefs.getString('account_number'),
+    ]);
+    final bankIfsc = InvoicePdfService.firstNonEmpty([
+      prefs.getString('bank_ifsc'),
+      prefs.getString('ifsc_code'),
+    ]);
+    final bankBranch = InvoicePdfService.firstNonEmpty([
+      prefs.getString('bank_branch'),
+      prefs.getString('branch'),
+    ]);
+    final upiId = InvoicePdfService.firstNonEmpty([
+      prefs.getString('bank_upi'),
+      prefs.getString('upi_id'),
+    ]);
     final hasBankDetails = bankName.isNotEmpty ||
         bankAcc.isNotEmpty ||
         bankIfsc.isNotEmpty ||
@@ -100,12 +109,26 @@ class CustomerLedgerPdfService {
         (ledgerData['transactions'] as List?)?.whereType<Map<String, dynamic>>().toList() ??
             [];
 
-    // Filter by Financial Year if selected
+    // Filter by Financial Year if selected & carry forward prior-FY opening balance
+    double openingBalance = 0.0;
     final List<Map<String, dynamic>> filteredTx;
     if (fyFilter != null && fyFilter != FinancialYear.allTime) {
-      filteredTx = rawTransactions.where((tx) {
-        return FinancialYear.matches(tx['date_str'] ?? tx['date'], fyFilter);
-      }).toList();
+      final fyRange = FinancialYear.getRange(fyFilter);
+      final inPeriod = <Map<String, dynamic>>[];
+      for (final tx in rawTransactions) {
+        final rawDate = tx['date_str'] ?? tx['date'];
+        if (FinancialYear.matches(rawDate, fyFilter)) {
+          inPeriod.add(tx);
+        } else if (fyRange != null) {
+          final parsed = FinancialYear.parseDate(rawDate);
+          if (parsed != null && parsed.isBefore(fyRange.start)) {
+            final d = (tx['debit'] as num?)?.toDouble() ?? 0.0;
+            final c = (tx['credit'] as num?)?.toDouble() ?? 0.0;
+            openingBalance += (d - c);
+          }
+        }
+      }
+      filteredTx = inPeriod;
     } else {
       filteredTx = rawTransactions;
     }
@@ -113,7 +136,7 @@ class CustomerLedgerPdfService {
     // Recalculate totals for the filtered set without mutating caller maps
     double totalDebit = 0.0;
     double totalCredit = 0.0;
-    double running = 0.0;
+    double running = openingBalance;
     final transactions = <Map<String, dynamic>>[];
 
     for (final tx in filteredTx) {
@@ -127,7 +150,7 @@ class CustomerLedgerPdfService {
       );
     }
 
-    final rawClosingBalance = totalDebit - totalCredit;
+    final rawClosingBalance = openingBalance + totalDebit - totalCredit;
     final closingBalanceLabel = rawClosingBalance < -0.009
         ? '${_money(rawClosingBalance.abs())} Cr.'
         : _money(rawClosingBalance.abs() < 0.005 ? 0.0 : rawClosingBalance);
@@ -364,6 +387,16 @@ class CustomerLedgerPdfService {
                           ),
                         ),
                         pw.SizedBox(height: 6),
+                        if (openingBalance.abs() > 0.005) ...[
+                          _summaryRow(
+                            'Opening Balance:',
+                            openingBalance < -0.009
+                                ? '${_money(openingBalance.abs())} Cr.'
+                                : _money(openingBalance),
+                            openingBalance < -0.009 ? _greenPaid : _darkBlack,
+                          ),
+                          pw.SizedBox(height: 3),
+                        ],
                         _summaryRow('Total Billed:', _money(totalDebit), _darkBlack),
                         pw.SizedBox(height: 3),
                         _summaryRow('Total Paid:', _money(totalCredit), _greenPaid),
@@ -396,7 +429,7 @@ class CustomerLedgerPdfService {
             ),
             pw.SizedBox(height: 6),
 
-            if (transactions.isEmpty)
+            if (transactions.isEmpty && openingBalance.abs() <= 0.005)
               pw.Container(
                 padding: const pw.EdgeInsets.all(20),
                 alignment: pw.Alignment.center,
@@ -434,6 +467,37 @@ class CustomerLedgerPdfService {
                       _tableHeaderCell('Balance (Rs.)', align: pw.TextAlign.right),
                     ],
                   ),
+                  // Opening Balance B/F Row (when carried forward across FY)
+                  if (openingBalance.abs() > 0.005)
+                    pw.TableRow(
+                      decoration: const pw.BoxDecoration(color: PdfColors.white),
+                      children: [
+                        _tableBodyCell('-'),
+                        _tableBodyCell('Opening Balance B/F', isBold: true),
+                        _tableBodyCell('B/F'),
+                        _tableBodyCell(
+                          openingBalance > 0
+                              ? openingBalance.toStringAsFixed(2)
+                              : '-',
+                          align: pw.TextAlign.right,
+                        ),
+                        _tableBodyCell(
+                          openingBalance < 0
+                              ? openingBalance.abs().toStringAsFixed(2)
+                              : '-',
+                          align: pw.TextAlign.right,
+                          color: openingBalance < 0 ? _greenPaid : null,
+                        ),
+                        _tableBodyCell(
+                          openingBalance < 0
+                              ? '${openingBalance.abs().toStringAsFixed(2)} Cr.'
+                              : openingBalance.toStringAsFixed(2),
+                          align: pw.TextAlign.right,
+                          isBold: true,
+                          color: openingBalance > 0 ? _brandRed : _darkBlack,
+                        ),
+                      ],
+                    ),
                   // Rows
                   ...transactions.asMap().entries.map((entry) {
                     final index = entry.key;
@@ -512,7 +576,7 @@ class CustomerLedgerPdfService {
             // ----------------------------------------------------
             // BANK REMITTANCE & SIGNATURE FOOTER
             // ----------------------------------------------------
-            if (hasBankDetails)
+            if (hasBankDetails) ...[
               pw.Container(
                 padding: const pw.EdgeInsets.all(10),
                 decoration: pw.BoxDecoration(
@@ -552,76 +616,112 @@ class CustomerLedgerPdfService {
 
                     // UPI QR Code
                     if (upiUri.isNotEmpty && rawClosingBalance > 0.01) ...[
-                    pw.SizedBox(width: 10),
-                    pw.Column(
-                      children: [
-                        pw.Container(
-                          width: 65,
-                          height: 65,
-                          padding: const pw.EdgeInsets.all(4),
-                          decoration: pw.BoxDecoration(
-                            color: PdfColors.white,
-                            border: pw.Border.all(color: _borderGrey),
-                            borderRadius: pw.BorderRadius.circular(4),
-                          ),
-                          child: pw.BarcodeWidget(
-                            barcode: pw.Barcode.qrCode(),
-                            data: upiUri,
-                            drawText: false,
-                          ),
-                        ),
-                        pw.SizedBox(height: 2),
-                        pw.Text(
-                          'Scan to Pay Dues',
-                          style: const pw.TextStyle(
-                            fontSize: 7.5,
-                            color: _textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-
-                  pw.SizedBox(width: 14),
-
-                  // Signature Box
-                  pw.Expanded(
-                    flex: 2,
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
-                      children: [
-                        pw.Text(
-                          'For $businessName',
-                          style: pw.TextStyle(
-                            fontSize: 9,
-                            fontWeight: pw.FontWeight.bold,
-                            color: _darkBlack,
-                          ),
-                        ),
-                        pw.SizedBox(height: 34),
-                        pw.Container(
-                          width: 130,
-                          decoration: const pw.BoxDecoration(
-                            border: pw.Border(
-                              top: pw.BorderSide(color: _borderGrey, width: 1),
+                      pw.SizedBox(width: 10),
+                      pw.Column(
+                        children: [
+                          pw.Container(
+                            width: 65,
+                            height: 65,
+                            padding: const pw.EdgeInsets.all(4),
+                            decoration: pw.BoxDecoration(
+                              color: PdfColors.white,
+                              border: pw.Border.all(color: _borderGrey),
+                              borderRadius: pw.BorderRadius.circular(4),
+                            ),
+                            child: pw.BarcodeWidget(
+                              barcode: pw.Barcode.qrCode(),
+                              data: upiUri,
+                              drawText: false,
                             ),
                           ),
-                          padding: const pw.EdgeInsets.only(top: 3),
-                          alignment: pw.Alignment.centerRight,
-                          child: pw.Text(
-                            'Authorized Signatory',
+                          pw.SizedBox(height: 2),
+                          pw.Text(
+                            'Scan to Pay Dues',
                             style: const pw.TextStyle(
-                              fontSize: 8,
+                              fontSize: 7.5,
                               color: _textMuted,
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    ],
+
+                    pw.SizedBox(width: 14),
+
+                    // Signature Box
+                    pw.Expanded(
+                      flex: 2,
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.end,
+                        children: [
+                          pw.Text(
+                            'For $businessName',
+                            style: pw.TextStyle(
+                              fontSize: 9,
+                              fontWeight: pw.FontWeight.bold,
+                              color: _darkBlack,
+                            ),
+                          ),
+                          pw.SizedBox(height: 34),
+                          pw.Container(
+                            width: 130,
+                            decoration: const pw.BoxDecoration(
+                              border: pw.Border(
+                                top: pw.BorderSide(color: _borderGrey, width: 1),
+                              ),
+                            ),
+                            padding: const pw.EdgeInsets.only(top: 3),
+                            alignment: pw.Alignment.centerRight,
+                            child: pw.Text(
+                              'Authorized Signatory',
+                              style: const pw.TextStyle(
+                                fontSize: 8,
+                                color: _textMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ] else ...[
+              pw.Align(
+                alignment: pw.Alignment.centerRight,
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text(
+                      'For $businessName',
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        fontWeight: pw.FontWeight.bold,
+                        color: _darkBlack,
+                      ),
+                    ),
+                    pw.SizedBox(height: 34),
+                    pw.Container(
+                      width: 130,
+                      decoration: const pw.BoxDecoration(
+                        border: pw.Border(
+                          top: pw.BorderSide(color: _borderGrey, width: 1),
+                        ),
+                      ),
+                      padding: const pw.EdgeInsets.only(top: 3),
+                      alignment: pw.Alignment.centerRight,
+                      child: pw.Text(
+                        'Authorized Signatory',
+                        style: const pw.TextStyle(
+                          fontSize: 8,
+                          color: _textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             pw.SizedBox(height: 10),
 
@@ -740,11 +840,21 @@ class CustomerLedgerPdfService {
     );
 
     final customer = ledgerData['customer'] as Map<String, dynamic>? ?? {};
-    final name = (customer['name'] ?? 'Customer').toString().replaceAll(' ', '_');
+    final safeCustName = InvoicePdfService.firstNonEmpty([
+      customer['name'],
+      customer['business_name'],
+    ], fallback: 'Customer')
+        .replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_')
+        .replaceAll(RegExp(r'\s+'), '_');
+    final safeFy = (fyFilter ?? 'AllTime')
+        .replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-')
+        .replaceAll(RegExp(r'\s+'), '_');
 
-    await Printing.layoutPdf(
-      onLayout: (PdfPageFormat format) async => bytes,
-      name: 'Statement_${name}_${fyFilter ?? "AllTime"}.pdf',
+    await AppLockGate.runWithoutLock(
+      () => Printing.layoutPdf(
+        onLayout: (PdfPageFormat format) async => bytes,
+        name: 'Statement_${safeCustName}_$safeFy.pdf',
+      ),
     );
   }
 
@@ -758,31 +868,73 @@ class CustomerLedgerPdfService {
     );
 
     final customer = ledgerData['customer'] as Map<String, dynamic>? ?? {};
-    final rawName = (customer['name'] ?? customer['business_name'] ?? 'Customer')
-        .toString()
-        .trim()
-        .replaceAll(RegExp(r'[^\w\s\-]'), '')
-        .replaceAll(' ', '_');
-    final cleanFy = (fyFilter ?? 'AllTime').replaceAll(' ', '_').replaceAll('/', '-');
+    final cleanedName = InvoicePdfService.firstNonEmpty([
+      customer['name'],
+      customer['business_name'],
+    ], fallback: 'Customer')
+        .replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_')
+        .replaceAll(RegExp(r'\s+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    final rawName = cleanedName.isEmpty ? 'Customer' : cleanedName;
+    final cleanFy = (fyFilter ?? 'AllTime')
+        .replaceAll(RegExp(r'[/\\?%*:|"<>]'), '-')
+        .replaceAll(RegExp(r'\s+'), '_');
     final filename = 'PS_TAX_CONSULTANCY - Statement - ${rawName}_$cleanFy.pdf';
 
     try {
-      final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/$filename');
-      await file.writeAsBytes(bytes, flush: true);
+      late final ShareResult result;
+      if (kIsWeb) {
+        result = await AppLockGate.runWithoutLock(
+          () => SharePlus.instance.share(
+            ShareParams(
+              subject: 'Account Statement - PS Tax Consultancy',
+              text:
+                  'Account Statement for ${(customer['name'] ?? 'Customer')}\nPS Tax Consultancy',
+              files: [
+                XFile.fromData(
+                  bytes,
+                  name: filename,
+                  mimeType: 'application/pdf',
+                ),
+              ],
+              fileNameOverrides: [filename],
+            ),
+          ),
+        );
+      } else {
+        final tempDir = await getTemporaryDirectory();
+        final file =
+            File('${tempDir.path}${Platform.pathSeparator}$filename');
+        await file.writeAsBytes(bytes, flush: true);
 
-      await SharePlus.instance.share(
-        ShareParams(
-          subject: 'Account Statement - PS Tax Consultancy',
-          text: 'Account Statement for ${(customer['name'] ?? 'Customer')}\nPS Tax Consultancy',
-          files: [XFile(file.path, name: filename, mimeType: 'application/pdf')],
-          fileNameOverrides: [filename],
-        ),
-      );
+        result = await AppLockGate.runWithoutLock(
+          () => SharePlus.instance.share(
+            ShareParams(
+              subject: 'Account Statement - PS Tax Consultancy',
+              text:
+                  'Account Statement for ${(customer['name'] ?? 'Customer')}\nPS Tax Consultancy',
+              files: [
+                XFile(file.path, name: filename, mimeType: 'application/pdf'),
+              ],
+              fileNameOverrides: [filename],
+            ),
+          ),
+        );
+      }
+      if (result.status == ShareResultStatus.unavailable) {
+        await AppLockGate.runWithoutLock(
+          () => Printing.sharePdf(
+            bytes: bytes,
+            filename: filename,
+          ),
+        );
+      }
     } catch (_) {
-      await Printing.sharePdf(
-        bytes: bytes,
-        filename: filename,
+      await AppLockGate.runWithoutLock(
+        () => Printing.sharePdf(
+          bytes: bytes,
+          filename: filename,
+        ),
       );
     }
   }

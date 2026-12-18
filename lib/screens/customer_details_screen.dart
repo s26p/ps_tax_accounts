@@ -6,6 +6,7 @@ import '../services/customer_ledger_pdf_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 import 'add_payment_screen.dart';
 import 'payment_history_screen.dart';
 import 'invoice_details_screen.dart';
@@ -40,6 +41,20 @@ class _CustomerDetailsScreenState
     super.initState();
     _customerData = Map<String, dynamic>.from(widget.customer);
     loadPaymentSummary();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) {
+      loadPaymentSummary();
+    }
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
   }
 
   // ============================================================
@@ -104,8 +119,10 @@ class _CustomerDetailsScreenState
     final currentStr = _customerData['dsc_expiry_date']?.toString();
     DateTime initial = DateTime.now();
     if (currentStr != null && currentStr.isNotEmpty) {
-      initial = DateTime.tryParse(currentStr) ?? DateTime.now();
+      initial = FinancialYear.parseDate(currentStr) ?? DateTime.now();
     }
+    if (initial.isBefore(DateTime(2020))) initial = DateTime(2020);
+    if (initial.isAfter(DateTime(2040))) initial = DateTime(2040);
 
     final picked = await showDatePicker(
       context: context,
@@ -165,9 +182,13 @@ class _CustomerDetailsScreenState
     required String errorText,
   }) async {
     try {
-      if (await canLaunchUrl(uri) && await launchUrl(uri, mode: mode)) {
-        return;
-      }
+      final launched = await AppLockGate.runWithoutLock(() async {
+        if (await canLaunchUrl(uri)) {
+          return await launchUrl(uri, mode: mode);
+        }
+        return false;
+      });
+      if (launched) return;
     } catch (_) {}
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -180,7 +201,7 @@ class _CustomerDetailsScreenState
   // ============================================================
 
   Future<void> _openLedgerOptions() async {
-    final customerId = int.tryParse(_customerData['id'].toString()) ?? 0;
+    final customerId = int.tryParse('${_customerData['id'] ?? ''}') ?? 0;
     if (customerId <= 0) return;
 
     String selectedFy = FinancialYear.allTime;
@@ -262,10 +283,12 @@ class _CustomerDetailsScreenState
                               final ledgerData = await DatabaseHelper.instance
                                   .getCustomerLedgerData(customerId);
                               if (!mounted) return;
-                              await CustomerLedgerPdfService.previewLedger(
-                                context,
-                                ledgerData: ledgerData,
-                                fyFilter: selectedFy,
+                              await AppLockGate.runWithoutLock(
+                                () => CustomerLedgerPdfService.previewLedger(
+                                  context,
+                                  ledgerData: ledgerData,
+                                  fyFilter: selectedFy,
+                                ),
                               );
                             } catch (e) {
                               if (!mounted) return;
@@ -294,9 +317,11 @@ class _CustomerDetailsScreenState
                             try {
                               final ledgerData = await DatabaseHelper.instance
                                   .getCustomerLedgerData(customerId);
-                              await CustomerLedgerPdfService.shareLedgerPdf(
-                                ledgerData: ledgerData,
-                                fyFilter: selectedFy,
+                              await AppLockGate.runWithoutLock(
+                                () => CustomerLedgerPdfService.shareLedgerPdf(
+                                  ledgerData: ledgerData,
+                                  fyFilter: selectedFy,
+                                ),
                               );
                             } catch (e) {
                               if (!mounted) return;

@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/daily_calendar_events.dart';
 import '../database/database_helper.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_lock_gate.dart';
 import '../widgets/greeting_poster_canvas.dart';
 import 'greeting_studio_screen.dart';
 
@@ -171,9 +172,14 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
   }
 
   Future<void> _pickCalendarDate() async {
+    final safeInitial = _anchorDate.isBefore(DateTime(2024, 1, 1))
+        ? DateTime(2024, 1, 1)
+        : (_anchorDate.isAfter(DateTime(2030, 12, 31))
+            ? DateTime(2030, 12, 31)
+            : _anchorDate);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _anchorDate,
+      initialDate: safeInitial,
       firstDate: DateTime(2024, 1, 1),
       lastDate: DateTime(2030, 12, 31),
       helpText: 'Select Festival or Observance Date',
@@ -987,21 +993,49 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
     try {
       final bytes = await _capturePng();
       if (bytes == null) throw Exception('Poster render failed');
-      final dir = await getTemporaryDirectory();
       final name =
           'PS_TAX_${widget.evt.id}_${widget.dateObj.day}_${widget.dateObj.month}.png';
-      final file = File('${dir.path}/$name');
-      await file.writeAsBytes(bytes, flush: true);
-
       final copy = GreetingPresets.localizedCopy(widget.evt, _language);
-      await SharePlus.instance.share(
-        ShareParams(
-          text: _caption(copy),
-          subject: copy.title.replaceAll('\n', ' '),
-          files: [XFile(file.path, name: name, mimeType: 'image/png')],
-          fileNameOverrides: [name],
-        ),
-      );
+
+      try {
+        late final ShareResult result;
+        if (kIsWeb) {
+          result = await AppLockGate.runWithoutLock(
+            () => SharePlus.instance.share(
+              ShareParams(
+                text: _caption(copy),
+                subject: copy.title.replaceAll('\n', ' '),
+                files: [XFile.fromData(bytes, name: name, mimeType: 'image/png')],
+                fileNameOverrides: [name],
+              ),
+            ),
+          );
+        } else {
+          final dir = await getTemporaryDirectory();
+          final file = File('${dir.path}${Platform.pathSeparator}$name');
+          await file.writeAsBytes(bytes, flush: true);
+
+          result = await AppLockGate.runWithoutLock(
+            () => SharePlus.instance.share(
+              ShareParams(
+                text: _caption(copy),
+                subject: copy.title.replaceAll('\n', ' '),
+                files: [XFile(file.path, name: name, mimeType: 'image/png')],
+                fileNameOverrides: [name],
+              ),
+            ),
+          );
+        }
+        if (result.status == ShareResultStatus.unavailable && mounted) {
+          setState(() => _isExporting = false);
+          await _savePng();
+        }
+      } on UnimplementedError {
+        if (mounted) {
+          setState(() => _isExporting = false);
+          await _savePng();
+        }
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1022,19 +1056,21 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
     try {
       final bytes = await _capturePng();
       if (bytes == null) throw Exception('Poster render failed');
-      final saved = await FilePicker.saveFile(
-        dialogTitle: 'Save HD Greeting Poster',
-        fileName: 'PS_TAX_${widget.evt.id}.png',
-        type: FileType.custom,
-        allowedExtensions: const ['png'],
-        bytes: bytes,
+      final saved = await AppLockGate.runWithoutLock(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Save HD Greeting Poster',
+          fileName: 'PS_TAX_${widget.evt.id}.png',
+          type: FileType.custom,
+          allowedExtensions: const ['png'],
+          bytes: bytes,
+        ),
       );
-      if (saved != null) {
-        if (!kIsWeb && (saved.scheme == 'file' || saved.scheme.isEmpty)) {
+      if (saved != null || kIsWeb) {
+        if (!kIsWeb &&
+            saved != null &&
+            (saved.scheme == 'file' || saved.scheme.isEmpty)) {
           final file = File(saved.toFilePath());
-          if (!await file.exists() || await file.length() == 0) {
-            await file.writeAsBytes(bytes, flush: true);
-          }
+          await file.writeAsBytes(bytes, flush: true);
         }
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(

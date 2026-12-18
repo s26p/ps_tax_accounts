@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -42,17 +44,19 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _loadPasswordVisibilitySetting() async {
-    final prefs = await SharedPreferences.getInstance();
-    final enabled = prefs.getBool('security_password_visibility') ?? true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final enabled = prefs.getBool('security_password_visibility') ?? true;
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() {
-      allowPasswordVisibilityToggle = enabled;
-      if (!enabled) {
-        obscurePassword = true;
-      }
-    });
+      setState(() {
+        allowPasswordVisibilityToggle = enabled;
+        if (!enabled) {
+          obscurePassword = true;
+        }
+      });
+    } catch (_) {}
   }
 
   @override
@@ -125,15 +129,18 @@ class _LoginScreenState extends State<LoginScreen> {
         await prefs.setString('logged_in_email', email);
         await prefs.setBool('is_offline_mode', false);
         try {
-          FirestoreSyncService.instance.initialize();
+          unawaited(
+            FirestoreSyncService.instance
+                .initialize()
+                .catchError((_) {}),
+          );
         } catch (_) {}
+        AppLockGate.setSessionActive(true, skipImmediateLock: true);
         if (!mounted) return;
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (_) => const AppLockGate(
-              child: MainShellScreen(),
-            ),
+            builder: (_) => const MainShellScreen(),
           ),
         );
       }
@@ -648,38 +655,57 @@ class _LoginScreenState extends State<LoginScreen> {
                       // OFFLINE ACCESS BUTTON
                       SizedBox(
                         width: double.infinity,
-                        height: 48,
-                        child: OutlinedButton.icon(
-                          onPressed: isLoading
-                              ? null
-                              : () async {
-                                  final prefs =
-                                      await SharedPreferences.getInstance();
-                                  await prefs.setBool('is_offline_mode', true);
-                                  await prefs.setBool('is_logged_in', true);
-                                  if (!context.mounted) return;
-                                  Navigator.pushReplacement(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => const AppLockGate(
-                                        child: MainShellScreen(),
-                                      ),
-                                    ),
-                                  );
-                                },
-                          icon: const Icon(Icons.storage_rounded, size: 18),
-                          label: const Text(
-                            'Continue to Local Accounts (Offline)',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: OutlinedButton.icon(
+                            onPressed: isLoading
+                                ? null
+                                : () async {
+                                    setState(() => isLoading = true);
+                                    try {
+                                      final prefs = await SharedPreferences
+                                          .getInstance();
+                                      await prefs.setBool(
+                                          'is_offline_mode', true);
+                                      await prefs.setBool('is_logged_in', true);
+                                      AppLockGate.setSessionActive(
+                                        true,
+                                        skipImmediateLock: true,
+                                      );
+                                      if (!context.mounted) return;
+                                      Navigator.pushReplacement(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) =>
+                                              const MainShellScreen(),
+                                        ),
+                                      );
+                                    } catch (e) {
+                                      if (mounted) {
+                                        setState(() => isLoading = false);
+                                        _showMessage(
+                                          'Unable to enter offline mode: $e',
+                                        );
+                                      }
+                                    }
+                                  },
+                            icon: const Icon(Icons.storage_rounded, size: 18),
+                            label: const Text(
+                              'Continue to Local Accounts (Offline)',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: darkBlack,
-                            side: BorderSide(color: Colors.grey.shade400),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: darkBlack,
+                              side: BorderSide(color: Colors.grey.shade400),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                             ),
                           ),
                         ),

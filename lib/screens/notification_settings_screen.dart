@@ -30,6 +30,7 @@ class _NotificationSettingsScreenState
 
   bool _isLoading = true;
   bool _isTestingNotification = false;
+  Future<void> _prefQueue = Future.value();
 
   @override
   void initState() {
@@ -75,54 +76,71 @@ class _NotificationSettingsScreenState
     required String key,
     required bool value,
     required void Function(bool) update,
-  }) async {
-    final previousValue = switch (key) {
-      'notification_invoice_reminders' => _invoiceReminders,
-      'notification_payment_reminders' => _paymentReminders,
-      'notification_overdue_reminders' => _overdueReminders,
-      'notification_gstr1_reminders' => _gstr1Reminders,
-      'notification_gstr3b_reminders' => _gstr3bReminders,
-      'notification_sound_enabled' => _soundEnabled,
-      _ => _vibrationEnabled,
-    };
-
-    setState(() => update(value));
-
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(key, value);
-
-      final success =
-          await NotificationService.instance.syncAllPreferencesFromStorage(
-        requestPermission: value,
-      );
-
+  }) {
+    final completer = _prefQueue.then((_) async {
       if (!mounted) return;
+      final previousValue = switch (key) {
+        'notification_invoice_reminders' => _invoiceReminders,
+        'notification_payment_reminders' => _paymentReminders,
+        'notification_overdue_reminders' => _overdueReminders,
+        'notification_gstr1_reminders' => _gstr1Reminders,
+        'notification_gstr3b_reminders' => _gstr3bReminders,
+        'notification_sound_enabled' => _soundEnabled,
+        _ => _vibrationEnabled,
+      };
 
-      if (!success && value) {
-        await prefs.setBool(key, previousValue);
-        if (!mounted) return;
-        setState(() => update(previousValue));
-        _showMessage(
-          'Notification permission not granted. Please allow in device Settings.',
+      setState(() => update(value));
+
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(key, value);
+
+        if (!NotificationService.isSupportedPlatform) {
+          if (!mounted) return;
+          _showMessage(
+            value
+                ? 'Preference saved (scheduled alerts require an Android device).'
+                : 'Reminder preference turned OFF.',
+          );
+          return;
+        }
+
+        final success =
+            await NotificationService.instance.syncAllPreferencesFromStorage(
+          requestPermission: value,
         );
-      } else if (value) {
-        _showMessage('Reminder preference updated and active.');
-      } else {
-        _showMessage('Reminder preference turned OFF.');
+
+        if (!mounted) return;
+
+        if (!success && value) {
+          await prefs.setBool(key, previousValue);
+          if (!mounted) return;
+          setState(() => update(previousValue));
+          _showMessage(
+            'Notification permission not granted. Please allow in device Settings.',
+          );
+        } else if (value) {
+          _showMessage('Reminder preference updated and active.');
+        } else {
+          _showMessage('Reminder preference turned OFF.');
+        }
+      } catch (e) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(key, previousValue);
+        } catch (_) {}
+
+        if (!mounted) return;
+
+        setState(() {
+          update(previousValue);
+        });
+
+        _showMessage('Failed to update settings: $e');
       }
-    } catch (e) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(key, previousValue);
-
-      if (!mounted) return;
-
-      setState(() {
-        update(previousValue);
-      });
-
-      _showMessage('Failed to update settings: $e');
-    }
+    });
+    _prefQueue = completer.catchError((_) {});
+    return completer;
   }
 
   Future<void> _selectReminderTime() async {
@@ -154,6 +172,14 @@ class _NotificationSettingsScreenState
         await prefs.setInt('notification_reminder_hour', picked.hour);
         await prefs.setInt('notification_reminder_minute', picked.minute);
 
+        if (!NotificationService.isSupportedPlatform) {
+          if (!mounted) return;
+          _showMessage(
+            'Reminder time saved (${picked.format(context)}). Scheduled alerts activate on Android.',
+          );
+          return;
+        }
+
         final success = await NotificationService.instance
             .syncAllPreferencesFromStorage(requestPermission: true);
 
@@ -177,6 +203,12 @@ class _NotificationSettingsScreenState
 
   Future<void> _sendTestNotification() async {
     if (_isTestingNotification) return;
+    if (!NotificationService.isSupportedPlatform) {
+      _showMessage(
+        'Sample tray notifications are supported on Android devices only.',
+      );
+      return;
+    }
 
     setState(() => _isTestingNotification = true);
 

@@ -1,5 +1,3 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,9 +11,43 @@ class AppLockGate extends StatefulWidget {
   const AppLockGate({
     super.key,
     required this.child,
+    this.navigatorKey,
+    this.requireSessionCheck = false,
   });
 
   final Widget child;
+  final GlobalKey<NavigatorState>? navigatorKey;
+  final bool requireSessionCheck;
+
+  static final ValueNotifier<bool> sessionActiveNotifier =
+      ValueNotifier<bool>(false);
+  static bool _skipNextSessionLock = false;
+  static int _suppressionDepth = 0;
+
+  static void setSessionActive(bool active, {bool skipImmediateLock = false}) {
+    if (active && skipImmediateLock && !sessionActiveNotifier.value) {
+      _skipNextSessionLock = true;
+    }
+    if (!active) {
+      _skipNextSessionLock = false;
+    }
+    if (sessionActiveNotifier.value != active) {
+      sessionActiveNotifier.value = active;
+    }
+  }
+
+  /// Temporarily suppresses pause-triggered auto-lock while opening external
+  /// OS pickers, share sheets, or dialing intents.
+  static Future<T> runWithoutLock<T>(Future<T> Function() action) async {
+    _suppressionDepth++;
+    try {
+      return await action();
+    } finally {
+      if (_suppressionDepth > 0) {
+        _suppressionDepth--;
+      }
+    }
+  }
 
   @override
   State<AppLockGate> createState() => _AppLockGateState();
@@ -31,39 +63,92 @@ class _AppLockGateState extends State<AppLockGate>
   bool _lockPending = false;
   String? _errorMessage;
 
+  bool get _isSessionActive =>
+      !widget.requireSessionCheck || AppLockGate.sessionActiveNotifier.value;
+
   @override
   void initState() {
     super.initState();
 
     WidgetsBinding.instance.addObserver(this);
+    if (widget.requireSessionCheck) {
+      AppLockGate.sessionActiveNotifier.addListener(_onSessionChanged);
+      if (!AppLockGate.sessionActiveNotifier.value) {
+        _isLocked = false;
+        _isChecking = false;
+      }
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkProtectionAndAuthenticate();
+      if (_isSessionActive) {
+        if (widget.requireSessionCheck && AppLockGate._skipNextSessionLock) {
+          AppLockGate._skipNextSessionLock = false;
+          if (mounted) {
+            setState(() {
+              _isLocked = false;
+              _isChecking = false;
+            });
+          }
+          return;
+        }
+        _checkProtectionAndAuthenticate();
+      }
     });
   }
 
   @override
   void dispose() {
+    if (widget.requireSessionCheck) {
+      AppLockGate.sessionActiveNotifier.removeListener(_onSessionChanged);
+    }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  void _onSessionChanged() {
+    if (!mounted) return;
+    if (!AppLockGate.sessionActiveNotifier.value) {
+      _lockPending = false;
+      setState(() {
+        _isLocked = false;
+        _isChecking = false;
+        _errorMessage = null;
+      });
+      return;
+    }
+    if (AppLockGate._skipNextSessionLock) {
+      AppLockGate._skipNextSessionLock = false;
+      setState(() {
+        _isLocked = false;
+        _isChecking = false;
+        _errorMessage = null;
+      });
+      return;
+    }
+    _checkProtectionAndAuthenticate();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_isSessionActive) return;
+
     if (state == AppLifecycleState.paused) {
-      _lockPending = true;
+      if (!_isAuthenticating && AppLockGate._suppressionDepth == 0) {
+        _lockPending = true;
+      }
       return;
     }
 
     if (state == AppLifecycleState.resumed && _lockPending) {
       _lockPending = false;
+      if (_isAuthenticating || AppLockGate._suppressionDepth > 0) return;
 
       _checkProtectionAndAuthenticate();
     }
   }
 
   Future<void> _checkProtectionAndAuthenticate() async {
-    if (!mounted || _isAuthenticating) return;
+    if (!mounted || _isAuthenticating || !_isSessionActive) return;
 
     setState(() {
       _isChecking = true;
@@ -76,7 +161,7 @@ class _AppLockGateState extends State<AppLockGate>
       final protectionEnabled =
           preferences.getBool('security_login_protection') ?? true;
 
-      if (!mounted) return;
+      if (!mounted || !_isSessionActive) return;
 
       if (!protectionEnabled) {
         setState(() {
@@ -107,7 +192,7 @@ class _AppLockGateState extends State<AppLockGate>
   }
 
   Future<void> _authenticateDevice() async {
-    if (!mounted || _isAuthenticating) return;
+    if (!mounted || _isAuthenticating || !_isSessionActive) return;
 
     setState(() {
       _isAuthenticating = true;
@@ -120,25 +205,13 @@ class _AppLockGateState extends State<AppLockGate>
 
       if (!mounted) return;
 
+      // Unlock gracefully if this device or OS has no screen lock or biometrics
+      // configured, avoiding permanent lockout with no route back to Settings.
       if (!supported) {
-        final preferences = await SharedPreferences.getInstance();
-        final explicitlyEnabled =
-            preferences.containsKey('security_login_protection') &&
-                (preferences.getBool('security_login_protection') ?? false);
-        if (kIsWeb ||
-            Platform.isWindows ||
-            Platform.isLinux ||
-            Platform.isMacOS ||
-            !explicitlyEnabled) {
-          setState(() {
-            _isLocked = false;
-            _isAuthenticating = false;
-          });
-          return;
-        }
         setState(() {
-          _errorMessage =
-              'Device authentication is unavailable. Please set up a screen lock on your device.';
+          _isLocked = false;
+          _isChecking = false;
+          _errorMessage = null;
         });
         return;
       }
@@ -159,7 +232,7 @@ class _AppLockGateState extends State<AppLockGate>
       if (!mounted) return;
 
       setState(() {
-        _isLocked = protectionEnabled && !authenticated;
+        _isLocked = _isSessionActive && protectionEnabled && !authenticated;
         _errorMessage = authenticated
             ? null
             : 'Authentication was not completed. Please try again.';
@@ -185,10 +258,25 @@ class _AppLockGateState extends State<AppLockGate>
 
   @override
   Widget build(BuildContext context) {
-    if (!_isLocked) {
-      return widget.child;
-    }
+    final showOverlay = _isSessionActive && _isLocked;
+    return Stack(
+      children: [
+        AbsorbPointer(
+          absorbing: showOverlay,
+          child: ExcludeFocus(
+            excluding: showOverlay,
+            child: widget.child,
+          ),
+        ),
+        if (showOverlay)
+          Positioned.fill(
+            child: _buildLockOverlay(),
+          ),
+      ],
+    );
+  }
 
+  Widget _buildLockOverlay() {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: SafeArea(
@@ -285,9 +373,16 @@ class _AppLockGateState extends State<AppLockGate>
                     final preferences = await SharedPreferences.getInstance();
                     await preferences.setBool('is_offline_mode', false);
                     await preferences.setBool('is_logged_in', false);
-                    if (!context.mounted) return;
-                    Navigator.pushAndRemoveUntil(
-                      context,
+                    AppLockGate.setSessionActive(false);
+                    if (!mounted) return;
+                    setState(() {
+                      _isLocked = false;
+                      _isChecking = false;
+                      _errorMessage = null;
+                    });
+                    final navigator = widget.navigatorKey?.currentState ??
+                        (mounted ? Navigator.maybeOf(context) : null);
+                    navigator?.pushAndRemoveUntil(
                       MaterialPageRoute(
                         builder: (_) => LoginScreen(
                           isFirebaseAvailable: Firebase.apps.isNotEmpty,

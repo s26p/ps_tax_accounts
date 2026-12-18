@@ -29,8 +29,8 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 
-const PROJECT_ID = 'ps-tax-consultancy-210bf';
-const ORGANIZATION_ID = 'ps-tax-consultancy-210bf';
+const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'ps-tax-consultancy-210bf';
+const ORGANIZATION_ID = process.env.ORGANIZATION_ID || 'ps-tax-consultancy-210bf';
 
 const ALLOWED_ROLES = new Set([
   'owner',
@@ -92,7 +92,9 @@ const pool = new Pool({
   ssl: {
     ca: caCertificate,
     rejectUnauthorized: true,
-      servername: process.env.PGHOST,
+    ...(net.isIP(process.env.PGHOST) === 0
+      ? { servername: process.env.PGHOST }
+      : {}),
   },
 
   max: 5,
@@ -133,14 +135,10 @@ app.get('/health', async (req, res) => {
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
-    console.error('Database health check failed:', error);
-console.error('Database health details:', {
-  name: error?.name,
-  message: error?.message || String(error),
-  code: error?.code,
-  severity: error?.severity,
-  stack: error?.stack,
-});
+    console.error('Database health check failed:', {
+      name: error?.name,
+      code: error?.code || 'unknown',
+    });
 
     return res.status(503).json({
       success: false,
@@ -274,13 +272,32 @@ app.get('/api/me', requireFirebaseAuth, (req, res) => {
 app.use('/api/customers', createCustomersRouter({ pool, requireFirebaseAuth }));
 app.use('/api/sync', createSyncRouter({ pool, requireFirebaseAuth }));
 
-// NOT FOUND
+// NOT FOUND & ERROR HANDLER
 // ------------------------------------------------------------
 
 app.use((req, res) => {
   res.status(404).json({
     success: false,
     error: 'API endpoint not found.',
+  });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status = Number.isInteger(err?.status)
+    ? err.status
+    : (err?.type === 'entity.parse.failed' ? 400 : 500);
+  const message = status === 400
+    ? 'Malformed JSON request body.'
+    : (status === 413 ? 'Request payload too large.' : 'Internal server error.');
+  if (status >= 500) {
+    console.error('Unhandled API error:', err?.code || err?.name || 'unknown');
+  }
+  return res.status(status).json({
+    success: false,
+    error: message,
   });
 });
 
@@ -328,9 +345,12 @@ async function shutdown() {
   console.log('\nStopping PS Tax Consultancy API...');
 
   server.close(async () => {
-    await pool.end();
-
-    console.log('Database connections closed.');
+    try {
+      await pool.end();
+      console.log('Database connections closed.');
+    } catch (error) {
+      console.error('Error closing database pool:', error?.code || error?.name || 'unknown');
+    }
     process.exit(0);
   });
 

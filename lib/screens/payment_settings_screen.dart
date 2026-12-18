@@ -142,6 +142,7 @@ class _PaymentSettingsScreenState
   }
 
   Future<void> _resetPaymentSettings() async {
+    if (isSaving) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -186,7 +187,8 @@ class _PaymentSettingsScreenState
       },
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    setState(() => isSaving = true);
 
     try {
       final preferences =
@@ -236,6 +238,10 @@ class _PaymentSettingsScreenState
       _showMessage(
         'Unable to reset payment settings.',
       );
+    } finally {
+      if (mounted) {
+        setState(() => isSaving = false);
+      }
     }
   }
 
@@ -688,7 +694,7 @@ class _PaymentSettingsScreenState
                       height: 48,
                       child: OutlinedButton.icon(
                         onPressed:
-                            _resetPaymentSettings,
+                            isSaving ? null : _resetPaymentSettings,
                         icon: const Icon(
                           Icons.restart_alt_rounded,
                         ),

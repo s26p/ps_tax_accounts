@@ -1,22 +1,7 @@
-require('dotenv').config();
-
 const fs = require('fs');
 const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 const { Pool } = require('pg');
-
-const caPath = path.resolve(__dirname, process.env.PG_CA_FILE || 'ca.pem');
-
-const pool = new Pool({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT || 5432),
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: Buffer.from(process.env.PGPASSWORD_B64, 'base64').toString('utf8'),
-  ssl: {
-    ca: fs.readFileSync(caPath, 'utf8'),
-    rejectUnauthorized: true,
-  },
-});
 
 const required = {
   customers: ['id', 'organization_id', 'name', 'mobile', 'deleted_at', 'deleted_by', 'updated_at', 'version'],
@@ -26,7 +11,25 @@ const required = {
 };
 
 (async () => {
+  let pool;
   try {
+    const caPath = path.resolve(__dirname, process.env.PG_CA_FILE || 'ca.pem');
+    const passwordB64 = process.env.PGPASSWORD_B64 || '';
+    if (!passwordB64 || !fs.existsSync(caPath)) {
+      throw new Error('Database configuration is incomplete.');
+    }
+
+    pool = new Pool({
+      host: process.env.PGHOST,
+      port: Number(process.env.PGPORT || 5432),
+      database: process.env.PGDATABASE,
+      user: process.env.PGUSER,
+      password: Buffer.from(passwordB64, 'base64').toString('utf8'),
+      ssl: {
+        ca: fs.readFileSync(caPath, 'utf8'),
+        rejectUnauthorized: true,
+      },
+    });
     const result = await pool.query(
       `SELECT table_name, column_name
        FROM information_schema.columns
@@ -67,6 +70,6 @@ const required = {
     console.log('Schema check failed.');
     console.log(`Error type: ${error.constructor.name}`);
   } finally {
-    await pool.end();
+    if (pool) await pool.end().catch(() => {});
   }
 })();

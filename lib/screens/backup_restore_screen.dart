@@ -10,6 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../services/notification_service.dart';
+import '../utils/app_strings.dart';
+import '../widgets/app_lock_gate.dart';
 
 class BackupRestoreScreen extends StatefulWidget {
   const BackupRestoreScreen({super.key});
@@ -37,12 +40,26 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         '_${two(now.hour)}-${two(now.minute)}-${two(now.second)}';
   }
 
+  static const Set<String> _excludedPreferenceKeys = <String>{
+    'is_logged_in',
+    'is_offline_mode',
+    'logged_in_email',
+    'login_username',
+    'login_password',
+    'gst_lookup_api_key',
+    'gst_lookup_client_id',
+  };
+
+  static const Set<String> _doublePreferenceKeys = <String>{
+    'invoice_default_gst',
+  };
+
   Future<Map<String, dynamic>> _readPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     final result = <String, dynamic>{};
 
     for (final key in prefs.getKeys()) {
-      if (key == 'is_logged_in') continue;
+      if (_excludedPreferenceKeys.contains(key)) continue;
 
       final value = prefs.get(key);
 
@@ -123,9 +140,8 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         decoded['preferences'] as Map<String, dynamic>;
 
     for (final entry in preferences.entries) {
-      if (entry.key.isEmpty ||
-          entry.key == 'is_logged_in' ||
-          !_isSupportedPreferenceValue(entry.value)) {
+      if (_excludedPreferenceKeys.contains(entry.key)) continue;
+      if (entry.key.isEmpty || !_isSupportedPreferenceValue(entry.value)) {
         throw FormatException(
           'Unsupported setting value in backup: ${entry.key}',
         );
@@ -148,19 +164,29 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   ) async {
     final prefs = await SharedPreferences.getInstance();
 
+    // Remove non-session app keys first so stale profile/bank keys do not linger.
+    for (final existingKey in prefs.getKeys().toList()) {
+      if (!_excludedPreferenceKeys.contains(existingKey)) {
+        await prefs.remove(existingKey);
+      }
+    }
+
     for (final entry in values.entries) {
       final key = entry.key;
       final value = entry.value;
 
-      // Never restore the login state from a backup.
-      if (key == 'is_logged_in') continue;
+      if (_excludedPreferenceKeys.contains(key)) continue;
 
       if (value is String) {
         await prefs.setString(key, value);
       } else if (value is bool) {
         await prefs.setBool(key, value);
       } else if (value is int) {
-        await prefs.setInt(key, value);
+        if (_doublePreferenceKeys.contains(key)) {
+          await prefs.setDouble(key, value.toDouble());
+        } else {
+          await prefs.setInt(key, value);
+        }
       } else if (value is double) {
         await prefs.setDouble(key, value);
       } else if (value is List &&
@@ -171,6 +197,17 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
           'Unsupported setting value: $key',
         );
       }
+    }
+
+    // Mark restored business profile & bank keys dirty so cloud sync preserves them.
+    if (values.containsKey('business_name') ||
+        values.containsKey('business_gstin')) {
+      await prefs.setBool('business_profile_dirty', true);
+    }
+    if (values.containsKey('bank_name') ||
+        values.containsKey('bank_account_number') ||
+        values.containsKey('bank_upi')) {
+      await prefs.setBool('bank_details_dirty', true);
     }
   }
 
@@ -187,6 +224,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Future<void> _createBackup() async {
     if (_isBusy) return;
+    if (kIsWeb) {
+      _message(
+        'Local SQLite .pstcbackup export is only supported on Android and Desktop.',
+      );
+      return;
+    }
 
     setState(() => _isBusy = true);
 
@@ -212,22 +255,22 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         utf8.encode(jsonEncode(backup)),
       );
 
-      final savedUri = await FilePicker.saveFile(
-        dialogTitle: 'Save PS Tax Consultancy Backup',
-        fileName: 'PS_Tax_Consultancy_${_timestamp()}.pstcbackup',
-        bytes: bytes,
-        mimeType: 'application/octet-stream',
+      final savedUri = await AppLockGate.runWithoutLock(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Save PS Tax Consultancy Backup',
+          fileName: 'PS_Tax_Consultancy_${_timestamp()}.pstcbackup',
+          bytes: bytes,
+          mimeType: 'application/octet-stream',
+        ),
       );
 
-      if (savedUri == null) {
+      if (savedUri == null || savedUri.toString().trim().isEmpty) {
         if (!mounted) return;
         _message('Backup cancelled.');
       } else {
-        if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+        if (savedUri.scheme == 'file' || savedUri.scheme.isEmpty) {
           final file = File(savedUri.toFilePath());
-          if (!await file.exists() || await file.length() == 0) {
-            await file.writeAsBytes(bytes, flush: true);
-          }
+          await file.writeAsBytes(bytes, flush: true);
         }
         if (!mounted) return;
         _message('Backup saved successfully.');
@@ -243,6 +286,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Future<void> _restoreBackup() async {
     if (_isBusy) return;
+    if (kIsWeb) {
+      _message(
+        'Local SQLite .pstcbackup restore is only supported on Android and Desktop.',
+      );
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -275,9 +324,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     setState(() => _isBusy = true);
 
     try {
-      final picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['pstcbackup'],
+      // Android SAF/Drive pickers often hide custom extensions when MimeTypeMap
+      // lacks an entry for `.pstcbackup`, so allow picking safely and validate JSON magic.
+      final picked = await AppLockGate.runWithoutLock(
+        () => FilePicker.pickFile(
+          type: FileType.any,
+        ),
       );
 
       if (picked == null) {
@@ -295,14 +347,27 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       final preferences =
           decoded['preferences'] as Map<String, dynamic>;
 
+      // Stop active Cloud listeners before replacing SQLite so remote events
+      // never race or overwrite during file swap.
+      FirestoreSyncService.instance.cancelListeners();
+      FirestoreSyncService.instance.resetSyncState();
+
       // DatabaseHelper validates SQLite integrity and required tables,
       // and keeps a safety copy of the current database.
       await DatabaseHelper.instance.restoreBackupBytes(databaseBytes);
 
-      // Restore only keys present in the backup.
-      // Keys missing from the backup are intentionally left untouched.
       await _restorePreferences(preferences);
-      FirestoreSyncService.instance.resetSyncState();
+      await AppStrings.loadSavedLocale();
+      try {
+        await NotificationService.instance.syncAllPreferencesFromStorage(
+          requestPermission: false,
+        );
+      } catch (_) {}
+      if (FirestoreSyncService.instance.isFirebaseReady) {
+        try {
+          FirestoreSyncService.instance.initialize();
+        } catch (_) {}
+      }
       FirestoreSyncService.instance.syncEventNotifier.value++;
 
       _message(

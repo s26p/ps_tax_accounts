@@ -1,45 +1,45 @@
 class NumberToWords {
   static String convert(int number) {
-    if (number == 0) {
+    return _convertBig(BigInt.from(number));
+  }
+
+  static String _convertBig(BigInt number) {
+    if (number == BigInt.zero) {
       return 'Zero';
     }
 
-    if (number < 0) {
-      return 'Minus ${convert(-number)}';
+    if (number.isNegative) {
+      return 'Minus ${_convertBig(-number)}';
     }
 
     final parts = <String>[];
+    final crore = BigInt.from(10000000);
+    final lakh = BigInt.from(100000);
+    final thousand = BigInt.from(1000);
+    final hundred = BigInt.from(100);
 
-    if (number >= 10000000) {
-      parts.add(
-        '${convert(number ~/ 10000000)} Crore',
-      );
-      number %= 10000000;
+    if (number >= crore) {
+      parts.add('${_convertBig(number ~/ crore)} Crore');
+      number %= crore;
     }
 
-    if (number >= 100000) {
-      parts.add(
-        '${convert(number ~/ 100000)} Lakh',
-      );
-      number %= 100000;
+    if (number >= lakh) {
+      parts.add('${_convertBig(number ~/ lakh)} Lakh');
+      number %= lakh;
     }
 
-    if (number >= 1000) {
-      parts.add(
-        '${convert(number ~/ 1000)} Thousand',
-      );
-      number %= 1000;
+    if (number >= thousand) {
+      parts.add('${_convertBig(number ~/ thousand)} Thousand');
+      number %= thousand;
     }
 
-    if (number >= 100) {
-      parts.add(
-        '${convert(number ~/ 100)} Hundred',
-      );
-      number %= 100;
+    if (number >= hundred) {
+      parts.add('${_convertBig(number ~/ hundred)} Hundred');
+      number %= hundred;
     }
 
-    if (number > 0) {
-      parts.add(_belowHundred(number));
+    if (number > BigInt.zero) {
+      parts.add(_belowHundred(number.toInt()));
     }
 
     return parts.join(' ');
@@ -97,19 +97,21 @@ class NumberToWords {
     if (!amount.isFinite) {
       return 'Rupees Zero Only';
     }
-    final totalPaise = (amount * 100).round();
-    if (totalPaise < 0) {
-      return 'Minus ${rupees((-totalPaise) / 100)}';
+    if (amount < 0) {
+      return 'Minus ${rupees(-amount)}';
     }
+    // Limit huge out-of-range scientific doubles cleanly instead of int64 overflow.
+    if (amount >= 1e14) {
+      return 'Rupees ${_convertBig(BigInt.from(amount.truncateToDouble()))} Only';
+    }
+    final totalPaise = (amount * 100 + 1e-9).round();
     final rupeesVal = totalPaise ~/ 100;
     final paise = totalPaise % 100;
 
-    String result =
-        'Rupees ${convert(rupeesVal)}';
+    String result = 'Rupees ${convert(rupeesVal)}';
 
     if (paise > 0) {
-      result +=
-          ' and ${convert(paise)} Paise';
+      result += ' and ${convert(paise)} Paise';
     }
 
     return '$result Only';

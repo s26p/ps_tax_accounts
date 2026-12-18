@@ -17,6 +17,7 @@ import '../services/payment_reminder_service.dart';
 import '../services/tax_report_pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 
 const Color _primaryRed = Color(0xFF0F172A);
 const Color _darkBlack = Color(0xFF0F172A);
@@ -83,40 +84,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return double.tryParse(value?.toString() ?? '') ?? 0;
   }
 
-  DateTime? _parseDate(dynamic value) {
-    if (value == null) return null;
-    if (value is DateTime) return value;
-
-    final text = value.toString().trim();
-    if (text.isEmpty) return null;
-
-    final parsed = DateTime.tryParse(text);
-    if (parsed != null) return parsed;
-
-    final parts = text.split(RegExp(r'[-/]'));
-
-    if (parts.length == 3) {
-      try {
-        if (parts[0].length == 4) {
-          return DateTime(
-            int.parse(parts[0]),
-            int.parse(parts[1]),
-            int.parse(parts[2]),
-          );
-        }
-
-        return DateTime(
-          int.parse(parts[2]),
-          int.parse(parts[1]),
-          int.parse(parts[0]),
-        );
-      } catch (_) {
-        return null;
-      }
-    }
-
-    return null;
-  }
+  DateTime? _parseDate(dynamic value) => FinancialYear.parseDate(value);
 
   DateTime _dateOnly(DateTime date) =>
       DateTime(date.year, date.month, date.day);
@@ -307,6 +275,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }).toList();
   }
 
+  List<Map<String, dynamic>> get _monthlyCreditNotes {
+    return _filteredCreditNotes.where((invoice) {
+      final date = _parseDate(invoice['invoice_date']);
+
+      return date != null &&
+          date.year == _selectedMonth.year &&
+          date.month == _selectedMonth.month;
+    }).toList();
+  }
+
+  DateTime _clampPickerDate(DateTime d, DateTime min, DateTime max) {
+    if (d.isBefore(min)) return min;
+    if (d.isAfter(max)) return max;
+    return d;
+  }
+
   List<Map<String, dynamic>> get _rangePayments {
     final from = _dateOnly(_fromDate);
     final to = _dateOnly(_toDate);
@@ -323,7 +307,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _chooseMonth() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedMonth,
+      initialDate: _clampPickerDate(
+        _selectedMonth,
+        DateTime(2000),
+        DateTime(2100),
+      ),
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
       helpText: 'Select any date in the required month',
@@ -339,7 +327,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _chooseFromDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _fromDate,
+      initialDate: _clampPickerDate(
+        _fromDate,
+        DateTime(2000),
+        DateTime(2100),
+      ),
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
       helpText: 'Select payment report start date',
@@ -359,7 +351,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _chooseToDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _toDate.isBefore(_fromDate) ? _fromDate : _toDate,
+      initialDate: _clampPickerDate(
+        _toDate.isBefore(_fromDate) ? _fromDate : _toDate,
+        _fromDate,
+        DateTime(2100),
+      ),
       firstDate: _fromDate,
       lastDate: DateTime(2100),
       helpText: 'Select payment report end date',
@@ -374,13 +370,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   // CUSTOMER TOTALS
 
-  double _customerBilling(dynamic customerId) {
+  double _customerGrossInvoiced(dynamic customerId) {
     return _filteredInvoices.where((invoice) {
       return invoice['customer_id'].toString() == customerId.toString();
     }).fold<double>(
       0,
       (sum, invoice) => sum + _number(invoice['total']),
     );
+  }
+
+  double _customerBilling(dynamic customerId) {
+    return (_customerGrossInvoiced(customerId) -
+            _customerCreditNotes(customerId))
+        .clamp(0.0, double.infinity);
   }
 
   double _customerPaid(dynamic customerId) {
@@ -411,7 +413,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   double _customerOutstanding(dynamic customerId) {
     if (_selectedFy == FinancialYear.allTime) {
-      return (_customerBilling(customerId) -
+      return (_customerGrossInvoiced(customerId) -
               _customerCreditNotes(customerId) -
               _customerPaid(customerId))
           .clamp(0.0, double.infinity);
@@ -439,7 +441,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     setState(() => _isExporting = true);
 
     try {
-      final invoices = _monthlyInvoices;
+      final supplies = [
+        ..._monthlyInvoices.map((e) => (inv: e, sign: 1.0, isCn: false)),
+        ..._monthlyCreditNotes.map((e) => (inv: e, sign: -1.0, isCn: true)),
+      ];
       final buffer = StringBuffer();
 
       // Official GSTR-1 CSV Header
@@ -447,7 +452,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         '"GSTIN/UIN of Recipient","Receiver Name","Invoice Number","Invoice Date","Invoice Value","Place Of Supply","Reverse Charge","Applicable % of Tax Rate","Invoice Type","E-Commerce GSTIN","Rate","Taxable Value","Cess Amount","SAC Code","CGST Amount","SGST Amount","IGST Amount"',
       );
 
-      for (final inv in invoices) {
+      for (final row in supplies) {
+        final inv = row.inv;
+        final sign = row.sign;
+        final isCn = row.isCn;
         final invId = (inv['id'] as num?)?.toInt() ?? 0;
         if (invId <= 0) continue;
         final cust = _getCustomer(inv['customer_id']);
@@ -458,10 +466,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
             .toString();
         final invNoRaw = (inv['invoice_number'] ?? 'INV').toString();
         final invDate = _date(inv['invoice_date']);
-        final invTotal = _number(inv['total']).toStringAsFixed(2);
-        final gstType = (inv['gst_type'] ?? 'LOCAL').toString().toUpperCase();
-        final isInterState =
-            gstType == 'INTER_STATE' || gstType == 'INTERSTATE';
+        final invTotal = (sign * _number(inv['total'])).toStringAsFixed(2);
+        final gstType = (inv['gst_type'] ?? 'LOCAL')
+            .toString()
+            .trim()
+            .toUpperCase()
+            .replaceAll('-', '_')
+            .replaceAll(' ', '_');
+        final isWithoutGst = gstType == 'WITHOUT_GST' ||
+            gstType == 'NO_GST' ||
+            gstType == 'NONE';
+        final isInterState = gstType == 'INTER_STATE' ||
+            gstType == 'INTERSTATE' ||
+            gstType == 'IGST';
         String placeOfSupply;
         if (gstin.length >= 2 && GstLookupService.stateMap.containsKey(gstin.substring(0, 2))) {
           final code = gstin.substring(0, 2);
@@ -473,7 +490,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
               GstLookupService.stateMap[_homeStateCode] ?? 'Tamil Nadu';
           placeOfSupply = '$_homeStateCode-$stateName';
         }
-        final invType = gstin.isNotEmpty ? 'Regular B2B' : 'B2C';
+        final invType = isCn
+            ? (gstin.isNotEmpty ? 'Credit Note (9B B2B)' : 'Credit Note (9B B2C)')
+            : (gstin.isNotEmpty ? 'Regular B2B' : 'B2C');
         final cGstin = CsvExportService.sanitizeCsvCell(gstin);
         final cName = CsvExportService.sanitizeCsvCell(custNameRaw);
         final cInvNo = CsvExportService.sanitizeCsvCell(invNoRaw);
@@ -485,36 +504,42 @@ class _ReportsScreenState extends State<ReportsScreen> {
         final items = await _database.getInvoiceItems(invId);
         final rawSub = _number(inv['subtotal']);
         final invDisc = _number(inv['discount_amount']);
-        final discScale = (rawSub > 0 && invDisc > 0)
+        final itemSubSum = items.fold<double>(
+          0.0,
+          (sum, item) => sum + _number(item['subtotal']),
+        );
+        // Current builds persist invoice_items.subtotal net of discount; only scale
+        // when loading legacy pre-discount items whose sum still equals gross subtotal.
+        final hasPreDiscountItems = invDisc > 0 &&
+            rawSub > 0 &&
+            (itemSubSum - rawSub).abs() <= 0.05 &&
+            rawSub > invDisc;
+        final discScale = hasPreDiscountItems
             ? ((rawSub - invDisc) / rawSub).clamp(0.0, 1.0)
             : 1.0;
 
         if (items.isNotEmpty) {
           final byRate = <String, Map<String, dynamic>>{};
           for (final item in items) {
-            final pct = _number(item['gst_percent']);
+            final pct = isWithoutGst ? 0.0 : _number(item['gst_percent']);
             final rateKey = pct.toStringAsFixed(2);
             final rawItemSub = _number(item['subtotal']);
             final rawItemTot = _number(item['total']) > 0
                 ? _number(item['total'])
                 : _number(item['amount']);
-            final itemTaxable = rawItemSub > 0
+            final itemTaxable = item.containsKey('subtotal')
                 ? rawItemSub
                 : (pct > 0 ? rawItemTot / (1 + pct / 100.0) : rawItemTot);
             final itemTax = itemTaxable * pct / 100.0;
             final itemCgst = _number(item['cgst']) > 0
                 ? _number(item['cgst'])
-                : (!isInterState && gstType != 'WITHOUT_GST'
-                    ? itemTax / 2.0
-                    : 0.0);
+                : (!isInterState && !isWithoutGst ? itemTax / 2.0 : 0.0);
             final itemSgst = _number(item['sgst']) > 0
                 ? _number(item['sgst'])
-                : (!isInterState && gstType != 'WITHOUT_GST'
-                    ? itemTax / 2.0
-                    : 0.0);
+                : (!isInterState && !isWithoutGst ? itemTax / 2.0 : 0.0);
             final itemIgst = _number(item['igst']) > 0
                 ? _number(item['igst'])
-                : (isInterState && gstType != 'WITHOUT_GST' ? itemTax : 0.0);
+                : (isInterState && !isWithoutGst ? itemTax : 0.0);
             final rawSac = (item['sac_code'] ?? '').toString().trim();
             final sac = rawSac.isEmpty ? '998233' : rawSac;
 
@@ -529,10 +554,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       'igst': 0.0,
                     });
             bucket['taxable'] =
-                (bucket['taxable'] as double) + itemTaxable * discScale;
-            bucket['cgst'] = (bucket['cgst'] as double) + itemCgst * discScale;
-            bucket['sgst'] = (bucket['sgst'] as double) + itemSgst * discScale;
-            bucket['igst'] = (bucket['igst'] as double) + itemIgst * discScale;
+                (bucket['taxable'] as double) + sign * itemTaxable * discScale;
+            bucket['cgst'] =
+                (bucket['cgst'] as double) + sign * itemCgst * discScale;
+            bucket['sgst'] =
+                (bucket['sgst'] as double) + sign * itemSgst * discScale;
+            bucket['igst'] =
+                (bucket['igst'] as double) + sign * itemIgst * discScale;
           }
 
           for (final entry in byRate.values) {
@@ -543,11 +571,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
           }
         } else {
           final rate = _number(inv['gst_percent']).toStringAsFixed(2);
-          final taxable = _netTaxable(inv).toStringAsFixed(2);
+          final taxable = (sign * _netTaxable(inv)).toStringAsFixed(2);
           const sac = '998233';
-          final cgst = _number(inv['cgst']).toStringAsFixed(2);
-          final sgst = _number(inv['sgst']).toStringAsFixed(2);
-          final igst = _number(inv['igst']).toStringAsFixed(2);
+          final cgst = (sign * _number(inv['cgst'])).toStringAsFixed(2);
+          final sgst = (sign * _number(inv['sgst'])).toStringAsFixed(2);
+          final igst = (sign * _number(inv['igst'])).toStringAsFixed(2);
 
           buffer.writeln(
             '$cGstin,$cName,$cInvNo,$cDate,$cTotal,$cPos,"N","",$cType,"","$rate","$taxable","0.00","$sac","$cgst","$sgst","$igst"',
@@ -560,55 +588,74 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final fileName =
           'GSTR1_${_selectedMonth.year}_${_selectedMonth.month.toString().padLeft(2, '0')}.csv';
 
+      Future<void> saveViaPicker() async {
+        final savedUri = await AppLockGate.runWithoutLock(
+          () => FilePicker.saveFile(
+            dialogTitle: 'Save GSTR-1 Outward Supplies CSV / Excel',
+            fileName: fileName,
+            type: FileType.custom,
+            allowedExtensions: ['csv'],
+            bytes: bytes,
+          ),
+        );
+        if (savedUri != null) {
+          if (!kIsWeb &&
+              (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+            final file = File(savedUri.toFilePath());
+            await file.writeAsBytes(bytes, flush: true);
+          }
+        } else if (!kIsWeb) {
+          return;
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('GSTR-1 CSV saved successfully: $fileName'),
+            backgroundColor: _primaryRed,
+          ),
+        );
+      }
+
       if (share) {
-        if (kIsWeb) {
-          await SharePlus.instance.share(
-            ShareParams(
-              text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
-              subject: 'GSTR-1 Outward Supplies - PS Tax Consultancy',
-              files: [
-                XFile.fromData(bytes, name: fileName, mimeType: 'text/csv'),
-              ],
-              fileNameOverrides: [fileName],
-            ),
-          );
-        } else {
-          final tempDir = await getTemporaryDirectory();
-          final file = File('${tempDir.path}${Platform.pathSeparator}$fileName');
-          await file.writeAsBytes(bytes, flush: true);
-          await SharePlus.instance.share(
-            ShareParams(
-              text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
-              subject: 'GSTR-1 Outward Supplies - PS Tax Consultancy',
-              files: [XFile(file.path, name: fileName, mimeType: 'text/csv')],
-              fileNameOverrides: [fileName],
-            ),
-          );
+        try {
+          late final ShareResult result;
+          if (kIsWeb) {
+            result = await AppLockGate.runWithoutLock(
+              () => SharePlus.instance.share(
+                ShareParams(
+                  text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
+                  subject: 'GSTR-1 Outward Supplies - PS Tax Consultancy',
+                  files: [
+                    XFile.fromData(bytes, name: fileName, mimeType: 'text/csv'),
+                  ],
+                  fileNameOverrides: [fileName],
+                ),
+              ),
+            );
+          } else {
+            final tempDir = await getTemporaryDirectory();
+            final file =
+                File('${tempDir.path}${Platform.pathSeparator}$fileName');
+            await file.writeAsBytes(bytes, flush: true);
+            result = await AppLockGate.runWithoutLock(
+              () => SharePlus.instance.share(
+                ShareParams(
+                  text: 'GSTR-1 Outward Supplies Report for $_monthLabel',
+                  subject: 'GSTR-1 Outward Supplies - PS Tax Consultancy',
+                  files: [XFile(file.path, name: fileName, mimeType: 'text/csv')],
+                  fileNameOverrides: [fileName],
+                ),
+              ),
+            );
+          }
+          if (result.status == ShareResultStatus.unavailable) {
+            await saveViaPicker();
+          }
+        } on UnimplementedError {
+          await saveViaPicker();
         }
       } else {
-        final savedUri = await FilePicker.saveFile(
-          dialogTitle: 'Save GSTR-1 Outward Supplies CSV / Excel',
-          fileName: fileName,
-          type: FileType.custom,
-          allowedExtensions: ['csv'],
-          bytes: bytes,
-        );
-
-        if (savedUri != null) {
-          if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
-            final file = File(savedUri.toFilePath());
-            if (!await file.exists() || await file.length() == 0) {
-              await file.writeAsBytes(bytes, flush: true);
-            }
-          }
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('GSTR-1 CSV saved successfully: $fileName'),
-              backgroundColor: _primaryRed,
-            ),
-          );
-        }
+        await saveViaPicker();
       }
     } catch (e) {
       if (!mounted) return;
@@ -676,22 +723,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
         }).toList();
 
       case 'GSTR-1 Outward Supplies':
-        return _monthlyInvoices.map((invoice) {
-          final cust = _getCustomer(invoice['customer_id']);
-          final gstin = (cust?['gstin'] ?? '').toString().trim();
-          final taxable = _netTaxable(invoice);
-          final tax = _number(invoice['gst_amount']);
-          final total = _number(invoice['total']);
-          return [
-            gstin.isNotEmpty ? gstin : 'URP (B2C)',
-            _customerName(invoice['customer_id']),
-            (invoice['invoice_number'] ?? 'Invoice').toString(),
-            _date(invoice['invoice_date']),
-            _pdfMoney(taxable),
-            _pdfMoney(tax),
-            _pdfMoney(total),
-          ];
-        }).toList();
+        return [
+          ..._monthlyInvoices.map((invoice) {
+            final cust = _getCustomer(invoice['customer_id']);
+            final gstin = (cust?['gstin'] ?? '').toString().trim();
+            final taxable = _netTaxable(invoice);
+            final tax = _number(invoice['gst_amount']);
+            final total = _number(invoice['total']);
+            return [
+              gstin.isNotEmpty ? gstin : 'URP (B2C)',
+              _customerName(invoice['customer_id']),
+              (invoice['invoice_number'] ?? 'Invoice').toString(),
+              _date(invoice['invoice_date']),
+              _pdfMoney(taxable),
+              _pdfMoney(tax),
+              _pdfMoney(total),
+            ];
+          }),
+          ..._monthlyCreditNotes.map((cn) {
+            final cust = _getCustomer(cn['customer_id']);
+            final gstin = (cust?['gstin'] ?? '').toString().trim();
+            final taxable = _netTaxable(cn);
+            final tax = _number(cn['gst_amount']);
+            final total = _number(cn['total']);
+            return [
+              gstin.isNotEmpty ? gstin : 'URP (CN)',
+              _customerName(cn['customer_id']),
+              '${cn['invoice_number'] ?? 'CN'} (CN)',
+              _date(cn['invoice_date']),
+              '- ${_pdfMoney(taxable)}',
+              '- ${_pdfMoney(tax)}',
+              '- ${_pdfMoney(total)}',
+            ];
+          }),
+        ];
 
       case 'Payment Collection':
         return _rangePayments.map((payment) {
@@ -753,11 +818,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
   double get _selectedReportTotal {
     switch (_selectedReport) {
       case 'Monthly Billing':
-      case 'GSTR-1 Outward Supplies':
         return _monthlyInvoices.fold<double>(
           0,
           (sum, invoice) => sum + _number(invoice['total']),
         );
+
+      case 'GSTR-1 Outward Supplies':
+        final invTotal = _monthlyInvoices.fold<double>(
+          0,
+          (sum, invoice) => sum + _number(invoice['total']),
+        );
+        final cnTotal = _monthlyCreditNotes.fold<double>(
+          0,
+          (sum, cn) => sum + _number(cn['total']),
+        );
+        return (invTotal - cnTotal).clamp(0.0, double.infinity);
 
       case 'Payment Collection':
         return _rangePayments.fold<double>(
@@ -870,6 +945,31 @@ class _ReportsScreenState extends State<ReportsScreen> {
           b2c++;
         }
       }
+      if (_selectedReport == 'GSTR-1 Outward Supplies') {
+        for (final cn in _monthlyCreditNotes) {
+          final t = _netTaxable(cn);
+          final tot = _number(cn['total']);
+          final gstAmt = _number(cn['gst_amount']);
+          var cnCgst = _number(cn['cgst']);
+          var cnSgst = _number(cn['sgst']);
+          var cnIgst = _number(cn['igst']);
+          if (cnCgst == 0 && cnSgst == 0 && cnIgst == 0 && gstAmt > 0) {
+            final gt = (cn['gst_type'] ?? 'LOCAL').toString().toUpperCase();
+            if (gt.contains('INTER')) {
+              cnIgst = gstAmt;
+            } else {
+              cnCgst = gstAmt / 2;
+              cnSgst = gstAmt / 2;
+            }
+          }
+          taxable =
+              (taxable - ((_number(cn['subtotal']) > 0) ? t : (tot - gstAmt)))
+                  .clamp(0.0, double.infinity);
+          cgst = (cgst - cnCgst).clamp(0.0, double.infinity);
+          sgst = (sgst - cnSgst).clamp(0.0, double.infinity);
+          igst = (igst - cnIgst).clamp(0.0, double.infinity);
+        }
+      }
       taxBreakdown = TaxBreakdownSummary(
         taxableValue: taxable,
         cgst: cgst,
@@ -947,7 +1047,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           accentColor: TaxReportPdfService.sapphire,
         ),
         TaxReportKpi(
-          label: 'Gross Billing',
+          label: 'Net Billing',
           value: TaxReportPdfService.formatRs(fyBilling),
         ),
         TaxReportKpi(
@@ -995,15 +1095,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final bytes = await _generatePdfBytes();
       final fileName = _makeFileName();
 
-      final savedUri = await FilePicker.saveFile(
-        dialogTitle: 'Save PS Tax Consultancy Report',
-        fileName: fileName,
-        type: FileType.custom,
-        allowedExtensions: ['pdf'],
-        bytes: bytes,
+      final savedUri = await AppLockGate.runWithoutLock(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Save PS Tax Consultancy Report',
+          fileName: fileName,
+          type: FileType.custom,
+          allowedExtensions: ['pdf'],
+          bytes: bytes,
+        ),
       );
 
-      if (savedUri == null) {
+      if (savedUri == null && !kIsWeb) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1011,11 +1113,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         );
       } else {
-        if (!kIsWeb && (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
+        if (!kIsWeb &&
+            savedUri != null &&
+            (savedUri.scheme == 'file' || savedUri.scheme.isEmpty)) {
           final file = File(savedUri.toFilePath());
-          if (!await file.exists() || await file.length() == 0) {
-            await file.writeAsBytes(bytes, flush: true);
-          }
+          await file.writeAsBytes(bytes, flush: true);
         }
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1052,27 +1154,61 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final bytes = await _generatePdfBytes();
       final fileName = _makeFileName();
 
-      final tempDir = await getTemporaryDirectory();
+      late final ShareResult result;
+      if (kIsWeb) {
+        result = await AppLockGate.runWithoutLock(
+          () => SharePlus.instance.share(
+            ShareParams(
+              title: 'PS Tax Consultancy - $_selectedReport',
+              text: 'PS Tax Consultancy Report\n'
+                  'Report: $_selectedReport\n'
+                  'Period: $_pdfPeriod',
+              files: [
+                XFile.fromData(
+                  bytes,
+                  name: fileName,
+                  mimeType: 'application/pdf',
+                ),
+              ],
+              fileNameOverrides: [fileName],
+            ),
+          ),
+        );
+      } else {
+        final tempDir = await getTemporaryDirectory();
 
-      final file = File(
-        '${tempDir.path}${Platform.pathSeparator}$fileName',
-      );
+        final file = File(
+          '${tempDir.path}${Platform.pathSeparator}$fileName',
+        );
 
-      await file.writeAsBytes(bytes, flush: true);
+        await file.writeAsBytes(bytes, flush: true);
 
-      if (!mounted) return;
+        if (!mounted) return;
 
-      await SharePlus.instance.share(
-        ShareParams(
-          title: 'PS Tax Consultancy - $_selectedReport',
-          text: 'PS Tax Consultancy Report\n'
-              'Report: $_selectedReport\n'
-              'Period: $_pdfPeriod',
-          files: [
-            XFile(file.path, name: fileName, mimeType: 'application/pdf'),
-          ],
-          fileNameOverrides: [fileName],
-        ),
+        result = await AppLockGate.runWithoutLock(
+          () => SharePlus.instance.share(
+            ShareParams(
+              title: 'PS Tax Consultancy - $_selectedReport',
+              text: 'PS Tax Consultancy Report\n'
+                  'Report: $_selectedReport\n'
+                  'Period: $_pdfPeriod',
+              files: [
+                XFile(file.path, name: fileName, mimeType: 'application/pdf'),
+              ],
+              fileNameOverrides: [fileName],
+            ),
+          ),
+        );
+      }
+      if (result.status == ShareResultStatus.unavailable) {
+        await AppLockGate.runWithoutLock(
+          () => Printing.sharePdf(bytes: bytes, filename: fileName),
+        );
+      }
+    } on UnimplementedError {
+      final bytes = await _generatePdfBytes();
+      await AppLockGate.runWithoutLock(
+        () => Printing.sharePdf(bytes: bytes, filename: _makeFileName()),
       );
     } catch (e) {
       if (mounted) {
@@ -1101,9 +1237,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final bytes = await _generatePdfBytes();
       final fileName = _makeFileName();
 
-      await Printing.layoutPdf(
-        onLayout: (format) async => bytes,
-        name: fileName,
+      await AppLockGate.runWithoutLock(
+        () => Printing.layoutPdf(
+          onLayout: (format) async => bytes,
+          name: fileName,
+        ),
       );
     } catch (e) {
       if (mounted) {
@@ -1263,19 +1401,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Widget _buildGstr1Report() {
     final invoices = _monthlyInvoices;
+    final creditNotes = _monthlyCreditNotes;
 
-    final totalValue = invoices.fold<double>(
-      0,
-      (sum, invoice) => sum + _number(invoice['total']),
-    );
-    final totalTaxable = invoices.fold<double>(
-      0,
-      (sum, invoice) => sum + _netTaxable(invoice),
-    );
-    final totalTax = invoices.fold<double>(
-      0,
-      (sum, invoice) => sum + _number(invoice['gst_amount']),
-    );
+    final totalValue = (invoices.fold<double>(
+              0,
+              (sum, invoice) => sum + _number(invoice['total']),
+            ) -
+            creditNotes.fold<double>(
+              0,
+              (sum, cn) => sum + _number(cn['total']),
+            ))
+        .clamp(0.0, double.infinity);
+    final totalTaxable = (invoices.fold<double>(
+              0,
+              (sum, invoice) => sum + _netTaxable(invoice),
+            ) -
+            creditNotes.fold<double>(
+              0,
+              (sum, cn) => sum + _netTaxable(cn),
+            ))
+        .clamp(0.0, double.infinity);
+    final totalTax = (invoices.fold<double>(
+              0,
+              (sum, invoice) => sum + _number(invoice['gst_amount']),
+            ) -
+            creditNotes.fold<double>(
+              0,
+              (sum, cn) => sum + _number(cn['gst_amount']),
+            ))
+        .clamp(0.0, double.infinity);
 
     int b2bCount = 0;
     int b2cCount = 0;
@@ -1363,7 +1517,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
-                onPressed: invoices.isEmpty
+                onPressed: (invoices.isEmpty && creditNotes.isEmpty)
                     ? null
                     : () => _exportGstr1Csv(share: false),
                 icon: const Icon(Icons.table_chart_rounded, size: 18),
@@ -1378,7 +1532,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   side: const BorderSide(color: AppColors.emerald),
                   foregroundColor: AppColors.emerald,
                 ),
-                onPressed: invoices.isEmpty
+                onPressed: (invoices.isEmpty && creditNotes.isEmpty)
                     ? null
                     : () => _exportGstr1Csv(share: true),
                 icon: const Icon(Icons.share_rounded, size: 18),
@@ -1392,10 +1546,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Supplies: ${invoices.length} (B2B: $b2bCount | B2C: $b2cCount)',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            Flexible(
+              child: Text(
+                'Supplies: ${invoices.length} (B2B: $b2bCount | B2C: $b2cCount)${creditNotes.isNotEmpty ? ' • CN: ${creditNotes.length}' : ''}',
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
             ),
+            const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
@@ -1409,11 +1567,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         const SizedBox(height: 8),
 
-        if (invoices.isEmpty)
+        if (invoices.isEmpty && creditNotes.isEmpty)
           const _EmptyReport(
-            message: 'No outward tax invoices found for this month.',
+            message: 'No outward tax supplies or credit notes found for this month.',
           )
-        else
+        else ...[
           ...invoices.map((invoice) {
             final cust = _getCustomer(invoice['customer_id']);
             final gstin = (cust?['gstin'] ?? '').toString().trim();
@@ -1519,6 +1677,109 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
             );
           }),
+          ...creditNotes.map((cn) {
+            final cust = _getCustomer(cn['customer_id']);
+            final gstin = (cust?['gstin'] ?? '').toString().trim();
+            final isB2B = gstin.isNotEmpty;
+
+            return Card(
+              color: Colors.white,
+              elevation: 0.5,
+              margin: const EdgeInsets.only(bottom: 8),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade50,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  isB2B ? '9B CN (B2B)' : '9B CN (B2C)',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.red.shade800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  (cn['invoice_number'] ?? 'Credit Note')
+                                      .toString(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '- ${_money(_number(cn['total']))}',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Colors.red.shade800),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _customerName(cn['customer_id']),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                    if (isB2B)
+                      Text(
+                        'GSTIN: $gstin',
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.blueGrey),
+                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Date: ${_date(cn['invoice_date'])}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.grey),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Taxable: -${_money(_netTaxable(cn))} | Tax: -${_money(_number(cn['gst_amount']))}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.grey),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
       ],
     );
   }

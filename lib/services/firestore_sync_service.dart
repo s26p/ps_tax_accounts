@@ -109,6 +109,7 @@ class FirestoreSyncService {
     activityLogNotifier.value = updated;
   }
 
+  StreamSubscription<User?>? _authSubscription;
   StreamSubscription? _customerSubscription;
   StreamSubscription? _invoiceSubscription;
   StreamSubscription? _paymentSubscription;
@@ -120,15 +121,28 @@ class FirestoreSyncService {
   bool _isSyncing = false;
   bool _isInitialized = false;
   String? _initializedUid;
+  int _syncEpoch = 0;
+  int _cancelEpoch = 0;
   Future<int>? _inFlightQueueSync;
   int _lastBatchFailureCount = 0;
   String? _lastBatchFailureError;
 
   bool get isInitialized => _isInitialized;
+  bool get isSyncing => _isSyncing;
+
+  void _ensureAuthListener() {
+    if (!isFirebaseReady || _authSubscription != null) return;
+    _authSubscription = _auth.authStateChanges().listen((user) {
+      if (user == null && _isInitialized) {
+        cancelListeners();
+      }
+    });
+  }
 
   /// Starts real-time cloud sync listeners after initial ordered pull & push.
   Future<void> initialize() async {
     if (!isFirebaseReady) return;
+    _ensureAuthListener();
     final currentUid = _auth.currentUser?.uid;
     if (currentUid == null) {
       return;
@@ -136,24 +150,39 @@ class FirestoreSyncService {
     if (_isInitialized && _initializedUid == currentUid) {
       return;
     }
+    if (_isInitialized && _initializedUid != currentUid) {
+      cancelListeners();
+    }
     _isInitialized = true;
     _initializedUid = currentUid;
+    final myCancelEpoch = _cancelEpoch;
 
     try {
       // Finish initial ordered push & pull before attaching live listeners
       // so child collections never arrive before parent customers/invoices.
       await syncAll();
-      if (_initializedUid == currentUid &&
-          isFirebaseReady &&
-          _auth.currentUser != null) {
-        _setupRealtimeListeners();
+      if (_cancelEpoch == myCancelEpoch && stateNotifier.value == SyncState.error) {
+        _isInitialized = false;
       }
     } catch (e) {
       debugPrint('FirestoreSyncService initialize error: $e');
+      if (_cancelEpoch == myCancelEpoch && stateNotifier.value == SyncState.error) {
+        _isInitialized = false;
+      }
+    } finally {
+      if (_cancelEpoch == myCancelEpoch &&
+          _initializedUid == currentUid &&
+          isFirebaseReady &&
+          _auth.currentUser?.uid == currentUid) {
+        _setupRealtimeListeners();
+      }
     }
   }
 
   void cancelListeners() {
+    _cancelEpoch++;
+    _syncEpoch++;
+    _isSyncing = false;
     _customerSubscription?.cancel();
     _invoiceSubscription?.cancel();
     _paymentSubscription?.cancel();
@@ -161,8 +190,59 @@ class FirestoreSyncService {
     _catalogSubscription?.cancel();
     _complianceSubscription?.cancel();
     _retainerSubscription?.cancel();
+    _customerSubscription = null;
+    _invoiceSubscription = null;
+    _paymentSubscription = null;
+    _expenseSubscription = null;
+    _catalogSubscription = null;
+    _complianceSubscription = null;
+    _retainerSubscription = null;
     _isInitialized = false;
     _initializedUid = null;
+    if (stateNotifier.value == SyncState.syncing) {
+      stateNotifier.value = SyncState.idle;
+    }
+    if (progressNotifier.value.isActive) {
+      progressNotifier.value = const SyncProgress.idle();
+    }
+  }
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>> _listenCollection(
+    String collection,
+    Future<void> Function(Map<String, dynamic>) applyFn,
+    String label,
+  ) {
+    return _firestore.collection(collection).snapshots().listen((snapshot) async {
+      if (snapshot.docChanges.isEmpty) return;
+      bool hadApplied = false;
+      for (final change in snapshot.docChanges) {
+        try {
+          if (change.type == DocumentChangeType.added ||
+              change.type == DocumentChangeType.modified) {
+            final data = change.doc.data();
+            if (data != null) {
+              final map = Map<String, dynamic>.from(data);
+              map['sync_id'] = change.doc.id;
+              await applyFn(map);
+              hadApplied = true;
+            }
+          } else if (change.type == DocumentChangeType.removed) {
+            await applyFn({
+              'sync_id': change.doc.id,
+              'deleted_at': DateTime.now().toUtc().toIso8601String(),
+            });
+            hadApplied = true;
+          }
+        } catch (err) {
+          debugPrint('$label change apply error (${change.doc.id}): $err');
+        }
+      }
+      if (hadApplied) {
+        syncEventNotifier.value++;
+      }
+    }, onError: (error) {
+      debugPrint('$label realtime sync listener error: $error');
+    });
   }
 
   void _setupRealtimeListeners() {
@@ -174,215 +254,41 @@ class FirestoreSyncService {
     _complianceSubscription?.cancel();
     _retainerSubscription?.cancel();
 
-    // Listen to customers collection
-    _customerSubscription = _firestore
-        .collection('pstc_customers')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemoteCustomer(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemoteCustomer({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Customer change apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Customers realtime sync listener error: $error');
-    });
-
-    // Listen to invoices collection
-    _invoiceSubscription = _firestore
-        .collection('pstc_invoices')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemoteInvoice(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemoteInvoice({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Invoice change apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Invoices realtime sync listener error: $error');
-    });
-
-    // Listen to payments collection
-    _paymentSubscription = _firestore
-        .collection('pstc_payments')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemotePayment(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemotePayment({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Payment change apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Payments realtime sync listener error: $error');
-    });
-
-    // Listen to expenses collection
-    _expenseSubscription = _firestore
-        .collection('pstc_expenses')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemoteExpense(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemoteExpense({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Expense change apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Expenses realtime sync listener error: $error');
-    });
-
-    // Listen to catalog_items collection
-    _catalogSubscription = _firestore
-        .collection('pstc_catalog_items')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemoteCatalogItem(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemoteCatalogItem({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Catalog item change apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Catalog items realtime sync listener error: $error');
-    });
-
-    // Listen to compliance_filings collection
-    _complianceSubscription = _firestore
-        .collection('pstc_compliance_filings')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemoteComplianceFiling(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemoteComplianceFiling({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Compliance filing apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Compliance filings realtime sync listener error: $error');
-    });
-
-    // Listen to recurring_retainers collection
-    _retainerSubscription = _firestore
-        .collection('pstc_recurring_retainers')
-        .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        try {
-          if (change.type == DocumentChangeType.added ||
-              change.type == DocumentChangeType.modified) {
-            final data = change.doc.data();
-            if (data != null) {
-              final map = Map<String, dynamic>.from(data);
-              map['sync_id'] = change.doc.id;
-              await _database.applyRemoteRecurringRetainer(map);
-            }
-          } else if (change.type == DocumentChangeType.removed) {
-            await _database.applyRemoteRecurringRetainer({
-              'sync_id': change.doc.id,
-              'deleted_at': DateTime.now().toIso8601String(),
-            });
-          }
-        } catch (err) {
-          debugPrint('Retainer apply error (${change.doc.id}): $err');
-        }
-      }
-      syncEventNotifier.value++;
-    }, onError: (error) {
-      debugPrint('Recurring retainers realtime sync listener error: $error');
-    });
+    _customerSubscription = _listenCollection(
+      'pstc_customers',
+      _database.applyRemoteCustomer,
+      'Customer',
+    );
+    _invoiceSubscription = _listenCollection(
+      'pstc_invoices',
+      _database.applyRemoteInvoice,
+      'Invoice',
+    );
+    _paymentSubscription = _listenCollection(
+      'pstc_payments',
+      _database.applyRemotePayment,
+      'Payment',
+    );
+    _expenseSubscription = _listenCollection(
+      'pstc_expenses',
+      _database.applyRemoteExpense,
+      'Expense',
+    );
+    _catalogSubscription = _listenCollection(
+      'pstc_catalog_items',
+      _database.applyRemoteCatalogItem,
+      'Catalog item',
+    );
+    _complianceSubscription = _listenCollection(
+      'pstc_compliance_filings',
+      _database.applyRemoteComplianceFiling,
+      'Compliance filing',
+    );
+    _retainerSubscription = _listenCollection(
+      'pstc_recurring_retainers',
+      _database.applyRemoteRecurringRetainer,
+      'Recurring retainer',
+    );
   }
 
   /// Fire-and-forget background sync. Call after creating/editing records.
@@ -398,9 +304,11 @@ class FirestoreSyncService {
 
   /// Force-resets sync state if stuck or interrupted
   void resetSyncState() {
+    _syncEpoch++;
     _isSyncing = false;
     stateNotifier.value = SyncState.idle;
     lastErrorNotifier.value = null;
+    progressNotifier.value = const SyncProgress.idle();
   }
 
   /// Complete 2-way sync: push pending local changes, then pull remote changes.
@@ -418,6 +326,7 @@ class FirestoreSyncService {
       syncEventNotifier.value++;
       return;
     }
+    final myEpoch = ++_syncEpoch;
     _isSyncing = true;
     stateNotifier.value = SyncState.syncing;
     lastErrorNotifier.value = null;
@@ -428,7 +337,8 @@ class FirestoreSyncService {
     _appendActivityLog('Started two-way Cloud Sync');
 
     try {
-      await _runSyncCycle().timeout(overallTimeout);
+      await _runSyncCycle(myEpoch).timeout(overallTimeout);
+      if (myEpoch != _syncEpoch) return;
       stateNotifier.value = SyncState.success;
       lastSyncTimeNotifier.value = DateTime.now();
       final current = progressNotifier.value;
@@ -441,6 +351,8 @@ class FirestoreSyncService {
       );
       syncEventNotifier.value++;
     } catch (e) {
+      if (myEpoch != _syncEpoch) return;
+      _syncEpoch++; // Cancel any leftover background steps cleanly after timeout.
       debugPrint('SyncAll finished with notice or timeout: $e');
       lastErrorNotifier.value = e.toString();
       stateNotifier.value = SyncState.error;
@@ -451,12 +363,15 @@ class FirestoreSyncService {
       _appendActivityLog('Sync issue: $e');
       syncEventNotifier.value++;
     } finally {
-      _isSyncing = false;
-      if (stateNotifier.value == SyncState.syncing) {
-        stateNotifier.value = SyncState.idle;
-      }
-      if (progressNotifier.value.isActive) {
-        progressNotifier.value = progressNotifier.value.copyWith(isActive: false);
+      if (myEpoch == _syncEpoch) {
+        _isSyncing = false;
+        if (stateNotifier.value == SyncState.syncing) {
+          stateNotifier.value = SyncState.idle;
+        }
+        if (progressNotifier.value.isActive) {
+          progressNotifier.value =
+              progressNotifier.value.copyWith(isActive: false);
+        }
       }
     }
   }
@@ -479,8 +394,10 @@ class FirestoreSyncService {
     return resetCount;
   }
 
-  Future<void> _runSyncCycle() async {
+  Future<void> _runSyncCycle(int epoch) async {
+    if (epoch != _syncEpoch) return;
     await _database.queueAllLocalRecordsForSync();
+    if (epoch != _syncEpoch) return;
     int totalCompleted = 0;
     int custUp = 0;
     int invUp = 0;
@@ -499,10 +416,13 @@ class FirestoreSyncService {
     String? uploadFailureMsg;
 
     for (int round = 0; round < 10; round++) {
+      if (epoch != _syncEpoch) return;
       final remaining = await _database.getPendingSyncQueue(limit: 1);
       if (remaining.isEmpty) break;
       final pushed = await syncPendingQueue(
+        expectedEpoch: epoch,
         onProgress: (entityType, label) {
+          if (epoch != _syncEpoch) return;
           totalCompleted++;
           if (entityType == 'customers') custUp++;
           if (entityType == 'invoices') invUp++;
@@ -527,14 +447,15 @@ class FirestoreSyncService {
       if (pushed == 0) break;
     }
 
+    if (epoch != _syncEpoch) return;
     progressNotifier.value = progressNotifier.value.copyWith(
       phase: 'Pulling Cloud Updates',
       currentEntity: 'Firestore collections',
       isActive: true,
     );
-    await pullFromCloud();
+    await pullFromCloud(expectedEpoch: epoch);
 
-    if (uploadFailures > 0) {
+    if (epoch == _syncEpoch && uploadFailures > 0) {
       throw StateError(
         'Upload incomplete ($uploadFailures item(s) failed): ${uploadFailureMsg ?? 'Check Cloud permissions and network'}',
       );
@@ -546,19 +467,36 @@ class FirestoreSyncService {
     int batchLimit = 300,
     Duration itemTimeout = const Duration(seconds: 15),
     void Function(String entityType, String label)? onProgress,
+    int? expectedEpoch,
   }) async {
     if (!isFirebaseReady || _auth.currentUser == null) return 0;
+    if (expectedEpoch != null && expectedEpoch != _syncEpoch) return 0;
     if (_inFlightQueueSync != null) {
       return await _inFlightQueueSync!;
     }
+    final startedStandalone = expectedEpoch == null && !_isSyncing;
+    final epochAtStart = expectedEpoch ?? _syncEpoch;
     final future = _executeSyncPendingQueue(
       batchLimit: batchLimit,
       itemTimeout: itemTimeout,
       onProgress: onProgress,
+      expectedEpoch: expectedEpoch,
     );
     _inFlightQueueSync = future;
     try {
-      return await future;
+      final count = await future;
+      if (startedStandalone &&
+          !_isSyncing &&
+          epochAtStart == _syncEpoch &&
+          stateNotifier.value != SyncState.error &&
+          _lastBatchFailureCount == 0 &&
+          count > 0) {
+        lastErrorNotifier.value = null;
+        lastSyncTimeNotifier.value = DateTime.now();
+        stateNotifier.value = SyncState.success;
+        syncEventNotifier.value++;
+      }
+      return count;
     } finally {
       if (identical(_inFlightQueueSync, future)) {
         _inFlightQueueSync = null;
@@ -566,15 +504,26 @@ class FirestoreSyncService {
     }
   }
 
+  bool _isTransientNetworkError(Object err) {
+    if (err is TimeoutException) return true;
+    final msg = err.toString().toLowerCase();
+    return msg.contains('unavailable') ||
+        msg.contains('network') ||
+        msg.contains('deadline-exceeded') ||
+        msg.contains('timed out');
+  }
+
   Future<int> _executeSyncPendingQueue({
     int batchLimit = 300,
     Duration itemTimeout = const Duration(seconds: 15),
     void Function(String entityType, String label)? onProgress,
+    int? expectedEpoch,
   }) async {
     _lastBatchFailureCount = 0;
     _lastBatchFailureError = null;
     final user = _auth.currentUser;
     if (user == null) return 0;
+    if (expectedEpoch != null && expectedEpoch != _syncEpoch) return 0;
 
     final queue = await _database.getPendingSyncQueue(limit: batchLimit);
     if (queue.isEmpty) return 0;
@@ -583,6 +532,7 @@ class FirestoreSyncService {
     int syncedCount = 0;
 
     for (final queueItem in queue) {
+      if (expectedEpoch != null && expectedEpoch != _syncEpoch) break;
       final queueId = (queueItem['id'] as num).toInt();
       final entityType = queueItem['entity_type']?.toString() ?? '';
       final operation = queueItem['operation']?.toString() ?? '';
@@ -625,17 +575,21 @@ class FirestoreSyncService {
         if (operation == 'delete') {
           await docRef.set({
             'sync_id': syncId,
-            'deleted_at': DateTime.now().toIso8601String(),
+            'deleted_at': DateTime.now().toUtc().toIso8601String(),
             'updated_by': updatedBy,
             'version': recordVersion,
           }, SetOptions(merge: true)).timeout(itemTimeout);
           label = 'Deleted $entityType #$localId';
         } else {
           final data = Map<String, dynamic>.from(payload?['data'] as Map? ?? {});
+          final existingUpdated = data['updated_at']?.toString().trim() ?? '';
+          final parsedExisting = DateTime.tryParse(existingUpdated)?.toUtc();
+          final uploadUpdatedAt = parsedExisting?.toIso8601String() ??
+              DateTime.now().toUtc().toIso8601String();
           data['sync_id'] = syncId;
           data['version'] = recordVersion;
           data['updated_by'] = updatedBy;
-          data['updated_at'] = DateTime.now().toIso8601String();
+          data['updated_at'] = uploadUpdatedAt;
           data['deleted_at'] = null;
 
           if (entityType == 'customers') {
@@ -676,39 +630,53 @@ class FirestoreSyncService {
         _lastBatchFailureCount++;
         _lastBatchFailureError ??= err.toString();
         debugPrint('Error syncing queue item $queueId ($entityType $syncId): $err');
-        await _database.recordSyncFailure(
-          queueId: queueId,
-          message: err.toString(),
-        );
-        _appendActivityLog('Upload failed ($entityType #$localId): $err');
+        final isNetwork = _isTransientNetworkError(err);
+        if (!isNetwork) {
+          await _database.recordSyncFailure(
+            queueId: queueId,
+            message: err.toString(),
+          );
+        }
+        _appendActivityLog('Upload paused ($entityType #$localId): $err');
+        if (isNetwork) {
+          // Stop batch early when offline instead of poisoning remaining queue items.
+          break;
+        }
       }
     }
 
     return syncedCount;
   }
 
-  Future<QuerySnapshot<Map<String, dynamic>>> _fetchCollectionPreferServer(
+  Future<({QuerySnapshot<Map<String, dynamic>> snapshot, bool fromCache})>
+      _fetchCollectionPreferServer(
     String collection,
     Duration timeout,
   ) async {
     try {
-      return await _firestore
+      final snap = await _firestore
           .collection(collection)
           .get(const GetOptions(source: Source.server))
           .timeout(timeout);
+      return (snapshot: snap, fromCache: false);
     } catch (serverErr) {
       debugPrint('Server fetch notice for $collection ($serverErr); trying cache...');
-      return await _firestore
+      final cached = await _firestore
           .collection(collection)
           .get(const GetOptions(source: Source.serverAndCache))
           .timeout(timeout);
+      return (snapshot: cached, fromCache: true);
     }
   }
 
   /// Pull all documents from Firestore collections into local SQLite with safe per-collection timeouts.
-  Future<void> pullFromCloud({Duration timeout = const Duration(seconds: 20)}) async {
+  Future<void> pullFromCloud({
+    Duration timeout = const Duration(seconds: 20),
+    int? expectedEpoch,
+  }) async {
     if (!isFirebaseReady) return;
     final pullErrors = <String, String>{};
+    int serverReachableCount = 0;
     final cloudCounts = <String, int>{
       'customers': 0,
       'invoices': 0,
@@ -719,135 +687,83 @@ class FirestoreSyncService {
       'recurring_retainers': 0,
     };
 
-    // 1. Pull Customers
-    try {
-      final custSnapshot =
-          await _fetchCollectionPreferServer('pstc_customers', timeout);
-      cloudCounts['customers'] = custSnapshot.docs.length;
-      for (final doc in custSnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemoteCustomer(data);
-        } catch (docErr) {
-          debugPrint('Pull customer doc error (${doc.id}): $docErr');
+    Future<void> pullEntityCollection(
+      String key,
+      String collection,
+      Future<void> Function(Map<String, dynamic>) applyFn,
+      String errLabel,
+    ) async {
+      if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
+      try {
+        final res = await _fetchCollectionPreferServer(collection, timeout);
+        if (!res.fromCache) serverReachableCount++;
+        final snap = res.snapshot;
+        int activeCount = 0;
+        for (final doc in snap.docs) {
+          if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
+          try {
+            final data = Map<String, dynamic>.from(doc.data());
+            data['sync_id'] = doc.id;
+            if (data['deleted_at'] == null ||
+                data['deleted_at'].toString().isEmpty) {
+              activeCount++;
+            }
+            await applyFn(data);
+          } catch (docErr) {
+            debugPrint('Pull $errLabel doc error (${doc.id}): $docErr');
+          }
         }
+        cloudCounts[key] = activeCount;
+      } catch (e) {
+        debugPrint('Pull $key notice/timeout: $e');
+        pullErrors[key] = e.toString();
       }
-    } catch (e) {
-      debugPrint('Pull customers notice/timeout: $e');
-      pullErrors['customers'] = e.toString();
     }
 
-    // 2. Pull Invoices
-    try {
-      final invSnapshot =
-          await _fetchCollectionPreferServer('pstc_invoices', timeout);
-      cloudCounts['invoices'] = invSnapshot.docs.length;
-      for (final doc in invSnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemoteInvoice(data);
-        } catch (docErr) {
-          debugPrint('Pull invoice doc error (${doc.id}): $docErr');
-        }
-      }
-    } catch (e) {
-      debugPrint('Pull invoices notice/timeout: $e');
-      pullErrors['invoices'] = e.toString();
-    }
+    await pullEntityCollection(
+      'customers',
+      'pstc_customers',
+      _database.applyRemoteCustomer,
+      'customer',
+    );
+    await pullEntityCollection(
+      'invoices',
+      'pstc_invoices',
+      _database.applyRemoteInvoice,
+      'invoice',
+    );
+    await pullEntityCollection(
+      'payments',
+      'pstc_payments',
+      _database.applyRemotePayment,
+      'payment',
+    );
+    await pullEntityCollection(
+      'expenses',
+      'pstc_expenses',
+      _database.applyRemoteExpense,
+      'expense',
+    );
+    await pullEntityCollection(
+      'catalog_items',
+      'pstc_catalog_items',
+      _database.applyRemoteCatalogItem,
+      'catalog',
+    );
+    await pullEntityCollection(
+      'compliance_filings',
+      'pstc_compliance_filings',
+      _database.applyRemoteComplianceFiling,
+      'compliance',
+    );
+    await pullEntityCollection(
+      'recurring_retainers',
+      'pstc_recurring_retainers',
+      _database.applyRemoteRecurringRetainer,
+      'retainer',
+    );
 
-    // 3. Pull Payments
-    try {
-      final paySnapshot =
-          await _fetchCollectionPreferServer('pstc_payments', timeout);
-      cloudCounts['payments'] = paySnapshot.docs.length;
-      for (final doc in paySnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemotePayment(data);
-        } catch (docErr) {
-          debugPrint('Pull payment doc error (${doc.id}): $docErr');
-        }
-      }
-    } catch (e) {
-      debugPrint('Pull payments notice/timeout: $e');
-      pullErrors['payments'] = e.toString();
-    }
-
-    // 3.5 Pull Expenses & Catalog Items
-    try {
-      final expSnapshot =
-          await _fetchCollectionPreferServer('pstc_expenses', timeout);
-      cloudCounts['expenses'] = expSnapshot.docs.length;
-      for (final doc in expSnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemoteExpense(data);
-        } catch (docErr) {
-          debugPrint('Pull expense doc error (${doc.id}): $docErr');
-        }
-      }
-    } catch (e) {
-      debugPrint('Pull expenses notice/timeout: $e');
-      pullErrors['expenses'] = e.toString();
-    }
-
-    try {
-      final catSnapshot =
-          await _fetchCollectionPreferServer('pstc_catalog_items', timeout);
-      cloudCounts['catalog_items'] = catSnapshot.docs.length;
-      for (final doc in catSnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemoteCatalogItem(data);
-        } catch (docErr) {
-          debugPrint('Pull catalog doc error (${doc.id}): $docErr');
-        }
-      }
-    } catch (e) {
-      debugPrint('Pull catalog notice/timeout: $e');
-      pullErrors['catalog_items'] = e.toString();
-    }
-
-    try {
-      final compSnapshot =
-          await _fetchCollectionPreferServer('pstc_compliance_filings', timeout);
-      cloudCounts['compliance_filings'] = compSnapshot.docs.length;
-      for (final doc in compSnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemoteComplianceFiling(data);
-        } catch (docErr) {
-          debugPrint('Pull compliance doc error (${doc.id}): $docErr');
-        }
-      }
-    } catch (e) {
-      debugPrint('Pull compliance notice/timeout: $e');
-      pullErrors['compliance_filings'] = e.toString();
-    }
-
-    try {
-      final retSnapshot =
-          await _fetchCollectionPreferServer('pstc_recurring_retainers', timeout);
-      cloudCounts['recurring_retainers'] = retSnapshot.docs.length;
-      for (final doc in retSnapshot.docs) {
-        try {
-          final data = Map<String, dynamic>.from(doc.data());
-          data['sync_id'] = doc.id;
-          await _database.applyRemoteRecurringRetainer(data);
-        } catch (docErr) {
-          debugPrint('Pull retainer doc error (${doc.id}): $docErr');
-        }
-      }
-    } catch (e) {
-      debugPrint('Pull retainers notice/timeout: $e');
-      pullErrors['recurring_retainers'] = e.toString();
-    }
+    if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
 
     lastCloudCountsNotifier.value = cloudCounts;
     lastPullErrorsNotifier.value = pullErrors;
@@ -855,7 +771,14 @@ class FirestoreSyncService {
       'Pulled from Cloud — C:${cloudCounts['customers']} I:${cloudCounts['invoices']} P:${cloudCounts['payments']} E:${cloudCounts['expenses'] ?? 0} Cat:${cloudCounts['catalog_items'] ?? 0}',
     );
 
+    if (serverReachableCount == 0 && pullErrors.isEmpty) {
+      pullErrors['network'] =
+          'Offline / server unreachable (loaded local Firestore cache only)';
+      lastPullErrorsNotifier.value = pullErrors;
+    }
+
     // 4. Push local unsynced business profile / bank details if dirty, then pull Company Profile & Bank Details
+    if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final isProfileDirty = prefs.getBool('business_profile_dirty') ?? false;
@@ -864,124 +787,144 @@ class FirestoreSyncService {
       if ((isProfileDirty || isBankDirty) && currentUser != null) {
         final updatedBy =
             currentUser.email ?? currentUser.phoneNumber ?? currentUser.uid;
-        final nowIso = DateTime.now().toIso8601String();
+        final nowIso = DateTime.now().toUtc().toIso8601String();
         if (isProfileDirty) {
-          await _firestore
-              .collection('pstc_company_profile')
-              .doc('business_profile')
-              .set({
-            'business_name': prefs.getString('business_name') ?? '',
-            'owner_name': prefs.getString('owner_name') ?? '',
-            'business_mobile': prefs.getString('business_mobile') ?? '',
-            'business_whatsapp': prefs.getString('business_whatsapp') ?? '',
-            'business_email': prefs.getString('business_email') ?? '',
-            'business_address': prefs.getString('business_address') ?? '',
-            'business_gstin': prefs.getString('business_gstin') ?? '',
-            'business_pan': prefs.getString('business_pan') ?? '',
-            'invoice_prefix': prefs.getString('invoice_prefix') ?? 'PSTC-INV',
-            'updated_at': nowIso,
-            'updated_by': updatedBy,
-          }, SetOptions(merge: true)).timeout(timeout);
-          await prefs.setBool('business_profile_dirty', false);
+          try {
+            await _firestore
+                .collection('pstc_company_profile')
+                .doc('business_profile')
+                .set({
+              'business_name': prefs.getString('business_name') ?? '',
+              'owner_name': prefs.getString('owner_name') ?? '',
+              'business_mobile': prefs.getString('business_mobile') ?? '',
+              'business_whatsapp': prefs.getString('business_whatsapp') ?? '',
+              'business_email': prefs.getString('business_email') ?? '',
+              'business_address': prefs.getString('business_address') ?? '',
+              'business_gstin': prefs.getString('business_gstin') ?? '',
+              'business_pan': prefs.getString('business_pan') ?? '',
+              'business_website': prefs.getString('business_website') ?? '',
+              'invoice_prefix': prefs.getString('invoice_prefix') ?? 'PSTC-INV',
+              'updated_at': nowIso,
+              'updated_by': updatedBy,
+            }, SetOptions(merge: true)).timeout(timeout);
+            await prefs.setBool('business_profile_dirty', false);
+          } catch (e) {
+            debugPrint('Push dirty business profile notice: $e');
+          }
         }
 
         if (isBankDirty) {
-          final bankPayload = <String, dynamic>{
-            'bank_name': prefs.getString('bank_name') ?? '',
-            'bank_account_number': prefs.getString('bank_account_number') ?? '',
-            'bank_ifsc': prefs.getString('bank_ifsc') ?? '',
-            'bank_branch': prefs.getString('bank_branch') ?? '',
-            'updated_at': nowIso,
-            'updated_by': updatedBy,
-          };
-          if (prefs.containsKey('bank_account_holder')) {
-            bankPayload['bank_account_holder'] =
-                prefs.getString('bank_account_holder') ?? '';
+          try {
+            final bankPayload = <String, dynamic>{
+              'bank_name': prefs.getString('bank_name') ?? '',
+              'bank_account_holder':
+                  prefs.getString('bank_account_holder') ?? '',
+              'bank_account_number':
+                  prefs.getString('bank_account_number') ?? '',
+              'bank_ifsc': prefs.getString('bank_ifsc') ?? '',
+              'bank_branch': prefs.getString('bank_branch') ?? '',
+              'bank_upi': prefs.getString('bank_upi') ?? '',
+              'updated_at': nowIso,
+              'updated_by': updatedBy,
+            };
+            await _firestore
+                .collection('pstc_company_profile')
+                .doc('bank_details')
+                .set(bankPayload, SetOptions(merge: true))
+                .timeout(timeout);
+            await prefs.setBool('bank_details_dirty', false);
+          } catch (e) {
+            debugPrint('Push dirty bank details notice: $e');
           }
-          if (prefs.containsKey('bank_upi')) {
-            bankPayload['bank_upi'] = prefs.getString('bank_upi') ?? '';
-          }
-          await _firestore
-              .collection('pstc_company_profile')
-              .doc('bank_details')
-              .set(bankPayload, SetOptions(merge: true))
-              .timeout(timeout);
-          await prefs.setBool('bank_details_dirty', false);
         }
       }
     } catch (e) {
-      debugPrint('Push dirty business profile notice: $e');
+      debugPrint('Push dirty profile prefs notice: $e');
     }
 
+    if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
     try {
-      final doc = await _firestore
-          .collection('pstc_company_profile')
-          .doc('bank_details')
-          .get(const GetOptions(source: Source.serverAndCache))
-          .timeout(timeout);
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
-        final prefs = await SharedPreferences.getInstance();
-        if (data['bank_name'] != null) {
-          await prefs.setString('bank_name', data['bank_name'].toString());
-        }
-        if (data['bank_account_holder'] != null) {
-          await prefs.setString('bank_account_holder', data['bank_account_holder'].toString());
-        }
-        if (data['bank_account_number'] != null) {
-          final acc = data['bank_account_number'].toString();
-          await prefs.setString('bank_account_number', acc);
-          await prefs.setString('account_number', acc);
-        }
-        if (data['bank_ifsc'] != null) {
-          final ifsc = data['bank_ifsc'].toString();
-          await prefs.setString('bank_ifsc', ifsc);
-          await prefs.setString('ifsc_code', ifsc);
-        }
-        if (data['bank_branch'] != null) {
-          final branch = data['bank_branch'].toString();
-          await prefs.setString('bank_branch', branch);
-          await prefs.setString('branch', branch);
-        }
-        if (data['bank_upi'] != null) {
-          final upi = data['bank_upi'].toString();
-          await prefs.setString('bank_upi', upi);
-          await prefs.setString('upi_id', upi);
+      final prefs = await SharedPreferences.getInstance();
+      final stillBankDirty = prefs.getBool('bank_details_dirty') ?? false;
+      if (!stillBankDirty) {
+        final doc = await _firestore
+            .collection('pstc_company_profile')
+            .doc('bank_details')
+            .get(const GetOptions(source: Source.serverAndCache))
+            .timeout(timeout);
+        if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
+        if (doc.exists && doc.data() != null &&
+            !(prefs.getBool('bank_details_dirty') ?? false)) {
+          final data = doc.data()!;
+          if (data['bank_name'] != null) {
+            await prefs.setString('bank_name', data['bank_name'].toString());
+          }
+          if (data['bank_account_holder'] != null) {
+            await prefs.setString(
+                'bank_account_holder', data['bank_account_holder'].toString());
+          }
+          if (data['bank_account_number'] != null) {
+            final acc = data['bank_account_number'].toString();
+            await prefs.setString('bank_account_number', acc);
+            await prefs.setString('account_number', acc);
+          }
+          if (data['bank_ifsc'] != null) {
+            final ifsc = data['bank_ifsc'].toString();
+            await prefs.setString('bank_ifsc', ifsc);
+            await prefs.setString('ifsc_code', ifsc);
+          }
+          if (data['bank_branch'] != null) {
+            final branch = data['bank_branch'].toString();
+            await prefs.setString('bank_branch', branch);
+            await prefs.setString('branch', branch);
+          }
+          if (data['bank_upi'] != null) {
+            final upi = data['bank_upi'].toString();
+            await prefs.setString('bank_upi', upi);
+            await prefs.setString('upi_id', upi);
+          }
         }
       }
     } catch (e) {
       debugPrint('Pull company bank profile notice/timeout: $e');
     }
 
+    if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
     try {
-      final profileDoc = await _firestore
-          .collection('pstc_company_profile')
-          .doc('business_profile')
-          .get(const GetOptions(source: Source.serverAndCache))
-          .timeout(timeout);
-      if (profileDoc.exists && profileDoc.data() != null) {
-        final data = profileDoc.data()!;
-        final prefs = await SharedPreferences.getInstance();
-        for (final key in const [
-          'business_name',
-          'owner_name',
-          'business_mobile',
-          'business_whatsapp',
-          'business_email',
-          'business_address',
-          'business_gstin',
-          'business_pan',
-          'invoice_prefix',
-        ]) {
-          if (data[key] != null) {
-            await prefs.setString(key, data[key].toString());
+      final prefs = await SharedPreferences.getInstance();
+      final stillProfileDirty = prefs.getBool('business_profile_dirty') ?? false;
+      if (!stillProfileDirty) {
+        final profileDoc = await _firestore
+            .collection('pstc_company_profile')
+            .doc('business_profile')
+            .get(const GetOptions(source: Source.serverAndCache))
+            .timeout(timeout);
+        if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
+        if (profileDoc.exists && profileDoc.data() != null &&
+            !(prefs.getBool('business_profile_dirty') ?? false)) {
+          final data = profileDoc.data()!;
+          for (final key in const [
+            'business_name',
+            'owner_name',
+            'business_mobile',
+            'business_whatsapp',
+            'business_email',
+            'business_address',
+            'business_gstin',
+            'business_pan',
+            'business_website',
+            'invoice_prefix',
+          ]) {
+            if (data[key] != null) {
+              await prefs.setString(key, data[key].toString());
+            }
           }
-        }
-        if (data['business_mobile'] != null) {
-          await prefs.setString(
-            'business_phone',
-            data['business_mobile'].toString(),
-          );
+          if (data['business_mobile'] != null) {
+            await prefs.setString(
+              'business_phone',
+              data['business_mobile'].toString(),
+            );
+          }
         }
       }
     } catch (e) {
@@ -1018,13 +961,9 @@ class FirestoreSyncService {
   }
 
   void dispose() {
-    _customerSubscription?.cancel();
-    _invoiceSubscription?.cancel();
-    _paymentSubscription?.cancel();
-    _expenseSubscription?.cancel();
-    _catalogSubscription?.cancel();
-    _complianceSubscription?.cancel();
-    _retainerSubscription?.cancel();
+    _authSubscription?.cancel();
+    _authSubscription = null;
+    cancelListeners();
   }
 }
 

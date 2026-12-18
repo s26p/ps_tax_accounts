@@ -48,13 +48,25 @@ Future<void> main() async {
   runApp(PSTaxAccountsApp(isFirebaseReady: isFirebaseReady));
 }
 
-class PSTaxAccountsApp extends StatelessWidget {
+class PSTaxAccountsApp extends StatefulWidget {
   const PSTaxAccountsApp({
     super.key,
     this.isFirebaseReady = true,
   });
 
   final bool isFirebaseReady;
+
+  @override
+  State<PSTaxAccountsApp> createState() => _PSTaxAccountsAppState();
+}
+
+class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  late Future<bool> _localLoginFuture = _isLocallyLoggedIn();
+  late Future<bool> _offlineLoginFuture = _isLocallyOfflineLoggedIn();
+  String? _lastInitializedUid;
+  bool _hadFirebaseUser = false;
+  bool _isContinuingOffline = false;
 
   Future<bool> _isLocallyLoggedIn() async {
     try {
@@ -65,31 +77,68 @@ class PSTaxAccountsApp extends StatelessWidget {
     }
   }
 
+  Future<bool> _isLocallyOfflineLoggedIn() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (prefs.getBool('is_logged_in') ?? false) &&
+          (prefs.getBool('is_offline_mode') ?? false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleSessionState(bool active, {String? firebaseUid}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (firebaseUid != null && firebaseUid != _lastInitializedUid) {
+        _lastInitializedUid = firebaseUid;
+        try {
+          FirestoreSyncService.instance.initialize();
+        } catch (e) {
+          debugPrint('FirestoreSyncService init failed: $e');
+        }
+      }
+      AppLockGate.setSessionActive(active);
+    });
+  }
+
+  Widget _loadingScaffold() {
+    return const Scaffold(
+      backgroundColor: Color(0xFFF8FAFC),
+      body: Center(
+        child: CircularProgressIndicator(
+          color: Color(0xFF0F172A),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'PS Tax Consultancy',
       theme: AppTheme.lightTheme(),
-      home: !isFirebaseReady
+      builder: (context, child) {
+        return AppLockGate(
+          navigatorKey: _navigatorKey,
+          requireSessionCheck: true,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: !widget.isFirebaseReady
           ? FutureBuilder<bool>(
-              future: _isLocallyLoggedIn(),
+              future: _localLoginFuture,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Scaffold(
-                    backgroundColor: Color(0xFFF8FAFC),
-                    body: Center(
-                      child: CircularProgressIndicator(
-                        color: Color(0xFF0F172A),
-                      ),
-                    ),
-                  );
+                  return _loadingScaffold();
                 }
                 if (snapshot.data == true) {
-                  return const AppLockGate(
-                    child: MainShellScreen(),
-                  );
+                  _scheduleSessionState(true);
+                  return const MainShellScreen();
                 }
+                _scheduleSessionState(false);
                 return const LoginScreen(isFirebaseAvailable: false);
               },
             )
@@ -97,81 +146,128 @@ class PSTaxAccountsApp extends StatelessWidget {
               stream: FirebaseAuth.instance.authStateChanges(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Scaffold(
-                    backgroundColor: Color(0xFFF8FAFC),
-                    body: Center(
-                      child: CircularProgressIndicator(
-                        color: Color(0xFF0F172A),
-                      ),
-                    ),
-                  );
+                  return _loadingScaffold();
                 }
 
                 if (snapshot.hasError) {
-                  return Scaffold(
-                    backgroundColor: const Color(0xFFF8FAFC),
-                    body: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(28.0),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 80,
-                              height: 80,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0F172A).withValues(alpha: 0.08),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.cloud_off_rounded,
-                                size: 40,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                            const Text(
-                              'Cloud Connection Notice',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'Unable to verify online cloud status. You can continue to your local accounts.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 13, color: Colors.black54),
-                            ),
-                            const SizedBox(height: 24),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                onPressed: () async {
-                                  final prefs = await SharedPreferences.getInstance();
-                                  await prefs.setBool('is_offline_mode', true);
-                                  await prefs.setBool('is_logged_in', true);
-                                  if (!context.mounted) return;
-                                  Navigator.pushReplacement(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => const AppLockGate(
-                                        child: MainShellScreen(),
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.storage_rounded),
-                                label: const Text('CONTINUE OFFLINE'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0F172A),
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  return ValueListenableBuilder<String>(
+                    valueListenable: AppStrings.locale,
+                    builder: (context, _, _) => Scaffold(
+                      backgroundColor: const Color(0xFFF8FAFC),
+                      body: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(28.0),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 80,
+                                height: 80,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F172A)
+                                      .withValues(alpha: 0.08),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.cloud_off_rounded,
+                                  size: 40,
+                                  color: Color(0xFF0F172A),
                                 ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 20),
+                              Text(
+                                AppStrings.t(
+                                  'Cloud Connection Notice',
+                                  'மேகக்கணி இணைப்பு தகவல்',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                AppStrings.t(
+                                  'Unable to verify online cloud status. You can continue to your local accounts.',
+                                  'இணைய நிலையைச் சரிபார்க்க முடியவில்லை. உங்கள் உள்ளூர் கணக்குகளில் தொடரலாம்.',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontSize: 13, color: Colors.black54),
+                              ),
+                              const SizedBox(height: 24),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: _isContinuingOffline
+                                      ? null
+                                      : () async {
+                                          setState(() =>
+                                              _isContinuingOffline = true);
+                                          try {
+                                            final prefs = await SharedPreferences
+                                                .getInstance();
+                                            await prefs.setBool(
+                                                'is_offline_mode', true);
+                                            await prefs.setBool(
+                                                'is_logged_in', true);
+                                            AppLockGate.setSessionActive(
+                                              true,
+                                              skipImmediateLock: true,
+                                            );
+                                            if (!context.mounted) return;
+                                            Navigator.pushReplacement(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    const MainShellScreen(),
+                                              ),
+                                            );
+                                          } catch (e) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Unable to open offline mode: $e',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          } finally {
+                                            if (mounted) {
+                                              setState(() =>
+                                                  _isContinuingOffline = false);
+                                            }
+                                          }
+                                        },
+                                  icon: _isContinuingOffline
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Icon(Icons.storage_rounded),
+                                  label: Text(
+                                    AppStrings.t(
+                                      'CONTINUE OFFLINE',
+                                      'ஆஃப்லைனில் தொடரவும்',
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F172A),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 14),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -179,17 +275,35 @@ class PSTaxAccountsApp extends StatelessWidget {
                 }
 
                 if (snapshot.hasData && snapshot.data != null) {
-                  try {
-                    FirestoreSyncService.instance.initialize();
-                  } catch (e) {
-                    debugPrint('FirestoreSyncService init failed: $e');
-                  }
-                  return const AppLockGate(
-                    child: MainShellScreen(),
+                  _hadFirebaseUser = true;
+                  _scheduleSessionState(
+                    true,
+                    firebaseUid: snapshot.data!.uid,
                   );
+                  return const MainShellScreen();
                 }
 
-                return const LoginScreen(isFirebaseAvailable: true);
+                if (_hadFirebaseUser) {
+                  _hadFirebaseUser = false;
+                  _lastInitializedUid = null;
+                  _localLoginFuture = _isLocallyLoggedIn();
+                  _offlineLoginFuture = _isLocallyOfflineLoggedIn();
+                }
+
+                return FutureBuilder<bool>(
+                  future: _offlineLoginFuture,
+                  builder: (context, offlineSnap) {
+                    if (offlineSnap.connectionState == ConnectionState.waiting) {
+                      return _loadingScaffold();
+                    }
+                    if (offlineSnap.data == true) {
+                      _scheduleSessionState(true);
+                      return const MainShellScreen();
+                    }
+                    _scheduleSessionState(false);
+                    return const LoginScreen(isFirebaseAvailable: true);
+                  },
+                );
               },
             ),
     );

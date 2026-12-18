@@ -289,9 +289,14 @@ class _PaymentManagementScreenState
     double totalPaidAll = 0.0;
     double totalPendingAll = 0.0;
     for (final s in accountSummaries.values) {
-      totalInvoicedAll += s['invoiced'] ?? 0.0;
+      final inv = s['invoiced'] ?? 0.0;
+      final cn = s['credit_notes'] ?? 0.0;
+      totalInvoicedAll += (inv - cn).clamp(0.0, double.infinity);
       totalPaidAll += s['paid'] ?? 0.0;
-      totalPendingAll += s['outstanding'] ?? 0.0;
+      final custOut = s['outstanding'] ?? 0.0;
+      if (custOut > 0) {
+        totalPendingAll += custOut;
+      }
     }
 
     return Container(
@@ -466,6 +471,7 @@ class _PaymentManagementScreenState
     final totalInvoiced = summary?['invoiced'] ?? 0.0;
     final totalPaid = summary?['paid'] ?? 0.0;
     final outstanding = summary?['outstanding'] ?? 0.0;
+    final netBalance = summary?['net_balance'] ?? outstanding;
 
     final color = statusColor(totalInvoiced, outstanding, totalPaid: totalPaid);
     final status = statusText(totalInvoiced, outstanding, totalPaid: totalPaid);
@@ -640,10 +646,12 @@ class _PaymentManagementScreenState
 
                     Expanded(
                       child: _amountBox(
-                        title: 'Pending',
-                        amount: outstanding,
+                        title: netBalance < -0.005 ? 'Advance' : 'Pending',
+                        amount: netBalance < -0.005
+                            ? netBalance.abs()
+                            : netBalance,
                         icon: Icons.pending,
-                        accentColor: outstanding > 0
+                        accentColor: netBalance > 0.005
                             ? AppColors.amber
                             : AppColors.emerald,
                       ),
@@ -666,7 +674,7 @@ class _PaymentManagementScreenState
                         customer,
                         totalInvoiced,
                         totalPaid,
-                        outstanding,
+                        netBalance,
                       );
                     },
 
@@ -860,8 +868,8 @@ class _PaymentManagementScreenState
                 ),
 
                 _summaryRow(
-                  'Outstanding',
-                  outstanding,
+                  outstanding < -0.005 ? 'Advance Credit' : 'Outstanding',
+                  outstanding < -0.005 ? outstanding.abs() : outstanding,
                 ),
 
                 const SizedBox(height: 15),

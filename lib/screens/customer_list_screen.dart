@@ -6,6 +6,7 @@ import '../database/database_helper.dart';
 import '../services/csv_export_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_lock_gate.dart';
 import '../widgets/bulk_reminder_sheet.dart';
 import '../widgets/executive_ui.dart';
 import 'add_customer_screen.dart';
@@ -314,9 +315,13 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     required String errorMessage,
   }) async {
     try {
-      if (await canLaunchUrl(uri) && await launchUrl(uri, mode: mode)) {
-        return;
-      }
+      final launched = await AppLockGate.runWithoutLock(() async {
+        if (await canLaunchUrl(uri)) {
+          return await launchUrl(uri, mode: mode);
+        }
+        return false;
+      });
+      if (launched) return;
     } catch (_) {}
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

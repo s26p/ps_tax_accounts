@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import '../services/tax_report_pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 
 class Gstr3bItcScreen extends StatefulWidget {
   const Gstr3bItcScreen({super.key});
@@ -30,6 +32,18 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
   void initState() {
     super.initState();
     _load();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -108,8 +122,16 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
               '-',
               TaxReportPdfService.formatRs(_d('inputItcCgst')),
               TaxReportPdfService.formatRs(_d('inputItcSgst')),
-              TaxReportPdfService.formatRs(0),
+              TaxReportPdfService.formatRs(_d('inputItcIgst')),
               '- ${TaxReportPdfService.formatRs(itc)}',
+            ],
+            [
+              'Net Cash GST Payable (Rule 88A / Sec 49(5))',
+              '-',
+              TaxReportPdfService.formatRs(_d('cashPayableCgst')),
+              TaxReportPdfService.formatRs(_d('cashPayableSgst')),
+              TaxReportPdfService.formatRs(_d('cashPayableIgst')),
+              TaxReportPdfService.formatRs(payable),
             ],
           ],
           rightAlignedColumns: const {1, 2, 3, 4, 5},
@@ -141,7 +163,9 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
         ),
       );
       if (!mounted) return;
-      await Printing.layoutPdf(onLayout: (_) async => bytes);
+      await AppLockGate.runWithoutLock(
+        () => Printing.layoutPdf(onLayout: (_) async => bytes),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -353,8 +377,30 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                     valueColor: AppColors.emerald,
                     bold: true,
                   ),
-                  _rowItem('Estimated CGST Credit (50%)', _rs(_d('inputItcCgst'))),
-                  _rowItem('Estimated SGST Credit (50%)', _rs(_d('inputItcSgst'))),
+                  _rowItem('CGST Input Credit', _rs(_d('inputItcCgst'))),
+                  _rowItem('SGST Input Credit', _rs(_d('inputItcSgst'))),
+                  _rowItem('IGST Input Credit', _rs(_d('inputItcIgst'))),
+                ]),
+                const SizedBox(height: 14),
+                _sectionCard(
+                    '3. CASH PAYABLE BREAKDOWN (RULE 88A / SEC 49(5))', [
+                  _rowItem('IGST Cash Payable', _rs(_d('cashPayableIgst'))),
+                  _rowItem('CGST Cash Payable', _rs(_d('cashPayableCgst'))),
+                  _rowItem('SGST Cash Payable', _rs(_d('cashPayableSgst'))),
+                  const Divider(),
+                  _rowItem(
+                    'Net Cash GST Payable',
+                    _rs(payable),
+                    valueColor:
+                        payable > 0 ? AppColors.crimson : AppColors.emerald,
+                    bold: true,
+                  ),
+                  if (carryForward > 0.005)
+                    _rowItem(
+                      'Excess ITC Carry Forward',
+                      _rs(carryForward),
+                      valueColor: AppColors.emerald,
+                    ),
                 ]),
               ],
             ),

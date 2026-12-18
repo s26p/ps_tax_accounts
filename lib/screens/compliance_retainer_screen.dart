@@ -181,7 +181,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
       ),
     );
     final period = periodCtrl.text.trim();
-    periodCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), periodCtrl.dispose);
     if (confirmed != true || !mounted) return;
     if (period.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -256,7 +256,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
         ),
       );
       arn = arnCtrl.text.trim();
-      arnCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), arnCtrl.dispose);
       if (ok != true || !mounted) return;
       filedDate = DateTime.now().toIso8601String().split('T').first;
     }
@@ -558,9 +558,11 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
         ),
       ),
     );
-    periodCtrl.dispose();
-    feeCtrl.dispose();
-    notesCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      periodCtrl.dispose();
+      feeCtrl.dispose();
+      notesCtrl.dispose();
+    });
     if (saved == true) _loadData();
   }
 
@@ -829,9 +831,11 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
         ),
       ),
     );
-    serviceCtrl.dispose();
-    hsnCtrl.dispose();
-    rateCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      serviceCtrl.dispose();
+      hsnCtrl.dispose();
+      rateCtrl.dispose();
+    });
     if (saved == true) _loadData();
   }
 

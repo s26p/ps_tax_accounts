@@ -1,6 +1,6 @@
-require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 const readline = require('node:readline/promises');
 
 const { stdin, stdout } = require('node:process');

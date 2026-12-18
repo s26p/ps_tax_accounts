@@ -78,7 +78,7 @@ class _PaymentHistoryScreenState
         db.getCustomerPayments(customerId),
         db.getCustomerTotalInvoiced(customerId),
         db.getCustomerTotalPaid(customerId),
-        db.getCustomerOutstanding(customerId),
+        db.getCustomerNetBalance(customerId),
       ]);
 
       if (!mounted) return;
@@ -505,12 +505,14 @@ class _PaymentHistoryScreenState
 
                 Expanded(
                   child: _summaryBox(
-                    title: 'Balance',
-                    amount: outstanding,
+                    title: outstanding < -0.005 ? 'Advance' : 'Balance',
+                    amount: outstanding < -0.005
+                        ? outstanding.abs()
+                        : outstanding,
                     icon:
                         Icons.pending,
                     iconColor:
-                        outstanding > 0
+                        outstanding > 0.005
                             ? Colors.red
                             : Colors.green,
                   ),

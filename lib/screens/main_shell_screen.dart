@@ -32,8 +32,16 @@ class MainShellScreen extends StatefulWidget {
 
 class _MainShellScreenState extends State<MainShellScreen> {
   late int _selectedIndex;
-  final ValueNotifier<int> _refreshSignal = ValueNotifier<int>(0);
+  final List<ValueNotifier<int>> _tabRefreshSignals = List.generate(
+    4,
+    (_) => ValueNotifier<int>(0),
+  );
   final ValueNotifier<int> _addExpenseSignal = ValueNotifier<int>(0);
+  final ValueNotifier<int> _activeTabNotifier = ValueNotifier<int>(0);
+  final FocusNode _shellFocusNode = FocusNode();
+  final FocusNode _homeFocusNode = FocusNode();
+  bool _isDisposed = false;
+  bool _isSearchOpen = false;
   late final List<Widget> _pages;
 
   static List<({String label, IconData icon, IconData selectedIcon})>
@@ -69,55 +77,105 @@ class _MainShellScreenState extends State<MainShellScreen> {
   void initState() {
     super.initState();
     _selectedIndex = widget.initialIndex.clamp(0, 4);
+    _activeTabNotifier.value = _selectedIndex;
     _pages = [
       HomeScreen(
         embeddedInShell: true,
         onNavigateTab: _setTab,
-        refreshSignal: _refreshSignal,
+        refreshSignal: _tabRefreshSignals[0],
+        activeTabNotifier: _activeTabNotifier,
+        focusNode: _homeFocusNode,
         onQuickExpense: () {
           _setTab(3);
           WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _isDisposed) return;
             _addExpenseSignal.value++;
           });
         },
       ),
       CustomerListScreen(
         embeddedInShell: true,
-        refreshSignal: _refreshSignal,
+        refreshSignal: _tabRefreshSignals[1],
       ),
       InvoiceListScreen(
         embeddedInShell: true,
-        refreshSignal: _refreshSignal,
+        refreshSignal: _tabRefreshSignals[2],
       ),
       ExpensesCashbookScreen(
         embeddedInShell: true,
-        refreshSignal: _refreshSignal,
+        refreshSignal: _tabRefreshSignals[3],
         addExpenseSignal: _addExpenseSignal,
       ),
       _MoreHubTab(
         onNavigateTab: _setTab,
-        refreshSignal: _refreshSignal,
+        onTriggerRefresh: _triggerRefresh,
       ),
     ];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isDisposed) return;
+      if (_selectedIndex == 0) {
+        _homeFocusNode.requestFocus();
+      } else {
+        _shellFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _triggerRefresh() {
+    if (!mounted || _isDisposed) return;
+    for (final signal in _tabRefreshSignals) {
+      signal.value++;
+    }
   }
 
   @override
   void dispose() {
-    _refreshSignal.dispose();
+    _isDisposed = true;
+    for (final signal in _tabRefreshSignals) {
+      signal.dispose();
+    }
     _addExpenseSignal.dispose();
+    _activeTabNotifier.dispose();
+    _shellFocusNode.dispose();
+    _homeFocusNode.dispose();
     super.dispose();
   }
 
   void _setTab(int index) {
-    if (index < 0 || index >= 5) return;
+    if (!mounted || _isDisposed || index < 0 || index >= 5) return;
     if (_selectedIndex == index) {
-      _refreshSignal.value++;
+      if (index < _tabRefreshSignals.length) {
+        _tabRefreshSignals[index].value++;
+      }
       return;
     }
     setState(() {
       _selectedIndex = index;
     });
-    _refreshSignal.value++;
+    _activeTabNotifier.value = index;
+    if (index < _tabRefreshSignals.length) {
+      _tabRefreshSignals[index].value++;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isDisposed) return;
+      if (index == 0) {
+        _homeFocusNode.requestFocus();
+      } else {
+        _shellFocusNode.requestFocus();
+      }
+    });
+  }
+
+  Future<void> _openQuickSearch() async {
+    if (_isSearchOpen || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _isSearchOpen = true;
+    try {
+      if (await GlobalSearchDialog.open(context) && mounted) {
+        _triggerRefresh();
+      }
+    } finally {
+      _isSearchOpen = false;
+    }
   }
 
   @override
@@ -126,25 +184,37 @@ class _MainShellScreenState extends State<MainShellScreen> {
       valueListenable: AppStrings.locale,
       builder: (context, _, _) {
         final destinations = _getDestinations();
+        bool isShellCurrent() => ModalRoute.of(context)?.isCurrent ?? true;
         return CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
-            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () async {
-              if (await GlobalSearchDialog.open(context) && mounted) {
-                _refreshSignal.value++;
-              }
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+              if (isShellCurrent()) _openQuickSearch();
             },
             const SingleActivator(LogicalKeyboardKey.digit1, control: true):
-                () => _setTab(0),
+                () {
+              if (isShellCurrent()) _setTab(0);
+            },
             const SingleActivator(LogicalKeyboardKey.digit2, control: true):
-                () => _setTab(1),
+                () {
+              if (isShellCurrent()) _setTab(1);
+            },
             const SingleActivator(LogicalKeyboardKey.digit3, control: true):
-                () => _setTab(2),
+                () {
+              if (isShellCurrent()) _setTab(2);
+            },
             const SingleActivator(LogicalKeyboardKey.digit4, control: true):
-                () => _setTab(3),
+                () {
+              if (isShellCurrent()) _setTab(3);
+            },
             const SingleActivator(LogicalKeyboardKey.digit5, control: true):
-                () => _setTab(4),
+                () {
+              if (isShellCurrent()) _setTab(4);
+            },
           },
-          child: LayoutBuilder(
+          child: Focus(
+            focusNode: _shellFocusNode,
+            autofocus: false,
+            child: LayoutBuilder(
         builder: (context, constraints) {
           final isDesktop = constraints.maxWidth >= 900;
           final activeBody = IndexedStack(
@@ -276,6 +346,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
           );
         },
       ),
+          ),
     );
       },
     );
@@ -284,11 +355,11 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
 class _MoreHubTab extends StatelessWidget {
   final ValueChanged<int> onNavigateTab;
-  final ValueNotifier<int> refreshSignal;
+  final VoidCallback onTriggerRefresh;
 
   const _MoreHubTab({
     required this.onNavigateTab,
-    required this.refreshSignal,
+    required this.onTriggerRefresh,
   });
 
   Future<void> _push(BuildContext context, Widget screen) async {
@@ -296,7 +367,8 @@ class _MoreHubTab extends StatelessWidget {
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
-    refreshSignal.value++;
+    if (!context.mounted) return;
+    onTriggerRefresh();
   }
 
   @override
@@ -316,9 +388,12 @@ class _MoreHubTab extends StatelessWidget {
               AppStrings.t('Business & Advisory Hub', 'வணிகம் & வரி மையம்'),
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
             ),
-            const Text(
-              'Compliance, GSTR-3B ITC, Catalog, Retainers & Reports',
-              style: TextStyle(fontSize: 11, color: Colors.white70),
+            Text(
+              AppStrings.t(
+                'Compliance, GSTR-3B ITC, Catalog, Retainers & Reports',
+                'வரி கண்காணிப்பு, GSTR-3B ITC, சேவை பட்டியல் & அறிக்கைகள்',
+              ),
+              style: const TextStyle(fontSize: 11, color: Colors.white70),
             ),
           ],
         ),
@@ -327,8 +402,8 @@ class _MoreHubTab extends StatelessWidget {
             tooltip: 'Quick Search (Ctrl+K)',
             icon: const Icon(Icons.search_rounded),
             onPressed: () async {
-              if (await GlobalSearchDialog.open(context)) {
-                refreshSignal.value++;
+              if (await GlobalSearchDialog.open(context) && context.mounted) {
+                onTriggerRefresh();
               }
             },
           ),
@@ -357,15 +432,27 @@ class _MoreHubTab extends StatelessWidget {
                     'Billing, Catalog & Vouchers', 'பில்லிங் & சேவைகள்'),
                 items: [
                   _HubTileData(
-                    title: 'Item & Service Master',
-                    subtitle: 'Manage GST rates, HSN/SAC codes & default fees',
+                    title: AppStrings.t(
+                      'Item & Service Master',
+                      'சேவை & பொருள் பட்டியல்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Manage GST rates, HSN/SAC codes & default fees',
+                      'GST விகிதம், HSN/SAC குறியீடு & கட்டணங்களை நிர்வகிக்க',
+                    ),
                     icon: Icons.inventory_2_rounded,
                     color: AppColors.sapphire,
                     onTap: () => _push(context, const ItemCatalogScreen()),
                   ),
                   _HubTileData(
-                    title: 'Quotations & Proforma Bills',
-                    subtitle: 'View estimates and convert with 1 tap to Tax Invoice',
+                    title: AppStrings.t(
+                      'Quotations & Proforma Bills',
+                      'மதிப்பீடுகள் & Proforma பில்கள்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'View estimates and convert with 1 tap to Tax Invoice',
+                      'மதிப்பீடுகளை 1 தட்டலில் வரி பில்லாக மாற்றவும்',
+                    ),
                     icon: Icons.request_quote_rounded,
                     color: const Color(0xFF4338CA),
                     onTap: () => _push(
@@ -374,8 +461,14 @@ class _MoreHubTab extends StatelessWidget {
                     ),
                   ),
                   _HubTileData(
-                    title: 'Credit Notes & Adjustments',
-                    subtitle: 'View credit notes & GST outward liability adjustments',
+                    title: AppStrings.t(
+                      'Credit Notes & Adjustments',
+                      'கிரெடிட் நோட் & வரி சரிசெய்தல்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'View credit notes & GST outward liability adjustments',
+                      'கிரெடிட் நோட்கள் & GST வரி சரிசெய்தல்களைப் பார்க்க',
+                    ),
                     icon: Icons.assignment_return_rounded,
                     color: const Color(0xFF0369A1),
                     onTap: () => _push(
@@ -384,8 +477,14 @@ class _MoreHubTab extends StatelessWidget {
                     ),
                   ),
                   _HubTileData(
-                    title: 'Payments & Auto-Settle Ledger',
-                    subtitle: 'Track client receipts, modes & pending settlements',
+                    title: AppStrings.t(
+                      'Payments & Auto-Settle Ledger',
+                      'வசூல்கள் & கட்டணப் பேரேடு',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Track client receipts, modes & pending settlements',
+                      'கிளையன்ட் வரவுகள், வழிகள் & நிலுவைகளைக் கண்காணிக்க',
+                    ),
                     icon: Icons.payments_rounded,
                     color: AppColors.emerald,
                     onTap: () =>
@@ -405,7 +504,10 @@ class _MoreHubTab extends StatelessWidget {
                       'Tax Compliance & Filing Tracker',
                       'GST / ITR / TDS / Audit கண்காணிப்பு',
                     ),
-                    subtitle: 'Monthly GSTR-1/3B checklists, ARN tracking & WhatsApp Docs request',
+                    subtitle: AppStrings.t(
+                      'Monthly GSTR-1/3B checklists, ARN tracking & WhatsApp Docs request',
+                      'மாதாந்திர GSTR-1/3B பட்டியல், ARN & ஆவணக் கோரிக்கை',
+                    ),
                     icon: Icons.fact_check_rounded,
                     color: AppColors.amber,
                     onTap: () => _push(
@@ -416,7 +518,10 @@ class _MoreHubTab extends StatelessWidget {
                       'Recurring Monthly Retainers',
                       'மாதாந்திர Retainer பில்கள்',
                     ),
-                    subtitle: '1-Tap invoice generation for monthly/quarterly/yearly clients',
+                    subtitle: AppStrings.t(
+                      '1-Tap invoice generation for monthly/quarterly/yearly clients',
+                      'மாதாந்திர / காலாண்டு கிளையன்ட்களுக்கு விரைவு பில்',
+                    ),
                     icon: Icons.autorenew_rounded,
                     color: AppColors.sapphire,
                     onTap: () => _push(
@@ -427,28 +532,49 @@ class _MoreHubTab extends StatelessWidget {
                       'GSTR-3B & ITC Tax Estimator',
                       'GSTR-3B வரி & ITC கணக்கீடு',
                     ),
-                    subtitle: 'Output GST minus Credit Notes & Expense ITC Payable summary',
+                    subtitle: AppStrings.t(
+                      'Output GST minus Credit Notes & Expense ITC Payable summary',
+                      'வெளியீட்டு GST கழிவு & உள்ளீட்டு ITC வரிச் சுருக்கம்',
+                    ),
                     icon: Icons.calculate_rounded,
                     color: const Color(0xFF0F766E),
                     onTap: () => _push(context, const Gstr3bItcScreen()),
                   ),
                   _HubTileData(
-                    title: 'GST & GSTR-1 Tax Reports',
-                    subtitle: 'Tax summaries, GSTR-1 CSV/PDF & client ledgers PDF',
+                    title: AppStrings.t(
+                      'GST & GSTR-1 Tax Reports',
+                      'GST & GSTR-1 வரி அறிக்கைகள்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Tax summaries, GSTR-1 CSV/PDF & client ledgers PDF',
+                      'வரி சுருக்கம், GSTR-1 CSV/PDF & கிளையன்ட் பேரேடு',
+                    ),
                     icon: Icons.analytics_rounded,
                     color: const Color(0xFF0F766E),
                     onTap: () => _push(context, const ReportsScreen()),
                   ),
                   _HubTileData(
-                    title: 'Cashbook, Expenses & P&L',
-                    subtitle: 'Daily IN/OUT register, business costs & profit view',
+                    title: AppStrings.t(
+                      'Cashbook, Expenses & P&L',
+                      'பணப்பதிவு, செலவுகள் & லாப நஷ்டம்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Daily IN/OUT register, business costs & profit view',
+                      'தினசரி வரவு/செலவு பதிவேடு & லாப நிலை',
+                    ),
                     icon: Icons.account_balance_wallet_rounded,
                     color: AppColors.crimson,
                     onTap: () => onNavigateTab(3),
                   ),
                   _HubTileData(
-                    title: 'Cloud Sync & Diagnostics',
-                    subtitle: 'Verify Firestore real-time backup & sync health',
+                    title: AppStrings.t(
+                      'Cloud Sync & Diagnostics',
+                      'Cloud Sync & சரிபார்ப்பு',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Verify Firestore real-time backup & sync health',
+                      'Firestore நேரடி காப்புப்பிரதி & Sync நிலையைச் சரிபார்க்க',
+                    ),
                     icon: Icons.cloud_done_rounded,
                     color: AppColors.obsidian,
                     onTap: () =>
@@ -459,11 +585,20 @@ class _MoreHubTab extends StatelessWidget {
               const SizedBox(height: 16),
               _sectionCard(
                 context,
-                title: 'Client Engagement & Governance',
+                title: AppStrings.t(
+                  'Client Engagement & Governance',
+                  'கிளையன்ட் தொடர்பு & நிர்வாகம்',
+                ),
                 items: [
                   _HubTileData(
-                    title: 'Greetings & Wishes Studio',
-                    subtitle: 'Create & share branded festival posters to clients',
+                    title: AppStrings.t(
+                      'Greetings & Wishes Studio',
+                      'வாழ்த்துப் பட வடிவமைப்பகம்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Create & share branded festival posters to clients',
+                      'கிளையன்ட்களுக்குப் பண்டிகை வாழ்த்து போஸ்டர்களைப் பகிர',
+                    ),
                     icon: Icons.celebration_rounded,
                     color: AppColors.amber,
                     onTap: () => _push(
@@ -472,15 +607,27 @@ class _MoreHubTab extends StatelessWidget {
                     ),
                   ),
                   _HubTileData(
-                    title: '365-Day Festivals Calendar',
-                    subtitle: 'Browse upcoming Indian festivals & client wishes',
+                    title: AppStrings.t(
+                      '365-Day Festivals Calendar',
+                      '365-நாள் பண்டிகை நாள்காட்டி',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Browse upcoming Indian festivals & client wishes',
+                      'வரவிருக்கும் பண்டிகைகள் & கிளையன்ட் வாழ்த்துகளைப் பார்க்க',
+                    ),
                     icon: Icons.calendar_month_rounded,
                     color: const Color(0xFFD97706),
                     onTap: () => _push(context, const FestivalsScreen()),
                   ),
                   _HubTileData(
-                    title: 'Office Profile & Settings',
-                    subtitle: 'GSTIN, UPI QR, bank details, backup & PIN lock',
+                    title: AppStrings.t(
+                      'Office Profile & Settings',
+                      'அலுவலக சுயவிவரம் & அமைப்புகள்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'GSTIN, UPI QR, bank details, backup & PIN lock',
+                      'GSTIN, UPI QR, வங்கி விவரம், Backup & App Lock',
+                    ),
                     icon: Icons.settings_rounded,
                     color: AppColors.slate,
                     onTap: () => _push(context, const SettingsScreen()),

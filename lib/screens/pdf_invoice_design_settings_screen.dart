@@ -3,6 +3,7 @@ import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/invoice_pdf_service.dart';
+import '../widgets/app_lock_gate.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class PdfInvoiceDesignSettingsScreen extends StatefulWidget {
@@ -212,6 +213,7 @@ class _PdfInvoiceDesignSettingsScreenState
   }
 
   Future<void> _resetSettings() async {
+    if (isSaving) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -256,7 +258,8 @@ class _PdfInvoiceDesignSettingsScreenState
       },
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    setState(() => isSaving = true);
 
     try {
       final preferences =
@@ -337,6 +340,10 @@ class _PdfInvoiceDesignSettingsScreenState
       _showMessage(
         'Unable to reset invoice design settings.',
       );
+    } finally {
+      if (mounted) {
+        setState(() => isSaving = false);
+      }
     }
   }
 
@@ -429,11 +436,13 @@ class _PdfInvoiceDesignSettingsScreenState
               customFooterOverride: footerText,
             );
 
-      await Printing.layoutPdf(
-        onLayout: (_) async => bytes,
-        name: thermal
-            ? 'Sample_POS_${defaultThermal58mm ? '58mm' : '80mm'}'
-            : 'Sample_${selectedTheme.id}_Invoice',
+      await AppLockGate.runWithoutLock(
+        () => Printing.layoutPdf(
+          onLayout: (_) async => bytes,
+          name: thermal
+              ? 'Sample_POS_${defaultThermal58mm ? '58mm' : '80mm'}'
+              : 'Sample_${selectedTheme.id}_Invoice',
+        ),
       );
     } catch (e) {
       _showMessage('Preview failed: $e');
@@ -500,7 +509,7 @@ class _PdfInvoiceDesignSettingsScreenState
               crossAxisCount: 2,
               crossAxisSpacing: 10,
               mainAxisSpacing: 10,
-              childAspectRatio: 1.08,
+              mainAxisExtent: 162,
             ),
             itemBuilder: (_, idx) {
               final theme = InvoicePdfTheme.values[idx];
@@ -1210,7 +1219,7 @@ class _PdfInvoiceDesignSettingsScreenState
                       height: 48,
                       child: OutlinedButton.icon(
                         onPressed:
-                            _resetSettings,
+                            isSaving ? null : _resetSettings,
                         icon: const Icon(
                           Icons.restart_alt_rounded,
                         ),

@@ -27,8 +27,14 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Static analysis
+        run: flutter analyze --no-pub
+
       - name: Run unit tests
-        run: flutter test --no-pub test/app_improvements_test.dart test/invoice_pdf_service_test.dart test/greeting_studio_test.dart
+        run: flutter test --no-pub
+
+      - name: Run backend API tests
+        run: npm test --prefix backend
 
       - name: Build Windows release
         run: flutter build windows --release

@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 
 function createSyncRouter({ pool, requireFirebaseAuth }) {
   if (!pool || typeof requireFirebaseAuth !== 'function') {
@@ -79,7 +79,12 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
   }
 
   function readGstType(value) {
-    const gstType = String(value || 'LOCAL').trim().toUpperCase();
+    let gstType = String(value || 'LOCAL').trim().toUpperCase();
+    if (gstType === 'INTER-STATE' || gstType === 'INTER_STATE' || gstType === 'IGST') {
+      gstType = 'INTERSTATE';
+    } else if (gstType === 'WITHOUT GST' || gstType === 'NO_GST' || gstType === 'NO GST') {
+      gstType = 'WITHOUT_GST';
+    }
     if (!['LOCAL', 'INTERSTATE', 'WITHOUT_GST'].includes(gstType)) {
       throw new SyncRequestError(400, 'Invalid GST type.');
     }
@@ -135,6 +140,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
     if (entityType === 'customers') {
       fields = [
         'name', 'business_name', 'mobile', 'email', 'address', 'gstin', 'pan',
+        'dsc_expiry_date', 'dob',
       ];
       values = [
         readText(data.name, 'name', 200, true, false),
@@ -144,6 +150,8 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         readText(data.address, 'address', 2000),
         readText(data.gstin, 'gstin', 15)?.toUpperCase() ?? null,
         readText(data.pan, 'pan', 10)?.toUpperCase() ?? null,
+        readText(data.dsc_expiry_date, 'dsc_expiry_date', 40),
+        readText(data.dob, 'dob', 40),
       ];
     } else if (entityType === 'invoices') {
       const customerId = await findCustomerId(
@@ -154,7 +162,11 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         'quantity', 'rate', 'gst_percent', 'gst_type', 'subtotal',
         'cgst', 'sgst', 'igst', 'gst_amount', 'total',
         'payment_status', 'paid_amount', 'payment_date', 'payment_mode',
+        'doc_type', 'discount_amount', 'discount_percent', 'round_off',
+        'tax_inclusive', 'due_date', 'notes', 'prepared_by',
       ];
+      const rawDocType = readText(data.doc_type, 'doc_type', 30);
+      const rawInclusive = data.tax_inclusive === true || Number(data.tax_inclusive) === 1;
       values = [
         readText(data.invoice_number, 'invoice_number', 80, true, false),
         readText(data.invoice_date, 'invoice_date', 40, true, false),
@@ -174,6 +186,14 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         readNumber(data.paid_amount, 'paid_amount'),
         readText(data.payment_date, 'payment_date', 40),
         readText(data.payment_mode, 'payment_mode', 80),
+        rawDocType ? rawDocType.toUpperCase() : 'INVOICE',
+        readNumber(data.discount_amount, 'discount_amount'),
+        readNumber(data.discount_percent, 'discount_percent'),
+        readNumber(data.round_off, 'round_off'),
+        rawInclusive,
+        readText(data.due_date, 'due_date', 40),
+        readText(data.notes, 'notes', 2000),
+        readText(data.prepared_by, 'prepared_by', 200),
       ];
     } else if (entityType === 'invoice_items') {
       const invoice = await findInvoice(
@@ -248,13 +268,56 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
       VALUES (${placeholders})
       ON CONFLICT (organization_id, sync_id)
       DO UPDATE SET ${assignments.join(', ')}
-      WHERE EXCLUDED.version > ${entityType}.version
-         OR (EXCLUDED.version = ${entityType}.version AND EXCLUDED.updated_at > ${entityType}.updated_at)
+      WHERE (
+        EXCLUDED.version > ${entityType}.version
+        OR (EXCLUDED.version = ${entityType}.version AND EXCLUDED.updated_at > ${entityType}.updated_at)
+      )
+        AND (${entityType}.deleted_at IS NULL OR EXCLUDED.version > ${entityType}.version)
       RETURNING id
     `;
 
     const result = await client.query(sql, parameters);
-    if (result.rowCount) return result.rows[0].id;
+    if (result.rowCount) {
+      const cloudId = result.rows[0].id;
+      if (entityType === 'invoices' && Array.isArray(data.items)) {
+        await client.query(
+          `UPDATE invoice_items
+           SET deleted_at = NOW(), updated_at = NOW()
+           WHERE organization_id = $1 AND invoice_id = $2 AND deleted_at IS NULL`,
+          [organizationId, cloudId],
+        );
+        for (const item of data.items) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const desc = readText(item.description, 'item.description', 1000) || '';
+          const svc = readText(item.service, 'item.service', 1000) || '';
+          const sac = readText(item.sac_code, 'item.sac_code', 30) || '';
+          const qty = readNumber(item.quantity, 'item.quantity', 1);
+          const rate = readNumber(item.rate, 'item.rate');
+          const gstPct = readNumber(item.gst_percent, 'item.gst_percent');
+          const gstTyp = readGstType(item.gst_type ?? data.gst_type);
+          const sub = readNumber(item.subtotal, 'item.subtotal');
+          const c = readNumber(item.cgst, 'item.cgst');
+          const s = readNumber(item.sgst, 'item.sgst');
+          const ig = readNumber(item.igst, 'item.igst');
+          const ga = readNumber(item.gst_amount, 'item.gst_amount');
+          const tot = readNumber(item.total, 'item.total');
+          const amt = readNumber(item.amount, 'item.amount', tot);
+          await client.query(
+            `INSERT INTO invoice_items (
+               organization_id, invoice_id, description, service, sac_code,
+               quantity, rate, gst_percent, gst_type, subtotal, cgst, sgst,
+               igst, gst_amount, total, amount, created_at, updated_at, version
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+            [
+              organizationId, cloudId, desc, svc, sac, qty, rate, gstPct,
+              gstTyp, sub, c, s, ig, ga, tot, amt, createdAt, updatedAt,
+              sourceVersion,
+            ],
+          );
+        }
+      }
+      return cloudId;
+    }
 
     // A retry or older edit can legitimately produce no UPDATE. Return the
     // already-existing cloud ID so the matching local queue item can be acked.

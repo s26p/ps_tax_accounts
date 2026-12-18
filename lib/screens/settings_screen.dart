@@ -18,6 +18,8 @@ import 'security_settings_screen.dart';
 import 'service_settings_screen.dart';
 import 'terms_conditions_settings_screen.dart';
 import '../services/firestore_sync_service.dart';
+import '../utils/app_strings.dart';
+import '../widgets/app_lock_gate.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -49,6 +51,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadBusinessDetails();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) _loadBusinessDetails();
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
   }
 
   Future<void> _loadBusinessDetails() async {
@@ -231,6 +245,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final preferences = await SharedPreferences.getInstance();
       await preferences.setBool('is_offline_mode', false);
       await preferences.setBool('is_logged_in', false);
+      AppLockGate.setSessionActive(false);
 
       if (!mounted) return;
 
@@ -286,23 +301,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ),
-      children: const [
-        Text(
+      children: [
+        const Text(
           'MNC Standard Corporate Tax Advisory & Chartered Accounts Platform.',
           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
         ),
-        SizedBox(height: 8),
-        Text(
+        const SizedBox(height: 8),
+        const Text(
           'Integrated Invoicing, GSTR-1 Compliance, Digital Signatures (DSC), '
           'Festival Greetings Studio, and Real-Time Cloud Synchronization.',
           style: TextStyle(fontSize: 12, color: Colors.black87),
         ),
-        SizedBox(height: 12),
+        const SizedBox(height: 12),
         Text(
-          '• Office: V.V complex, Udayarpalayam Main Road, Sendurai 621714\n'
-          '• Support Phone: +91 7339533148\n'
-          '• Portal: www.pstaxconsultancy.org',
-          style: TextStyle(fontSize: 11, color: Colors.black54, height: 1.5),
+          '• Office: ${address.isNotEmpty ? address : 'V.V complex, Sendurai 621714'}\n'
+          '• Support Phone: ${mobile.isNotEmpty ? mobile : '+91 7339533148'}\n'
+          '• Email: ${email.isNotEmpty ? email : 'pstaxconsultancyoffice@gmail.com'}',
+          style: const TextStyle(
+              fontSize: 11, color: Colors.black54, height: 1.5),
         ),
       ],
     );
@@ -998,6 +1014,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 badgeLabel: 'GOVERNANCE',
                 items: [
                   _corporateTile(
+                    icon: Icons.translate_rounded,
+                    iconColor: AppColors.emerald,
+                    title: 'App Display Language (English / தமிழ்)',
+                    subtitle: AppStrings.isTamil
+                        ? 'தற்போதைய மொழி: தமிழ் (மாற்ற தட்டவும்)'
+                        : 'Current language: English (Tap to switch)',
+                    trailingWidget: ValueListenableBuilder<String>(
+                      valueListenable: AppStrings.locale,
+                      builder: (_, lang, _) => Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.emeraldSoft,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppColors.emeraldBorder),
+                        ),
+                        child: Text(
+                          lang == 'ta' ? 'தமிழ்' : 'EN',
+                          style: const TextStyle(
+                            color: AppColors.emerald,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    onTap: () async {
+                      await AppStrings.toggleLocale();
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  _corporateTile(
                     icon: Icons.notifications_active_outlined,
                     iconColor: AppColors.amber,
                     title: 'Compliance Notifications & Alerts',
@@ -1093,7 +1141,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       'Sendurai, Ariyalur Dt. Tamil Nadu 621714',
                       style: TextStyle(
                         fontSize: 10,
-                        color: Color(0xFF94A3B8),
+                        color: AppColors.textMuted,
                       ),
                     ),
                   ],

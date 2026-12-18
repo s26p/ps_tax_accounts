@@ -9,12 +9,14 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../database/database_helper.dart';
-import '../utils/financial_year.dart';
 
 class NotificationService {
   NotificationService._();
 
   static final NotificationService instance = NotificationService._();
+
+  /// Scheduled local notifications are currently supported on Android devices.
+  static bool get isSupportedPlatform => !kIsWeb && Platform.isAndroid;
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -129,6 +131,9 @@ class NotificationService {
     );
   }
 
+  static String _channelId(String base, bool sound, bool vibration) =>
+      '${base}_s${sound ? 1 : 0}_v${vibration ? 1 : 0}';
+
   // ------------------------------------------------------------
   // TEST NOTIFICATION
   // ------------------------------------------------------------
@@ -137,7 +142,7 @@ class NotificationService {
     bool sound = true,
     bool vibration = true,
   }) async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (!isSupportedPlatform) return false;
     await _initialize();
 
     final permissionGranted = await _requestNotificationPermission();
@@ -145,13 +150,16 @@ class NotificationService {
 
     String testBody = 'Notification alerts are active and running properly.';
     try {
-      final invoices = await DatabaseHelper.instance.getInvoices();
-      int pendingCount = 0;
-      double pendingAmount = 0.0;
-      final now = DateTime.now();
-      final todayDate = DateTime(now.year, now.month, now.day);
+      final results = await Future.wait([
+        DatabaseHelper.instance.getOverdueInvoices(limit: 500),
+        DatabaseHelper.instance.getTotalOutstandingAmount(),
+        DatabaseHelper.instance.getInvoices(),
+      ]);
+      final overdue = results[0] as List<Map<String, dynamic>>;
+      final outstanding = (results[1] as double).clamp(0.0, double.infinity);
+      final invoices = results[2] as List<Map<String, dynamic>>;
 
-      int overdueCount = 0;
+      int pendingCount = 0;
       for (final invoice in invoices) {
         final docType =
             (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
@@ -160,30 +168,15 @@ class NotificationService {
             (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
         if (status == 'PENDING' || status == 'PARTIAL') {
           pendingCount++;
-          final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
-          final paid = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
-          pendingAmount += (total - paid).clamp(0.0, double.infinity);
-
-          final dueDateStr = (invoice['due_date'] ?? '').toString().trim();
-          if (dueDateStr.isNotEmpty) {
-            final due = FinancialYear.parseDate(dueDateStr);
-            if (due != null) {
-              final dueDay = DateTime(due.year, due.month, due.day);
-              if (dueDay.isBefore(todayDate)) overdueCount++;
-            }
-          }
         }
       }
 
-      final outstanding =
-          await DatabaseHelper.instance.getTotalOutstandingAmount();
-
       testBody =
-          'Active Alerts • Pending: $pendingCount (₹${pendingAmount.toStringAsFixed(0)}) • Overdue: $overdueCount • Outstanding: ₹${outstanding.toStringAsFixed(0)}';
+          'Active Alerts • Pending Bills: $pendingCount • Overdue: ${overdue.length} • Net Outstanding: ₹${outstanding.toStringAsFixed(0)}';
     } catch (_) {}
 
     final androidDetails = AndroidNotificationDetails(
-      'pstc_test_notifications',
+      _channelId('pstc_test_notifications', sound, vibration),
       'Test & Preview Alerts',
       channelDescription: 'Preview and testing of tax consultancy alerts',
       importance: Importance.max,
@@ -209,9 +202,13 @@ class NotificationService {
 
   Future<String> _getInvoiceReminderMessage() async {
     try {
-      final invoices = await DatabaseHelper.instance.getInvoices();
+      final results = await Future.wait([
+        DatabaseHelper.instance.getInvoices(),
+        DatabaseHelper.instance.getTotalOutstandingAmount(),
+      ]);
+      final invoices = results[0] as List<Map<String, dynamic>>;
+      final outstanding = (results[1] as double).clamp(0.0, double.infinity);
       var pendingCount = 0;
-      double pendingTotal = 0.0;
 
       for (final invoice in invoices) {
         final docType =
@@ -221,17 +218,14 @@ class NotificationService {
             (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
         if (status == 'PENDING' || status == 'PARTIAL') {
           pendingCount++;
-          final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
-          final paid = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
-          pendingTotal += (total - paid).clamp(0.0, double.infinity);
         }
       }
 
-      if (pendingCount == 0) {
+      if (pendingCount == 0 || outstanding <= 0.01) {
         return 'All invoices are up-to-date and cleared.';
       }
 
-      return 'You have $pendingCount pending invoice(s) totaling ₹${pendingTotal.toStringAsFixed(2)}. Tap to review.';
+      return 'You have $pendingCount open invoice(s) with net receivables ₹${outstanding.toStringAsFixed(2)}. Tap to review.';
     } catch (_) {
       return 'Please review pending invoices in your account register.';
     }
@@ -255,41 +249,17 @@ class NotificationService {
 
   Future<String> _getOverdueReminderMessage() async {
     try {
-      final invoices = await DatabaseHelper.instance.getInvoices();
-      int overdueCount = 0;
-      double overdueTotal = 0.0;
-      final now = DateTime.now();
-      final todayDate = DateTime(now.year, now.month, now.day);
-
-      for (final invoice in invoices) {
-        final docType =
-            (invoice['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
-        if (docType.isNotEmpty && docType != 'INVOICE') continue;
-        final status =
-            (invoice['payment_status'] ?? '').toString().trim().toUpperCase();
-        final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
-        final paid = (invoice['paid_amount'] as num?)?.toDouble() ?? 0.0;
-        final remaining = total - paid;
-        if (status != 'PAID' && remaining > 0.01) {
-          final dueDateStr = (invoice['due_date'] ?? '').toString().trim();
-          if (dueDateStr.isNotEmpty) {
-            final dueDate = FinancialYear.parseDate(dueDateStr);
-            if (dueDate != null) {
-              final dueDay = DateTime(dueDate.year, dueDate.month, dueDate.day);
-              if (dueDay.isBefore(todayDate)) {
-                overdueCount++;
-                overdueTotal += remaining;
-              }
-            }
-          }
-        }
-      }
-
-      if (overdueCount == 0) {
+      final overdue = await DatabaseHelper.instance.getOverdueInvoices(limit: 500);
+      if (overdue.isEmpty) {
         return 'No overdue invoices. All client credit accounts are within terms.';
       }
 
-      return 'Urgent: $overdueCount invoice(s) totaling ₹${overdueTotal.toStringAsFixed(2)} are past due date! Tap to follow up.';
+      double overdueTotal = 0.0;
+      for (final inv in overdue) {
+        overdueTotal += (inv['effective_due'] as num?)?.toDouble() ?? 0.0;
+      }
+
+      return 'Urgent: ${overdue.length} invoice(s) totaling ₹${overdueTotal.toStringAsFixed(2)} are past due date! Tap to follow up.';
     } catch (_) {
       return 'Please check overdue invoice follow-ups.';
     }
@@ -341,7 +311,7 @@ class NotificationService {
       final message = await _getInvoiceReminderMessage();
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'pstc_invoice_reminders',
+          _channelId('pstc_invoice_reminders', soundEnabled, vibrationEnabled),
           'Daily Invoice Reminders',
           channelDescription: 'Daily alerts to review pending and draft invoices',
           importance: Importance.high,
@@ -370,7 +340,7 @@ class NotificationService {
       final message = await _getPaymentReminderMessage();
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'pstc_payment_reminders',
+          _channelId('pstc_payment_reminders', soundEnabled, vibrationEnabled),
           'Daily Payment Reminders',
           channelDescription: 'Daily alerts to review outstanding customer payments',
           importance: Importance.high,
@@ -402,7 +372,7 @@ class NotificationService {
       final message = await _getOverdueReminderMessage();
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'pstc_overdue_reminders',
+          _channelId('pstc_overdue_reminders', soundEnabled, vibrationEnabled),
           'Overdue Invoice Alerts',
           channelDescription: 'Specific alerts when invoices exceed credit due dates',
           importance: Importance.high,
@@ -447,7 +417,7 @@ class NotificationService {
 
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'pstc_gstr1_reminders',
+          _channelId('pstc_gstr1_reminders', soundEnabled, vibrationEnabled),
           'GSTR-1 Tax Return Reminder',
           channelDescription: 'Monthly 10th / 11th outward supply return filing alerts',
           importance: Importance.high,
@@ -490,7 +460,7 @@ class NotificationService {
 
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'pstc_gstr3b_reminders',
+          _channelId('pstc_gstr3b_reminders', soundEnabled, vibrationEnabled),
           'GSTR-3B Tax Return Reminder',
           channelDescription: 'Monthly 19th / 20th summary tax payment & return alerts',
           importance: Importance.high,

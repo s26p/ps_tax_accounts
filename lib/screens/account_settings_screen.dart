@@ -26,6 +26,8 @@ class _AccountSettingsScreenState
 
   bool obscureNewPassword = true;
   bool obscureConfirmPassword = true;
+  bool allowPasswordVisibilityToggle = true;
+  bool isLoading = true;
   bool isSaving = false;
 
   @override
@@ -43,15 +45,32 @@ class _AccountSettingsScreenState
   }
 
   Future<void> _loadAccount() async {
-    final preferences =
-        await SharedPreferences.getInstance();
+    try {
+      final preferences =
+          await SharedPreferences.getInstance();
 
-    final username =
-        preferences.getString('login_username') ?? 'admin';
+      final username =
+          preferences.getString('login_username') ?? 'admin';
+      final visibilityEnabled =
+          preferences.getBool('security_password_visibility') ?? true;
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    usernameController.text = username;
+      setState(() {
+        if (usernameController.text.isEmpty) {
+          usernameController.text = username;
+        }
+        allowPasswordVisibilityToggle = visibilityEnabled;
+        if (!visibilityEnabled) {
+          obscureNewPassword = true;
+          obscureConfirmPassword = true;
+        }
+        isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => isLoading = false);
+    }
   }
 
   Future<void> _saveAccount() async {
@@ -132,6 +151,7 @@ class _AccountSettingsScreenState
   }
 
   Future<void> _resetAccount() async {
+    if (isSaving) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -169,7 +189,7 @@ class _AccountSettingsScreenState
       },
     );
 
-    if (confirmed != true || isSaving) return;
+    if (confirmed != true || !mounted || isSaving) return;
 
     setState(() {
       isSaving = true;
@@ -383,19 +403,20 @@ class _AccountSettingsScreenState
                         hint:
                             'Leave empty to keep current password',
                         icon: Icons.lock_outline_rounded,
-                        suffixIcon: IconButton(
-                          onPressed: () {
-                            setState(() {
-                              obscureNewPassword =
-                                  !obscureNewPassword;
-                            });
-                          },
-                          icon: Icon(
-                            obscureNewPassword
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                          ),
-                        ),
+                        suffixIcon: allowPasswordVisibilityToggle
+                            ? IconButton(
+                                onPressed: () {
+                                  setState(() {
+                                    obscureNewPassword = !obscureNewPassword;
+                                  });
+                                },
+                                icon: Icon(
+                                  obscureNewPassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              )
+                            : null,
                       ),
                     ),
 
@@ -419,19 +440,21 @@ class _AccountSettingsScreenState
                       decoration: _inputDecoration(
                         hint: 'Re-enter new password',
                         icon: Icons.lock_reset_rounded,
-                        suffixIcon: IconButton(
-                          onPressed: () {
-                            setState(() {
-                              obscureConfirmPassword =
-                                  !obscureConfirmPassword;
-                            });
-                          },
-                          icon: Icon(
-                            obscureConfirmPassword
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                          ),
-                        ),
+                        suffixIcon: allowPasswordVisibilityToggle
+                            ? IconButton(
+                                onPressed: () {
+                                  setState(() {
+                                    obscureConfirmPassword =
+                                        !obscureConfirmPassword;
+                                  });
+                                },
+                                icon: Icon(
+                                  obscureConfirmPassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              )
+                            : null,
                       ),
                     ),
 
@@ -520,7 +543,7 @@ class _AccountSettingsScreenState
                 width: double.infinity,
                 height: 48,
                 child: OutlinedButton.icon(
-                  onPressed: _resetAccount,
+                  onPressed: isSaving ? null : _resetAccount,
                   icon: const Icon(
                     Icons.restart_alt_rounded,
                   ),

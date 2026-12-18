@@ -121,7 +121,10 @@ class CloudSyncService {
     final safeBatchSize = batchSize < 1
         ? 1
         : (batchSize > 100 ? 100 : batchSize);
-    final queue = await _database.getPendingSyncQueue(limit: safeBatchSize);
+    final queue = await _database.getPendingSyncQueue(
+      limit: safeBatchSize,
+      entityTypes: const ['customers', 'invoices', 'invoice_items', 'payments'],
+    );
 
     if (queue.isEmpty) {
       return const CloudSyncReport(
