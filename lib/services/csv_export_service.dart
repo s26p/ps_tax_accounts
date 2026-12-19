@@ -152,6 +152,119 @@ class CsvExportService {
     return buf.toString();
   }
 
+  static String buildAuditLogsCsv(List<Map<String, dynamic>> logs) {
+    final buf = StringBuffer();
+    buf.writeln(_row([
+      'Timestamp (UTC)',
+      'Operator / Staff',
+      'Action',
+      'Entity',
+      'Entity ID',
+      'Summary',
+    ]));
+    for (final l in logs) {
+      buf.writeln(_row([
+        l['created_at'] ?? '',
+        l['staff_name'] ?? '',
+        l['action'] ?? '',
+        l['entity_type'] ?? '',
+        l['entity_id']?.toString() ?? '',
+        l['summary'] ?? '',
+      ]));
+    }
+    return buf.toString();
+  }
+
+  static String buildHsnSacSummaryCsv(List<Map<String, dynamic>> rows) {
+    final buf = StringBuffer();
+    buf.writeln(_row([
+      'HSN / SAC Code',
+      'Description',
+      'UQC',
+      'GST Rate (%)',
+      'Total Quantity',
+      'Total Value (INR)',
+      'Taxable Value (INR)',
+      'CGST (INR)',
+      'SGST (INR)',
+      'IGST (INR)',
+    ]));
+    for (final r in rows) {
+      buf.writeln(_row([
+        r['hsn_sac'] ?? '998233',
+        r['description'] ?? '',
+        r['uqc'] ?? 'OTH-OTHERS',
+        ((r['gst_rate'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['total_qty'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['total_value'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['taxable_value'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['cgst'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['sgst'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['igst'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+      ]));
+    }
+    return buf.toString();
+  }
+
+  static String buildTds26asCsv(List<Map<String, dynamic>> rows) {
+    final buf = StringBuffer();
+    buf.writeln(_row([
+      'Payment Date',
+      'Client Name',
+      'Client PAN',
+      'Invoice Number',
+      'Mode',
+      'Cash Received (INR)',
+      'TDS Deducted (INR)',
+      'Total Settled (INR)',
+      'Notes',
+    ]));
+    for (final r in rows) {
+      final cash = (r['amount'] as num?)?.toDouble() ?? 0.0;
+      final tds = (r['tds_amount'] as num?)?.toDouble() ?? 0.0;
+      buf.writeln(_row([
+        r['payment_date'] ?? '',
+        r['customer_name'] ?? '',
+        r['customer_pan'] ?? '',
+        r['invoice_number'] ?? 'Advance / Unlinked',
+        r['payment_mode'] ?? '',
+        cash.toStringAsFixed(2),
+        tds.toStringAsFixed(2),
+        (cash + tds).toStringAsFixed(2),
+        r['notes'] ?? '',
+      ]));
+    }
+    return buf.toString();
+  }
+
+  static String buildGstr2bReconciliationCsv(
+      List<Map<String, dynamic>> entries) {
+    final buf = StringBuffer();
+    buf.writeln(_row([
+      'Match Status',
+      'Supplier GSTIN',
+      'Supplier Name',
+      'Invoice / Ref No',
+      '2B Taxable / Tax (INR)',
+      'Books GST / ITC (INR)',
+      'Difference (INR)',
+    ]));
+    for (final e in entries) {
+      final pTax = (e['portal_tax'] as num?)?.toDouble() ?? 0.0;
+      final bTax = (e['books_tax'] as num?)?.toDouble() ?? 0.0;
+      buf.writeln(_row([
+        e['status'] ?? '',
+        e['gstin'] ?? '',
+        e['supplier_name'] ?? '',
+        e['invoice_no'] ?? '',
+        pTax.toStringAsFixed(2),
+        bTax.toStringAsFixed(2),
+        (pTax - bTax).toStringAsFixed(2),
+      ]));
+    }
+    return buf.toString();
+  }
+
   static Uint8List encodeCsvWithBom(String csvContent) {
     const bom = [0xEF, 0xBB, 0xBF];
     final normalized =

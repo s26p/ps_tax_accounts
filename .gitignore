@@ -91,6 +91,7 @@ database_helper_before_fix.txt
 # Exclude all old backup source files
 *.backup*
 *_backup*
+!lib/services/auto_backup_service.dart
 *_before_*
 *.fix-backup-*
 *.login-debug-backup

@@ -6,6 +6,7 @@ import '../database/database_helper.dart';
 import '../services/csv_export_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/app_strings.dart';
 import '../widgets/app_lock_gate.dart';
 import '../widgets/bulk_reminder_sheet.dart';
 import '../widgets/executive_ui.dart';
@@ -956,16 +957,19 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Client Directory',
-              style: TextStyle(
+            Text(
+              AppStrings.screenClients,
+              style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 18,
                 letterSpacing: -0.3,
               ),
             ),
             Text(
-              '${customers.length} Registered Accounts • Tax Clients',
+              AppStrings.t(
+                '${customers.length} Registered Accounts • Tax Clients',
+                '${customers.length} பதிவு கிளையன்ட்கள் • வரி கணக்குகள்',
+              ),
               style: const TextStyle(
                 fontSize: 10.5,
                 color: Color(0xFF64748B),

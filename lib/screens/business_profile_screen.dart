@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../utils/app_strings.dart';
 import '../utils/validators.dart';
 
 class BusinessProfileScreen extends StatefulWidget {
@@ -40,6 +42,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
 
   bool isLoading = true;
   bool isSaving = false;
+  List<Map<String, dynamic>> _firmProfiles = [];
+  int? _activeFirmId;
 
   void _onFieldChanged() {
     if (mounted) {
@@ -106,8 +110,18 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       invoicePrefixController.text =
           preferences.getString('invoice_prefix') ?? 'PSTC-INV';
 
+      final firms = await DatabaseHelper.instance.getFirmProfiles();
+      final defFirm = firms.cast<Map<String, dynamic>?>().firstWhere(
+            (f) => (f?['is_default'] as num?)?.toInt() == 1,
+            orElse: () => firms.isNotEmpty ? firms.first : null,
+          );
+
       if (!mounted) return;
-      setState(() => isLoading = false);
+      setState(() {
+        _firmProfiles = firms;
+        _activeFirmId = (defFirm?['id'] as num?)?.toInt();
+        isLoading = false;
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() => isLoading = false);
@@ -186,6 +200,24 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       final resolvedPrefix = cleanedPrefix.isEmpty ? 'PSTC-INV' : cleanedPrefix;
       await preferences.setString('invoice_prefix', resolvedPrefix);
 
+      final savedFirmId = await DatabaseHelper.instance.saveFirmProfile({
+        if (_activeFirmId != null && _activeFirmId! > 0) 'id': _activeFirmId,
+        'firm_name': bName,
+        'gstin': gstin,
+        'pan': pan,
+        'mobile': mobile,
+        'email': email,
+        'address': address,
+        'bank_name': bankName,
+        'bank_account': accNumber,
+        'bank_ifsc': ifsc,
+        'upi_id': preferences.getString('upi_id') ?? '',
+        'invoice_prefix': resolvedPrefix,
+        'is_default': 1,
+      });
+      _activeFirmId = savedFirmId;
+      _firmProfiles = await DatabaseHelper.instance.getFirmProfiles();
+
       bool profileSynced = false;
       bool bankSynced = false;
       await preferences.setBool('business_profile_dirty', true);
@@ -249,6 +281,188 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       setState(() => isSaving = false);
       _showMessage('Unable to save Business Profile: $e', isError: true);
     }
+  }
+
+  Future<void> _switchFirm(Map<String, dynamic> firm) async {
+    final firmId = (firm['id'] as num?)?.toInt();
+    if (firmId == null || firmId <= 0) return;
+    await DatabaseHelper.instance.setDefaultFirmProfile(firmId);
+    await DatabaseHelper.instance.logAuditAction(
+      action: 'SWITCH_FIRM',
+      entityType: 'firm',
+      entityId: firmId,
+      summary: 'Switched active firm to ${firm['firm_name'] ?? 'Firm'}',
+    );
+    await _loadBusinessProfile();
+    if (!mounted) return;
+    _showMessage(AppStrings.t(
+      'Switched active firm to ${firm['firm_name']}',
+      'செயல் நிறுவனம் ${firm['firm_name']} ஆக மாற்றப்பட்டது',
+    ));
+  }
+
+  Future<void> _openAddFirmDialog() async {
+    final nameCtrl = TextEditingController();
+    final gstinCtrl = TextEditingController();
+    final prefixCtrl = TextEditingController(text: 'FIRM2');
+    final addrCtrl = TextEditingController();
+    final mobileCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(AppStrings.t('Add Secondary Firm / Branch', 'புதிய நிறுவனம் / கிளை சேர்க்க')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('Firm / Branch Name *', 'நிறுவனம் / கிளை பெயர் *'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: gstinCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('GSTIN (Optional)', 'GSTIN (விருப்பம்)'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: prefixCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('Invoice Prefix (e.g. BR2)', 'பில் முன்னொட்டு'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: mobileCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('Mobile / Phone', 'மொபைல் எண்'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: addrCtrl,
+                maxLines: 2,
+                decoration: InputDecoration(
+                  labelText: AppStrings.t('Branch Address', 'கிளை முகவரி'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppStrings.t('Cancel', 'ரத்து')),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (nameCtrl.text.trim().isEmpty) return;
+              Navigator.pop(ctx, true);
+            },
+            child: Text(AppStrings.t('Create & Switch', 'உருவாக்கி மாற்று')),
+          ),
+        ],
+      ),
+    );
+
+    if (ok == true) {
+      await DatabaseHelper.instance.saveFirmProfile({
+        'firm_name': nameCtrl.text.trim(),
+        'gstin': gstinCtrl.text.trim().toUpperCase(),
+        'pan': gstinCtrl.text.trim().length >= 12
+            ? gstinCtrl.text.trim().substring(2, 12).toUpperCase()
+            : '',
+        'mobile': mobileCtrl.text.trim(),
+        'address': addrCtrl.text.trim(),
+        'invoice_prefix': prefixCtrl.text.trim().isNotEmpty
+            ? prefixCtrl.text.trim().toUpperCase()
+            : 'FIRM',
+        'is_default': 1,
+      });
+      await _loadBusinessProfile();
+    }
+  }
+
+  Widget _buildMultiFirmCard() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.domain_add_rounded, size: 20, color: primaryRed),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  AppStrings.t('Firm / Branch Profiles (${_firmProfiles.length})',
+                      'நிறுவன / கிளை சுயவிவரங்கள் (${_firmProfiles.length})'),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _openAddFirmDialog,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: Text(AppStrings.t('Add Firm', 'சேர்')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _firmProfiles.map((f) {
+              final id = (f['id'] as num?)?.toInt() ?? 0;
+              final isDef = (f['is_default'] as num?)?.toInt() == 1 || id == _activeFirmId;
+              final name = (f['firm_name'] ?? 'Firm').toString();
+              final gstin = (f['gstin'] ?? '').toString();
+              return InputChip(
+                selected: isDef,
+                selectedColor: const Color(0xFFDCFCE7),
+                avatar: Icon(
+                  isDef ? Icons.check_circle_rounded : Icons.business_outlined,
+                  size: 16,
+                  color: isDef ? const Color(0xFF15803D) : const Color(0xFF475569),
+                ),
+                label: Text(
+                  gstin.isNotEmpty ? '$name ($gstin)' : name,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isDef ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+                onPressed: isDef ? null : () => _switchFirm(f),
+                onDeleted: (!isDef && _firmProfiles.length > 1)
+                    ? () async {
+                        await DatabaseHelper.instance.deleteFirmProfile(id);
+                        await _loadBusinessProfile();
+                      }
+                    : null,
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showMessage(String message, {bool isError = false}) {
@@ -350,7 +564,11 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
               children: [
                 // 1. EXECUTIVE MNC CORPORATE IDENTITY CARD
                 _buildExecutiveIdentityCard(),
-                const SizedBox(height: 22),
+                const SizedBox(height: 16),
+
+                // 1B. MULTI-FIRM PROFILES SWITCHER
+                _buildMultiFirmCard(),
+                const SizedBox(height: 20),
 
                 // 2. GROUP 1: LEGAL ENTITY & TAX IDENTIFIERS
                 _buildCardGroup(

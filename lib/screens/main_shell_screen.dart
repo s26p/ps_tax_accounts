@@ -17,6 +17,7 @@ import 'item_catalog_screen.dart';
 import 'payment_management_screen.dart';
 import 'reports_screen.dart';
 import 'settings_screen.dart';
+import 'staff_audit_screen.dart';
 
 class MainShellScreen extends StatefulWidget {
   final int initialIndex;
@@ -631,6 +632,19 @@ class _MoreHubTab extends StatelessWidget {
                     icon: Icons.settings_rounded,
                     color: AppColors.slate,
                     onTap: () => _push(context, const SettingsScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Staff Roles & Audit Log',
+                      'பணியாளர்கள் & செயல் பதிவேடு',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Switch operator, set staff PIN & audit transaction history',
+                      'பணியாளர் மாற்றம், PIN & செயல் வரலாற்றைப் பார்க்க',
+                    ),
+                    icon: Icons.badge_outlined,
+                    color: AppColors.sapphire,
+                    onTap: () => _push(context, const StaffAuditScreen()),
                   ),
                 ],
               ),

@@ -98,6 +98,29 @@ class CustomerLedgerPdfService {
       prefs.getString('bank_upi'),
       prefs.getString('upi_id'),
     ]);
+    final showLogo = prefs.getBool('invoice_pdf_show_logo') ?? true;
+    final showSig = prefs.getBool('invoice_pdf_show_signature') ?? true;
+    final showSeal = prefs.getBool(InvoicePdfService.prefShowSealKey) ?? true;
+    final logoImage = showLogo
+        ? await InvoicePdfService.loadBrandingImage(
+            prefs,
+            prefB64Key: InvoicePdfService.prefCustomLogoB64Key,
+            fallbackAsset: 'assets/images/logo.png',
+          )
+        : null;
+    final signatureImage = showSig
+        ? await InvoicePdfService.loadBrandingImage(
+            prefs,
+            prefB64Key: InvoicePdfService.prefCustomSignatureB64Key,
+            fallbackAsset: 'assets/images/signature.png',
+          )
+        : null;
+    final sealImage = showSeal
+        ? await InvoicePdfService.loadBrandingImage(
+            prefs,
+            prefB64Key: InvoicePdfService.prefCustomSealB64Key,
+          )
+        : null;
     final hasBankDetails = bankName.isNotEmpty ||
         bankAcc.isNotEmpty ||
         bankIfsc.isNotEmpty ||
@@ -193,6 +216,10 @@ class CustomerLedgerPdfService {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
+                  if (logoImage != null) ...[
+                    pw.Image(logoImage, width: 42, height: 42),
+                    pw.SizedBox(width: 10),
+                  ],
                   pw.Expanded(
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -662,7 +689,20 @@ class CustomerLedgerPdfService {
                               color: _darkBlack,
                             ),
                           ),
-                          pw.SizedBox(height: 34),
+                          pw.SizedBox(height: 4),
+                          pw.Row(
+                            mainAxisAlignment: pw.MainAxisAlignment.end,
+                            children: [
+                              if (sealImage != null) ...[
+                                pw.Image(sealImage, width: 38, height: 38),
+                                pw.SizedBox(width: 8),
+                              ],
+                              if (signatureImage != null)
+                                pw.Image(signatureImage, width: 80, height: 30)
+                              else
+                                pw.SizedBox(height: 30),
+                            ],
+                          ),
                           pw.Container(
                             width: 130,
                             decoration: const pw.BoxDecoration(
@@ -700,7 +740,20 @@ class CustomerLedgerPdfService {
                         color: _darkBlack,
                       ),
                     ),
-                    pw.SizedBox(height: 34),
+                    pw.SizedBox(height: 4),
+                    pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.end,
+                      children: [
+                        if (sealImage != null) ...[
+                          pw.Image(sealImage, width: 38, height: 38),
+                          pw.SizedBox(width: 8),
+                        ],
+                        if (signatureImage != null)
+                          pw.Image(signatureImage, width: 80, height: 30)
+                        else
+                          pw.SizedBox(height: 30),
+                      ],
+                    ),
                     pw.Container(
                       width: 130,
                       decoration: const pw.BoxDecoration(

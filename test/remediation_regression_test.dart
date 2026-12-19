@@ -5,12 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ps_tax_accounts/database/database_helper.dart';
 import 'package:ps_tax_accounts/models/invoice.dart';
+import 'package:ps_tax_accounts/screens/gstr3b_itc_screen.dart';
+import 'package:ps_tax_accounts/services/auto_backup_service.dart';
 import 'package:ps_tax_accounts/services/csv_export_service.dart';
 import 'package:ps_tax_accounts/services/customer_ledger_pdf_service.dart';
 import 'package:ps_tax_accounts/services/gst_lookup_service.dart';
 import 'package:ps_tax_accounts/services/invoice_pdf_service.dart';
+import 'package:ps_tax_accounts/services/payment_receipt_pdf_service.dart';
 import 'package:ps_tax_accounts/services/payment_reminder_service.dart';
 import 'package:ps_tax_accounts/theme/app_theme.dart';
+import 'package:ps_tax_accounts/utils/app_strings.dart';
 import 'package:ps_tax_accounts/utils/financial_year.dart';
 import 'package:ps_tax_accounts/utils/number_to_words.dart';
 import 'package:ps_tax_accounts/utils/validators.dart';
@@ -557,6 +561,244 @@ void main() {
         },
       );
       expect(ledgerBytes.length, greaterThan(500));
+    });
+
+    test('TDS settlement, Money Receipt PDF & 26AS Receivables summary', () async {
+      SharedPreferences.setMockInitialValues({});
+      await useIsolatedDb();
+      final db = DatabaseHelper.instance;
+      final cid = await db.insertCustomer({
+        'name': 'Ramesh Industries',
+        'pan': 'AABCR1234K',
+        'mobile': '9876543210',
+      });
+      final invId = await db.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-INV-0101',
+          'invoice_date': '2026-05-01',
+          'customer_id': cid,
+          'service': 'Audit Fee',
+          'quantity': 1.0,
+          'rate': 10000.0,
+          'gst_percent': 0.0,
+          'gst_type': 'WITHOUT_GST',
+          'subtotal': 10000.0,
+          'cgst': 0.0,
+          'sgst': 0.0,
+          'igst': 0.0,
+          'gst_amount': 0.0,
+          'total': 10000.0,
+          'payment_status': 'PENDING',
+          'paid_amount': 0.0,
+          'doc_type': 'INVOICE',
+        },
+        items: const [],
+      );
+
+      final payId = await db.recordInvoicePayment(
+        invoiceId: invId,
+        amount: 9000.0,
+        tdsAmount: 1000.0,
+        paymentMode: 'Bank Transfer',
+        paymentDate: DateTime(2026, 5, 5),
+      );
+      expect(payId, greaterThan(0));
+      expect(await db.getCustomerTotalPaid(cid), 9000.0);
+      expect(await db.getCustomerTotalTds(cid), 1000.0);
+      expect(await db.getCustomerNetBalance(cid), 0.0);
+
+      final invRow = await db.getInvoiceById(invId);
+      expect(invRow?['payment_status'], 'PAID');
+      expect((invRow?['paid_amount'] as num).toDouble(), 10000.0);
+
+      final tdsReport = await db.getTdsSummaryReport();
+      expect((tdsReport['total_tds'] as num).toDouble(), 1000.0);
+      expect((tdsReport['total_cash'] as num).toDouble(), 9000.0);
+
+      final payRow = await db.getPaymentById(payId);
+      expect(payRow, isNotNull);
+      final receiptPdf =
+          await PaymentReceiptPdfService.generateReceiptBytes(payRow!);
+      expect(receiptPdf.length, greaterThan(500));
+    });
+
+    test('Advance auto-adjust, FY invoice series, Multi-firm & Staff Audit log', () async {
+      SharedPreferences.setMockInitialValues({'invoice_fy_series_enabled': true});
+      await useIsolatedDb();
+      final db = DatabaseHelper.instance;
+
+      final fyTag = DatabaseHelper.currentShortFyTag();
+      final n1 = await db.getNextInvoiceNumber();
+      final n2 = await db.getNextInvoiceNumber();
+      expect(n1, 'PSTC/$fyTag/0001');
+      expect(n2, 'PSTC/$fyTag/0002');
+
+      final firmId = await db.saveFirmProfile({
+        'firm_name': 'PS Advisory LLP',
+        'gstin': '33AABFP1111K1Z5',
+        'invoice_prefix': 'PSA',
+        'is_default': 1,
+      });
+      await db.setActiveStaffName('Karthik CA', role: 'ACCOUNTANT');
+
+      final cid = await db.insertCustomer({
+        'name': 'Vetri Traders',
+        'mobile': '9876543211',
+      });
+      await db.recordQuickPayment(
+        customerId: cid,
+        amount: 2500.0,
+        paymentMode: 'UPI',
+      );
+      final invId = await db.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': n1,
+          'invoice_date': '2026-06-01',
+          'customer_id': cid,
+          'firm_id': firmId,
+          'service': 'Monthly GST Filing',
+          'quantity': 1.0,
+          'rate': 1000.0,
+          'gst_percent': 0.0,
+          'gst_type': 'WITHOUT_GST',
+          'subtotal': 1000.0,
+          'cgst': 0.0,
+          'sgst': 0.0,
+          'igst': 0.0,
+          'gst_amount': 0.0,
+          'total': 1000.0,
+          'doc_type': 'INVOICE',
+        },
+        items: const [],
+      );
+      final adj = await db.applyAvailableAdvanceToInvoice(invId, cid);
+      expect(adj, 1000.0);
+      expect(await db.getCustomerNetBalance(cid), -1500.0);
+
+      final logs = await db.getAuditLogs();
+      expect(
+        logs.any((l) => l['action'] == 'ADJUST_ADVANCE' && l['staff_name'] == 'Karthik CA'),
+        isTrue,
+      );
+    });
+
+    test('Table 12 HSN summary, GSTR-2B reconciliation, catalog sync & auto-backup rotation', () async {
+      SharedPreferences.setMockInitialValues({
+        'consultancy_services': ['GST Advisory|998233'],
+        'auto_backup_frequency': 'DAILY',
+      });
+      await useIsolatedDb();
+      final db = DatabaseHelper.instance;
+
+      final cid = await db.insertCustomer({
+        'name': 'Lakshmi Textiles',
+        'mobile': '9876543212',
+      });
+      await db.insertInvoiceWithItems(
+        invoice: {
+          'invoice_number': 'PSTC-INV-0201',
+          'invoice_date': '2026-06-10',
+          'customer_id': cid,
+          'service': 'GST Advisory',
+          'quantity': 1.0,
+          'rate': 1000.0,
+          'gst_percent': 18.0,
+          'gst_type': 'LOCAL',
+          'subtotal': 1000.0,
+          'cgst': 90.0,
+          'sgst': 90.0,
+          'igst': 0.0,
+          'gst_amount': 180.0,
+          'total': 1180.0,
+          'doc_type': 'INVOICE',
+        },
+        items: [
+          {
+            'service': 'GST Advisory',
+            'sac_code': '998233',
+            'quantity': 1.0,
+            'rate': 1000.0,
+            'gst_percent': 18.0,
+            'subtotal': 1000.0,
+            'cgst': 90.0,
+            'sgst': 90.0,
+            'igst': 0.0,
+            'gst_amount': 180.0,
+            'total': 1180.0,
+          },
+        ],
+      );
+
+      final hsnRows = await db.getHsnSacSummaryReport();
+      expect(hsnRows, hasLength(1));
+      expect(hsnRows.first['hsn_sac'], '998233');
+      expect((hsnRows.first['taxable_value'] as num).toDouble(), 1000.0);
+
+      // GSTR-2B JSON parsing & book expense matching
+      final portalJson = jsonEncode({
+        'docdata': {
+          'b2b': [
+            {
+              'ctin': '33AAECS1234F1Z2',
+              'trdnm': 'SoftTech Cloud',
+              'inv': [
+                {'inum': 'INV-99', 'txval': 1000, 'cgst': 90, 'sgst': 90, 'igst': 0},
+              ],
+            },
+          ],
+        },
+      });
+      final portalDocs = Gstr2bReconciler.parsePortalFileContent(portalJson);
+      expect(portalDocs, hasLength(1));
+      final matched = Gstr2bReconciler.reconcile(
+        portalDocs: portalDocs,
+        bookExpenses: [
+          {
+            'id': 1,
+            'vendor_gstin': '33AAECS1234F1Z2',
+            'invoice_no': 'INV-99',
+            'vendor_name': 'SoftTech Cloud',
+            'gst_amount': 180.0,
+          },
+        ],
+      );
+      expect(matched.first['status'], 'MATCHED');
+
+      // Bidirectional Catalog <-> Service Settings sync
+      final synced = await db.syncConsultancyServicesWithCatalog();
+      expect(synced, greaterThan(0));
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList('consultancy_services') ?? [];
+      expect(list.any((s) => s.startsWith('GST Advisory|')), isTrue);
+      expect(list.any((s) => s.contains('Income Tax Return')), isTrue);
+
+      // Tamil DSC & Docs WhatsApp messages
+      await AppStrings.setLocale('ta');
+      final dscTa = PaymentReminderService.buildDscRenewalMessage(
+        clientName: 'Suresh',
+        expiryDate: '2026-12-30',
+        daysRemaining: 5,
+        useTamil: true,
+      );
+      expect(dscTa, contains('Digital Signature Certificate'));
+      await AppStrings.setLocale('en');
+
+      // Auto-backup 5-file retention check
+      final backupDir = await Directory.systemTemp.createTemp('pstc_autobak_');
+      addTearDown(() async {
+        if (await backupDir.exists()) {
+          await backupDir.delete(recursive: true);
+        }
+      });
+      for (int i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await AutoBackupService.runAutoBackupIfDue(
+          force: true,
+          overrideDir: backupDir,
+        );
+      }
+      final snaps = await AutoBackupService.listAutoBackups(overrideDir: backupDir);
+      expect(snaps.length, lessThanOrEqualTo(5));
     });
   });
 }

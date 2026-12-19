@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/invoice_pdf_service.dart';
+import '../services/payment_receipt_pdf_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../widgets/app_lock_gate.dart';
 import 'bank_details_screen.dart';
@@ -271,7 +272,7 @@ class _InvoiceDetailsScreenState
         invoiceId: invId,
         invoiceNumber: (inv['invoice_number'] ?? '').toString(),
         pendingDue: pendingDue,
-        onPaymentRecorded: (refreshed, amt) async {
+        onPaymentRecorded: (refreshed, amt, paymentId) async {
           if (!mounted) return;
           setState(() {
             if (refreshed != null) {
@@ -286,6 +287,19 @@ class _InvoiceDetailsScreenState
                 'Payment of ₹${amt.toStringAsFixed(2)} recorded successfully',
               ),
               backgroundColor: Colors.green,
+              action: paymentId > 0
+                  ? SnackBarAction(
+                      label: 'Receipt PDF',
+                      textColor: Colors.white,
+                      onPressed: () {
+                        PaymentReceiptPdfService.openOrShareReceipt(
+                          context,
+                          paymentId,
+                          share: false,
+                        );
+                      },
+                    )
+                  : null,
             ),
           );
         },
@@ -1685,6 +1699,7 @@ class _RecordPaymentSheet extends StatefulWidget {
   final Future<void> Function(
     Map<String, dynamic>? refreshedInvoice,
     double amount,
+    int paymentId,
   ) onPaymentRecorded;
 
   const _RecordPaymentSheet({
@@ -1700,6 +1715,7 @@ class _RecordPaymentSheet extends StatefulWidget {
 
 class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
   late final TextEditingController _amountController;
+  final TextEditingController _tdsController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
   List<String> _modes = ['UPI', 'Cash', 'Bank Transfer', 'Card', 'Cheque', 'Other'];
   String _paymentMode = 'UPI';
@@ -1743,6 +1759,7 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
   @override
   void dispose() {
     _amountController.dispose();
+    _tdsController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -1764,17 +1781,23 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
   }
 
   Future<void> _submit() async {
-    final amt = double.tryParse(_amountController.text.trim()) ?? 0.0;
-    if (amt <= 0) {
+    final amt = _amountController.text.trim().isEmpty
+        ? 0.0
+        : (double.tryParse(_amountController.text.trim()) ?? -1.0);
+    final tds = _tdsController.text.trim().isEmpty
+        ? 0.0
+        : (double.tryParse(_tdsController.text.trim()) ?? -1.0);
+    final totalSettled = amt + tds;
+    if (amt < 0 || tds < 0 || totalSettled <= 0) {
       setState(
-        () => _modalError = 'Enter a valid payment amount greater than ₹0.',
+        () => _modalError = 'Enter a valid payment or TDS amount greater than ₹0.',
       );
       return;
     }
-    if (amt > widget.pendingDue + 0.01) {
+    if (totalSettled > widget.pendingDue + 0.01) {
       setState(
         () => _modalError =
-            'Amount cannot exceed pending due of ₹${widget.pendingDue.toStringAsFixed(2)}.',
+            'Total (Cash + TDS) cannot exceed pending due of ₹${widget.pendingDue.toStringAsFixed(2)}.',
       );
       return;
     }
@@ -1784,9 +1807,10 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
       _modalError = null;
     });
     try {
-      await DatabaseHelper.instance.recordInvoicePayment(
+      final pid = await DatabaseHelper.instance.recordInvoicePayment(
         invoiceId: widget.invoiceId,
         amount: amt,
+        tdsAmount: tds,
         paymentMode: _paymentMode,
         notes: _notesController.text.trim(),
         paymentDate: _paymentDate,
@@ -1797,7 +1821,7 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
           await DatabaseHelper.instance.getInvoiceById(widget.invoiceId);
       if (!mounted) return;
       Navigator.pop(context);
-      await widget.onPaymentRecorded(refreshed, amt);
+      await widget.onPaymentRecorded(refreshed, totalSettled, pid);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1881,8 +1905,19 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                labelText: 'Payment Amount (₹) *',
+                labelText: 'Cash / Bank Amount (₹) *',
                 prefixIcon: Icon(Icons.currency_rupee),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _tdsController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'TDS Deducted (₹, Optional - Sec 194J/C)',
+                prefixIcon: Icon(Icons.percent_rounded),
                 border: OutlineInputBorder(),
               ),
             ),

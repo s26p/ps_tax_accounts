@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../services/auto_backup_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/notification_service.dart';
 import '../utils/app_strings.dart';
@@ -30,14 +31,56 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   static const int backupVersion = 1;
 
   bool _isBusy = false;
+  String _autoFreq = 'DAILY';
+  String _lastAutoRun = '';
+  List<File> _autoBackups = [];
 
-  String _timestamp() {
-    final now = DateTime.now();
+  @override
+  void initState() {
+    super.initState();
+    _loadAutoBackupStatus();
+  }
 
-    String two(int value) => value.toString().padLeft(2, '0');
+  Future<void> _loadAutoBackupStatus() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final freq = (prefs.getString(AutoBackupService.prefFrequencyKey) ?? 'DAILY')
+          .toUpperCase();
+      final last = prefs.getString(AutoBackupService.prefLastRunKey) ?? '';
+      final files = await AutoBackupService.listAutoBackups();
+      if (!mounted) return;
+      setState(() {
+        _autoFreq = ['OFF', 'DAILY', 'WEEKLY'].contains(freq) ? freq : 'DAILY';
+        _lastAutoRun = last;
+        _autoBackups = files;
+      });
+    } catch (_) {}
+  }
 
-    return '${now.year}-${two(now.month)}-${two(now.day)}'
-        '_${two(now.hour)}-${two(now.minute)}-${two(now.second)}';
+  Future<void> _setAutoFrequency(String freq) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AutoBackupService.prefFrequencyKey, freq);
+    if (!mounted) return;
+    setState(() => _autoFreq = freq);
+    _message('Auto-backup schedule updated to $freq.');
+  }
+
+  Future<void> _runAutoSnapshotNow() async {
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+    try {
+      final file = await AutoBackupService.runAutoBackupIfDue(force: true);
+      await _loadAutoBackupStatus();
+      if (file != null) {
+        _message('Auto-backup saved (${file.uri.pathSegments.last}).');
+      } else {
+        _message('Auto-backup completed.');
+      }
+    } catch (e) {
+      _message('Auto-backup failed: $e');
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
   }
 
   static const Set<String> _excludedPreferenceKeys = <String>{
@@ -53,38 +96,6 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   static const Set<String> _doublePreferenceKeys = <String>{
     'invoice_default_gst',
   };
-
-  Future<Map<String, dynamic>> _readPreferences() async {
-    final prefs = await SharedPreferences.getInstance();
-    final result = <String, dynamic>{};
-
-    for (final key in prefs.getKeys()) {
-      if (_excludedPreferenceKeys.contains(key)) continue;
-
-      final value = prefs.get(key);
-
-      if (_isSupportedPreferenceValue(value)) {
-        result[key] = value;
-      }
-    }
-
-    return result;
-  }
-
-  bool _isSupportedPreferenceValue(dynamic value) {
-    if (value is String ||
-        value is bool ||
-        value is int ||
-        value is double) {
-      return true;
-    }
-
-    if (value is List) {
-      return value.every((item) => item is String);
-    }
-
-    return false;
-  }
 
   Map<String, dynamic> _validateBackup(Uint8List fileBytes) {
     if (fileBytes.isEmpty) {
@@ -141,7 +152,8 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
     for (final entry in preferences.entries) {
       if (_excludedPreferenceKeys.contains(entry.key)) continue;
-      if (entry.key.isEmpty || !_isSupportedPreferenceValue(entry.value)) {
+      if (entry.key.isEmpty ||
+          !AutoBackupService.isSupportedPreferenceValue(entry.value)) {
         throw FormatException(
           'Unsupported setting value in backup: ${entry.key}',
         );
@@ -234,31 +246,13 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     setState(() => _isBusy = true);
 
     try {
-      final databaseBytes =
-          await DatabaseHelper.instance.createBackupBytes();
-
-      if (databaseBytes.isEmpty) {
-        throw Exception('Database backup returned no data.');
-      }
-
-      final preferences = await _readPreferences();
-
-      final backup = <String, dynamic>{
-        'format': backupFormat,
-        'version': backupVersion,
-        'created_at': DateTime.now().toIso8601String(),
-        'database': base64Encode(databaseBytes),
-        'preferences': preferences,
-      };
-
-      final bytes = Uint8List.fromList(
-        utf8.encode(jsonEncode(backup)),
-      );
+      final bytes = await AutoBackupService.buildBackupEnvelopeBytes();
 
       final savedUri = await AppLockGate.runWithoutLock(
         () => FilePicker.saveFile(
           dialogTitle: 'Save PS Tax Consultancy Backup',
-          fileName: 'PS_Tax_Consultancy_${_timestamp()}.pstcbackup',
+          fileName:
+              'PS_Tax_Consultancy_${DateTime.now().toIso8601String().split('T').first}.pstcbackup',
           bytes: bytes,
           mimeType: 'application/octet-stream',
         ),
@@ -338,41 +332,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       }
 
       final fileBytes = await picked.readAsBytes();
-      final decoded = _validateBackup(fileBytes);
-
-      final databaseBytes = Uint8List.fromList(
-        base64Decode(decoded['database'] as String),
-      );
-
-      final preferences =
-          decoded['preferences'] as Map<String, dynamic>;
-
-      // Stop active Cloud listeners before replacing SQLite so remote events
-      // never race or overwrite during file swap.
-      FirestoreSyncService.instance.cancelListeners();
-      FirestoreSyncService.instance.resetSyncState();
-
-      // DatabaseHelper validates SQLite integrity and required tables,
-      // and keeps a safety copy of the current database.
-      await DatabaseHelper.instance.restoreBackupBytes(databaseBytes);
-
-      await _restorePreferences(preferences);
-      await AppStrings.loadSavedLocale();
-      try {
-        await NotificationService.instance.syncAllPreferencesFromStorage(
-          requestPermission: false,
-        );
-      } catch (_) {}
-      if (FirestoreSyncService.instance.isFirebaseReady) {
-        try {
-          FirestoreSyncService.instance.initialize();
-        } catch (_) {}
-      }
-      FirestoreSyncService.instance.syncEventNotifier.value++;
-
-      _message(
-        'Restore completed. Please close and reopen the app.',
-      );
+      await _applyBackupBytes(fileBytes);
     } on FormatException catch (e) {
       _message('Backup file validation failed: ${e.message}');
     } catch (e) {
@@ -382,6 +342,157 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         setState(() => _isBusy = false);
       }
     }
+  }
+
+  Future<void> _applyBackupBytes(Uint8List fileBytes) async {
+    final decoded = _validateBackup(fileBytes);
+    final databaseBytes = Uint8List.fromList(
+      base64Decode(decoded['database'] as String),
+    );
+    final preferences = decoded['preferences'] as Map<String, dynamic>;
+
+    // Stop active Cloud listeners before replacing SQLite so remote events
+    // never race or overwrite during file swap.
+    FirestoreSyncService.instance.cancelListeners();
+    FirestoreSyncService.instance.resetSyncState();
+
+    // DatabaseHelper validates SQLite integrity and required tables,
+    // and keeps a safety copy of the current database.
+    await DatabaseHelper.instance.restoreBackupBytes(databaseBytes);
+
+    await _restorePreferences(preferences);
+    await AppStrings.loadSavedLocale();
+    try {
+      await NotificationService.instance.syncAllPreferencesFromStorage(
+        requestPermission: false,
+      );
+    } catch (_) {}
+    if (FirestoreSyncService.instance.isFirebaseReady) {
+      try {
+        FirestoreSyncService.instance.initialize();
+      } catch (_) {}
+    }
+    FirestoreSyncService.instance.syncEventNotifier.value++;
+    await _loadAutoBackupStatus();
+
+    _message(
+      'Restore completed. Please close and reopen the app.',
+    );
+  }
+
+  Widget _buildAutoBackupCard() {
+    final parsedLast = DateTime.tryParse(_lastAutoRun)?.toLocal();
+    final lastLabel = parsedLast == null
+        ? 'Never'
+        : '${parsedLast.day.toString().padLeft(2, '0')}-${parsedLast.month.toString().padLeft(2, '0')}-${parsedLast.year} ${parsedLast.hour.toString().padLeft(2, '0')}:${parsedLast.minute.toString().padLeft(2, '0')}';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.schedule_rounded, color: Color(0xFF0F766E)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  AppStrings.t(
+                    'Scheduled Auto Local Backup',
+                    'தானியங்கி உள்ளூர் காப்புப்பிரதி',
+                  ),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14.5,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _isBusy ? null : _runAutoSnapshotNow,
+                icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                label: Text(AppStrings.t('Run Now', 'இப்போது சேமி')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Last Snapshot: $lastLabel • Retains last 5 local snapshots',
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            children: [
+              ('OFF', 'Off'),
+              ('DAILY', 'Daily'),
+              ('WEEKLY', 'Weekly'),
+            ].map((item) {
+              return ChoiceChip(
+                label: Text(item.$2),
+                selected: _autoFreq == item.$1,
+                onSelected: (_) => _setAutoFrequency(item.$1),
+              );
+            }).toList(),
+          ),
+          if (_autoBackups.isNotEmpty) ...[
+            const Divider(height: 20),
+            const Text(
+              'Recent Auto Snapshots',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+            ),
+            const SizedBox(height: 6),
+            ..._autoBackups.map((f) {
+              final name = f.uri.pathSegments.last;
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history_rounded, size: 18),
+                title: Text(name, style: const TextStyle(fontSize: 12)),
+                trailing: TextButton(
+                  onPressed: _isBusy
+                      ? null
+                      : () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Restore Snapshot?'),
+                              content: Text('Restore local snapshot $name?'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Restore'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok != true || !mounted) return;
+                          setState(() => _isBusy = true);
+                          try {
+                            final b = await f.readAsBytes();
+                            await _applyBackupBytes(b);
+                          } catch (e) {
+                            _message('Snapshot restore failed: $e');
+                          } finally {
+                            if (mounted) setState(() => _isBusy = false);
+                          }
+                        },
+                  child: const Text('Restore'),
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _actionTile({
@@ -623,6 +734,10 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                 subtitle: 'Import a valid .pstcbackup file to restore accounting records.',
                 onTap: _restoreBackup,
               ),
+              if (!kIsWeb) ...[
+                const SizedBox(height: 8),
+                _buildAutoBackupCard(),
+              ],
               const SizedBox(height: 10),
 
               // IMPORTANT NOTICE CARD

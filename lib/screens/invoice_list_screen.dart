@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
 import '../theme/app_theme.dart';
+import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
 import '../widgets/executive_ui.dart';
 import 'create_invoice_screen.dart';
@@ -1320,21 +1321,22 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
         elevation: 0,
         automaticallyImplyLeading: !widget.embeddedInShell,
 
-        title: const Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Bills & Quotations',
-              style: TextStyle(
+              AppStrings.screenInvoices,
+              style: const TextStyle(
                 fontSize: 20,
-                fontWeight:
-                    FontWeight.bold,
+                fontWeight: FontWeight.bold,
               ),
             ),
             Text(
-              'Tax Invoices, Estimates & Proforma',
-              style: TextStyle(
+              AppStrings.t(
+                'Tax Invoices, Estimates & Proforma',
+                'வரி பில்கள், மதிப்பீடுகள் & புரோஃபார்மா',
+              ),
+              style: const TextStyle(
                 fontSize: 10,
                 color: Colors.white60,
               ),

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -179,6 +180,7 @@ class InvoicePdfService {
         (preferences.getBool('invoice_pdf_show_signature') ?? true);
     final showFooter = showFooterOverride ??
         (preferences.getBool('invoice_pdf_show_footer') ?? true);
+    final showSeal = preferences.getBool(prefShowSealKey) ?? true;
     final includeTerms =
         preferences.getBool('invoice_include_terms_conditions') ?? true;
     final rawFooterOverride = customFooterOverride;
@@ -189,25 +191,28 @@ class InvoicePdfService {
             fallback: 'Thank you for your business.',
           );
 
-    pw.MemoryImage? logoImage;
-    if (showLogo) {
-      try {
-        final logoData = await rootBundle.load('assets/images/logo.png');
-        logoImage = pw.MemoryImage(logoData.buffer.asUint8List());
-      } catch (_) {
-        logoImage = null;
-      }
-    }
+    final pw.MemoryImage? logoImage = showLogo
+        ? await loadBrandingImage(
+            preferences,
+            prefB64Key: prefCustomLogoB64Key,
+            fallbackAsset: 'assets/images/logo.png',
+          )
+        : null;
 
-    pw.MemoryImage? signatureImage;
-    if (showSignature) {
-      try {
-        final sigData = await rootBundle.load('assets/images/signature.png');
-        signatureImage = pw.MemoryImage(sigData.buffer.asUint8List());
-      } catch (_) {
-        signatureImage = null;
-      }
-    }
+    final pw.MemoryImage? signatureImage = showSignature
+        ? await loadBrandingImage(
+            preferences,
+            prefB64Key: prefCustomSignatureB64Key,
+            fallbackAsset: 'assets/images/signature.png',
+          )
+        : null;
+
+    final pw.MemoryImage? sealImage = showSeal
+        ? await loadBrandingImage(
+            preferences,
+            prefB64Key: prefCustomSealB64Key,
+          )
+        : null;
 
     // ----------------------------------------------------------
     // FONTS (WITH SAFE CACHED FALLBACK)
@@ -215,10 +220,25 @@ class InvoicePdfService {
     final (regularFont, boldFont) = await _loadPdfFonts();
 
     // ----------------------------------------------------------
-    // REAL BUSINESS PROFILE (ORIGINAL STORED DATA)
+    // REAL BUSINESS PROFILE (OPTIONAL PER-INVOICE FIRM OVERRIDE)
     // ----------------------------------------------------------
-    final businessName = safeText(
-      preferences.getString('business_name'),
+    final rawFirmId = (invoice['firm_id'] as num?)?.toInt();
+    Map<String, dynamic>? firmOverride;
+    if (rawFirmId != null && rawFirmId > 0) {
+      try {
+        firmOverride = await DatabaseHelper.instance.getFirmProfileById(rawFirmId);
+      } catch (_) {}
+    }
+
+    String pickFirmOrPref(String firmKey, List<String?> prefVals, {String fallback = ''}) {
+      final fVal = safeText(firmOverride?[firmKey]);
+      if (fVal.isNotEmpty) return fVal;
+      return firstNonEmpty(prefVals, fallback: fallback);
+    }
+
+    final businessName = pickFirmOrPref(
+      'firm_name',
+      [preferences.getString('business_name')],
       fallback: 'PS TAX CONSULTANCY',
     );
 
@@ -233,10 +253,14 @@ class InvoicePdfService {
       preferences.getString('business_legal_entity'),
     );
 
-    final businessAddress = firstNonEmpty([
-      preferences.getString('business_address'),
-      preferences.getString('address'),
-    ], fallback: 'Main Road, Sendurai, Ariyalur District, TN - 621714');
+    final businessAddress = pickFirmOrPref(
+      'address',
+      [
+        preferences.getString('business_address'),
+        preferences.getString('address'),
+      ],
+      fallback: 'Main Road, Sendurai, Ariyalur District, TN - 621714',
+    );
 
     final corporateOffice = safeText(
       preferences.getString('business_corporate_office'),
@@ -246,7 +270,7 @@ class InvoicePdfService {
       preferences.getString('business_regional_office'),
     );
 
-    final businessMobile = firstNonEmpty([
+    final businessMobile = pickFirmOrPref('mobile', [
       preferences.getString('business_mobile'),
       preferences.getString('business_phone'),
       preferences.getString('mobile'),
@@ -256,17 +280,21 @@ class InvoicePdfService {
       preferences.getString('business_whatsapp'),
     );
 
-    final businessEmail = firstNonEmpty([
-      preferences.getString('business_email'),
-      preferences.getString('email'),
-    ], fallback: 'pstaxconsultancyoffice@gmail.com');
+    final businessEmail = pickFirmOrPref(
+      'email',
+      [
+        preferences.getString('business_email'),
+        preferences.getString('email'),
+      ],
+      fallback: 'pstaxconsultancyoffice@gmail.com',
+    );
 
-    final businessGstin = firstNonEmpty([
+    final businessGstin = pickFirmOrPref('gstin', [
       preferences.getString('business_gstin'),
       preferences.getString('gstin'),
     ]);
 
-    final businessPan = firstNonEmpty([
+    final businessPan = pickFirmOrPref('pan', [
       preferences.getString('business_pan'),
       preferences.getString('pan'),
     ]);
@@ -282,7 +310,7 @@ class InvoicePdfService {
     // ----------------------------------------------------------
     // REAL BANK DETAILS (ORIGINAL STORED DATA)
     // ----------------------------------------------------------
-    final bankName = firstNonEmpty([
+    final bankName = pickFirmOrPref('bank_name', [
       preferences.getString('bank_name'),
     ]);
 
@@ -291,12 +319,12 @@ class InvoicePdfService {
       businessName,
     ], fallback: 'PS TAX CONSULTANCY');
 
-    final accountNumber = firstNonEmpty([
+    final accountNumber = pickFirmOrPref('bank_account', [
       preferences.getString('bank_account_number'),
       preferences.getString('account_number'),
     ]);
 
-    final ifscCode = firstNonEmpty([
+    final ifscCode = pickFirmOrPref('bank_ifsc', [
       preferences.getString('bank_ifsc'),
       preferences.getString('ifsc_code'),
     ]);
@@ -308,7 +336,7 @@ class InvoicePdfService {
 
     final swiftCode = safeText(preferences.getString('swift_code'));
 
-    final upiId = firstNonEmpty([
+    final upiId = pickFirmOrPref('upi_id', [
       preferences.getString('bank_upi'),
       preferences.getString('upi_id'),
     ]);
@@ -924,6 +952,7 @@ class InvoicePdfService {
                     ownerName: ownerName,
                     preparedBy: preparedBy,
                     signatureImage: signatureImage,
+                    sealImage: sealImage,
                     boldFont: boldFont,
                     regularFont: regularFont,
                   ),
@@ -957,6 +986,7 @@ class InvoicePdfService {
                       ownerName: ownerName,
                       preparedBy: preparedBy,
                       signatureImage: signatureImage,
+                      sealImage: sealImage,
                       boldFont: boldFont,
                       regularFont: regularFont,
                     ),
@@ -2390,6 +2420,31 @@ class InvoicePdfService {
     );
   }
 
+  static const String prefShowSealKey = 'invoice_pdf_show_seal';
+  static const String prefCustomLogoB64Key = 'pdf_custom_logo_b64';
+  static const String prefCustomSignatureB64Key = 'pdf_custom_signature_b64';
+  static const String prefCustomSealB64Key = 'pdf_custom_seal_b64';
+
+  static Future<pw.MemoryImage?> loadBrandingImage(
+    SharedPreferences prefs, {
+    required String prefB64Key,
+    String? fallbackAsset,
+  }) async {
+    final b64 = (prefs.getString(prefB64Key) ?? '').trim();
+    if (b64.isNotEmpty) {
+      try {
+        return pw.MemoryImage(base64Decode(b64));
+      } catch (_) {}
+    }
+    if (fallbackAsset != null && fallbackAsset.isNotEmpty) {
+      try {
+        final data = await rootBundle.load(fallbackAsset);
+        return pw.MemoryImage(data.buffer.asUint8List());
+      } catch (_) {}
+    }
+    return null;
+  }
+
   // ============================================================
   // SIGNATURE BOX
   // ============================================================
@@ -2399,10 +2454,11 @@ class InvoicePdfService {
     required String ownerName,
     required String preparedBy,
     required pw.MemoryImage? signatureImage,
+    pw.MemoryImage? sealImage,
     required pw.Font boldFont,
     required pw.Font regularFont,
   }) {
-    return pw.Column(
+    final sigCol = pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.center,
       children: [
         pw.Text(
@@ -2455,6 +2511,22 @@ class InvoicePdfService {
             ),
           ),
         ],
+      ],
+    );
+
+    if (sealImage == null) return sigCol;
+
+    return pw.Row(
+      mainAxisAlignment: pw.MainAxisAlignment.end,
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children: [
+        pw.Container(
+          width: 48,
+          height: 48,
+          margin: const pw.EdgeInsets.only(right: 8),
+          child: pw.Image(sealImage, fit: pw.BoxFit.contain),
+        ),
+        pw.Expanded(child: sigCol),
       ],
     );
   }

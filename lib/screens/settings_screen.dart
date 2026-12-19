@@ -16,6 +16,7 @@ import 'payment_settings_screen.dart';
 import 'pdf_invoice_design_settings_screen.dart';
 import 'security_settings_screen.dart';
 import 'service_settings_screen.dart';
+import 'staff_audit_screen.dart';
 import 'terms_conditions_settings_screen.dart';
 import '../services/firestore_sync_service.dart';
 import '../utils/app_strings.dart';
@@ -852,20 +853,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Enterprise Settings',
-              style: TextStyle(
+              AppStrings.screenSettings,
+              style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 18,
                 letterSpacing: -0.3,
               ),
             ),
             Text(
-              'PS Tax Consultancy • Office & Accounting Engine',
-              style: TextStyle(
+              AppStrings.t(
+                'PS Tax Consultancy • Office & Accounting Engine',
+                'PS Tax Consultancy • அலுவலகம் & கணக்கு அமைப்புகள்',
+              ),
+              style: const TextStyle(
                 fontSize: 10.5,
                 color: Color(0xFF64748B),
                 fontWeight: FontWeight.w600,
@@ -1013,6 +1017,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 sectionIcon: Icons.admin_panel_settings_rounded,
                 badgeLabel: 'GOVERNANCE',
                 items: [
+                  _corporateTile(
+                    icon: Icons.badge_outlined,
+                    iconColor: AppColors.sapphire,
+                    title: 'Staff Roles & Audit Activity Log',
+                    subtitle: 'Switch active operator/staff and inspect full action history',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const StaffAuditScreen(),
+                        ),
+                      );
+                    },
+                  ),
                   _corporateTile(
                     icon: Icons.translate_rounded,
                     iconColor: AppColors.emerald,

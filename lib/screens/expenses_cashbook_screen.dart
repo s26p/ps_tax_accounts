@@ -5,6 +5,7 @@ import '../database/database_helper.dart';
 import '../services/csv_export_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
 
 class ExpensesCashbookScreen extends StatefulWidget {
@@ -560,16 +561,19 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
         automaticallyImplyLeading: !widget.embeddedInShell,
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Cashbook & Expenses',
-              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+              AppStrings.screenCashbook,
+              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
             ),
             Text(
-              'Daybook, Business Expenses & P&L Statement',
-              style: TextStyle(fontSize: 10.5, color: Colors.white70),
+              AppStrings.t(
+                'Daybook, Business Expenses & P&L Statement',
+                'தினசரி பதிவேடு, செலவுகள் & லாப-நஷ்ட அறிக்கை',
+              ),
+              style: const TextStyle(fontSize: 10.5, color: Colors.white70),
             ),
           ],
         ),

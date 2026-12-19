@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
 import '../widgets/app_lock_gate.dart';
 
@@ -48,8 +49,10 @@ class PaymentReminderService {
     required double pendingAmount,
     String? invoiceNumber,
     String? invoiceDate,
+    bool? useTamil,
   }) async {
     final prefs = await SharedPreferences.getInstance();
+    final isTamil = useTamil ?? AppStrings.isTamil;
 
     final businessName = _firstNonEmptyPref(
       prefs,
@@ -99,6 +102,55 @@ class PaymentReminderService {
     }
 
     final buffer = StringBuffer();
+    if (isTamil) {
+      buffer.writeln('வணக்கம் $name${business.isNotEmpty ? ' ($business)' : ''},');
+      buffer.writeln();
+      buffer.writeln('$businessName சார்பாக இனிய வாழ்த்துகள்!');
+      buffer.writeln();
+      if (invoiceNumber != null && invoiceNumber.isNotEmpty) {
+        buffer.writeln(
+          'பில் எண் #$invoiceNumber${formattedDate.isNotEmpty ? ' ($formattedDate)' : ''} க்கான நிலுவைத் தொகை *$amountFormatted* செலுத்த வேண்டியதை நினைவூட்டுகிறோம்.',
+        );
+      } else {
+        buffer.writeln(
+          'உங்களது நிலுவைத் தொகை *$amountFormatted* விரைவில் செலுத்தும்படி அன்புடன் கேட்டுக்கொள்கிறோம்.',
+        );
+      }
+
+      final hasBankSection =
+          bankAcc.isNotEmpty || bankName.isNotEmpty || bankIfsc.isNotEmpty;
+      if (hasBankSection || upiId.isNotEmpty) {
+        buffer.writeln();
+        buffer.writeln('கீழ்க்காணும் வங்கி அல்லது UPI மூலம் தொகையைச் செலுத்தலாம்:');
+        buffer.writeln();
+      }
+      if (hasBankSection) {
+        buffer.writeln('🏦 வங்கி விவரங்கள்:');
+        if (bankHolder.isNotEmpty) buffer.writeln('• பெயர்: $bankHolder');
+        if (bankName.isNotEmpty) buffer.writeln('• வங்கி: $bankName');
+        if (bankAcc.isNotEmpty) buffer.writeln('• கணக்கு எண்: $bankAcc');
+        if (bankIfsc.isNotEmpty) buffer.writeln('• IFSC: $bankIfsc');
+        if (bankBranch.isNotEmpty) buffer.writeln('• கிளை: $bankBranch');
+        buffer.writeln();
+      }
+      if (upiId.isNotEmpty) {
+        buffer.writeln('📲 UPI PAYMENT:');
+        buffer.writeln('• UPI ID: $upiId');
+        buffer.writeln();
+      }
+      final contactParts = [
+        if (businessPhone.isNotEmpty) businessPhone,
+        if (businessEmail.isNotEmpty) businessEmail,
+      ];
+      if (contactParts.isNotEmpty) {
+        buffer.writeln('தொடர்புக்கு: ${contactParts.join(' / ')}');
+        buffer.writeln();
+      }
+      buffer.writeln('மிக்க நன்றி!');
+      buffer.writeln(businessName);
+      return buffer.toString().trim();
+    }
+
     buffer.writeln('Dear $name${business.isNotEmpty ? ' ($business)' : ''},');
     buffer.writeln();
     buffer.writeln('Greetings from $businessName!');
@@ -247,6 +299,68 @@ class PaymentReminderService {
 
     // Fallback: system share sheet
     return _shareFallback(message);
+  }
+
+  static String buildDscRenewalMessage({
+    required String clientName,
+    required String expiryDate,
+    int daysRemaining = 0,
+    bool isExpired = false,
+    bool useTamil = false,
+    String businessName = 'PS TAX CONSULTANCY',
+  }) {
+    if (useTamil) {
+      final statusText = isExpired
+          ? '*$expiryDate* அன்று காலாவதியாகிவிட்டது'
+          : 'இன்னும் *$daysRemaining நாட்களில் ($expiryDate)* காலாவதியாகிறது';
+      return 'வணக்கம் $clientName,\n\n'
+          'உங்களது *Digital Signature Certificate (DSC)* $statusText.\n'
+          'GST, Income Tax & ROC தாக்கல்களில் தாமதமின்றி இருக்க, தயவுசெய்து புதிய DSC புதுப்பித்தலுக்கு:\n'
+          '1️⃣ PAN & Aadhaar நகல்\n'
+          '2️⃣ சிறிய Video KYC சரிபார்ப்பு\n'
+          'ஆகியவற்றிற்கு எங்களைத் தொடர்பு கொள்ளவும்.\n\n'
+          'நன்றி,\n$businessName';
+    }
+    final statusText = isExpired
+        ? 'expired on *$expiryDate*'
+        : 'expiring in *$daysRemaining days ($expiryDate)*';
+    return 'Dear $clientName,\n\n'
+        'Gentle reminder from *$businessName*: Your Digital Signature Certificate (DSC) is $statusText.\n'
+        'To avoid interruption in GST, Income Tax & MCA/ROC filings, kindly initiate renewal.\n'
+        'Required: PAN, Aadhaar copy & 2-min Video KYC.\n\n'
+        'Thank you!';
+  }
+
+  static String buildComplianceDocsRequestMessage({
+    required String clientName,
+    required String filingType,
+    required String periodLabel,
+    required String dueDate,
+    bool useTamil = false,
+    String businessName = 'PS TAX CONSULTANCY',
+  }) {
+    final upper = filingType.toUpperCase();
+    final checklist = upper.contains('GSTR')
+        ? (useTamil
+            ? '• விற்பனை பில்கள் (Sales Invoices)\n• கொள்முதல் பில்கள் (Purchase Bills / ITC)\n• வங்கி அறிக்கை (Bank Statement)'
+            : '• Sales Invoices / Credit Notes\n• Purchase Bills for Input Tax Credit\n• Monthly Bank Statement')
+        : upper.contains('TDS')
+            ? (useTamil
+                ? '• TDS சலான்கள் & கழிவு விவரம் (Challan & PAN list)'
+                : '• Challan Details & Party-wise Deductee PAN List')
+            : (useTamil
+                ? '• படிவம் 16 / வங்கி அறிக்கை / முதலீட்டு ஆதாரங்கள்'
+                : '• Bank Statements, AIS/26AS & Form 16 / Investment Proofs');
+    if (useTamil) {
+      return 'வணக்கம் $clientName,\n\n'
+          '*$periodLabel* காலத்திற்கான *$filingType* தாக்கல் செய்ய கடைசி தேதி *$dueDate* ஆகும்.\n'
+          'தயவுசெய்து கீழ்க்காணும் ஆவணங்களை அனுப்பி வைக்கவும்:\n$checklist\n\n'
+          'நன்றி,\n$businessName';
+    }
+    return 'Dear $clientName,\n\n'
+        'Reminder from *$businessName*: Your *$filingType* filing for *$periodLabel* is due on *$dueDate*.\n'
+        'Kindly share the following documents at the earliest:\n$checklist\n\n'
+        'Thank you!';
   }
 
   /// Sends reminder directly via SMS.

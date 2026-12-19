@@ -55,6 +55,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<Map<String, dynamic>> _customers = [];
   List<Map<String, dynamic>> _payments = [];
   List<Map<String, dynamic>> _invoices = [];
+  List<Map<String, dynamic>> _hsnSummary = [];
+  Map<String, dynamic> _tdsReport = {};
   String _homeStateCode = '33';
 
   @override
@@ -161,6 +163,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _database.getAllPayments(),
         _database.getInvoices(),
         SharedPreferences.getInstance(),
+        _database.getHsnSacSummaryReport(fyLabel: _selectedFy),
+        _database.getTdsSummaryReport(fyLabel: _selectedFy),
       ]);
       final billing = results[0] as double;
       final collected = results[1] as double;
@@ -168,6 +172,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final payments = results[3] as List<Map<String, dynamic>>;
       final invoices = results[4] as List<Map<String, dynamic>>;
       final prefs = results[5] as SharedPreferences;
+      final hsnRows = results[6] as List<Map<String, dynamic>>;
+      final tdsRep = results[7] as Map<String, dynamic>;
       final homeGstin =
           (prefs.getString('business_gstin') ?? '').trim().toUpperCase();
       final homeState = homeGstin.length >= 2 &&
@@ -183,6 +189,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _customers = customers;
         _payments = payments;
         _invoices = invoices;
+        _hsnSummary = hsnRows;
+        _tdsReport = tdsRep;
         _homeStateCode = homeState;
         _isLoading = false;
       });
@@ -705,6 +713,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'Outstanding':
         return ['Customer', 'Outstanding'];
 
+      case 'HSN/SAC Table 12':
+        return [
+          'HSN/SAC',
+          'Description',
+          'Rate%',
+          'Taxable (Rs.)',
+          'CGST',
+          'SGST',
+          'IGST',
+          'Total',
+        ];
+
+      case 'TDS (26AS)':
+        return [
+          'Date',
+          'Client Name',
+          'PAN',
+          'Invoice No.',
+          'Cash (Rs.)',
+          'TDS (Rs.)',
+        ];
+
       default:
         return ['Details'];
     }
@@ -810,6 +840,35 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ];
         }).toList();
 
+      case 'HSN/SAC Table 12':
+        return _hsnSummary.map((r) {
+          return [
+            (r['hsn_sac'] ?? '998233').toString(),
+            (r['description'] ?? '').toString(),
+            '${((r['gst_rate'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)}%',
+            _pdfMoney((r['taxable_value'] as num?)?.toDouble() ?? 0),
+            _pdfMoney((r['cgst'] as num?)?.toDouble() ?? 0),
+            _pdfMoney((r['sgst'] as num?)?.toDouble() ?? 0),
+            _pdfMoney((r['igst'] as num?)?.toDouble() ?? 0),
+            _pdfMoney((r['total_value'] as num?)?.toDouble() ?? 0),
+          ];
+        }).toList();
+
+      case 'TDS (26AS)':
+        final tRows =
+            (_tdsReport['rows'] as List?)?.cast<Map<String, dynamic>>() ??
+                const [];
+        return tRows.map((r) {
+          return [
+            _date(r['payment_date']),
+            (r['customer_name'] ?? 'Client').toString(),
+            (r['customer_pan'] ?? '-').toString(),
+            (r['invoice_number'] ?? 'Advance').toString(),
+            _pdfMoney((r['amount'] as num?)?.toDouble() ?? 0),
+            _pdfMoney((r['tds_amount'] as num?)?.toDouble() ?? 0),
+          ];
+        }).toList();
+
       default:
         return [];
     }
@@ -851,6 +910,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
           0,
           (sum, customer) => sum + _customerOutstanding(customer['id']),
         );
+
+      case 'HSN/SAC Table 12':
+        return _hsnSummary.fold<double>(
+          0,
+          (sum, r) => sum + ((r['total_value'] as num?)?.toDouble() ?? 0.0),
+        );
+
+      case 'TDS (26AS)':
+        return (_tdsReport['total_tds'] as num?)?.toDouble() ?? 0.0;
 
       default:
         return 0;
@@ -903,6 +971,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       'Payment Collection' => {4},
       'Customer-wise' => {1, 2, 3},
       'Outstanding' => {1},
+      'HSN/SAC Table 12' => {2, 3, 4, 5, 6, 7},
+      'TDS (26AS)' => {4, 5},
       _ => {},
     };
 
@@ -1079,7 +1149,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         grandTotalLabel: 'Report Total ($_selectedReport)',
         grandTotalAmount: reportTotal,
         landscape: _selectedReport == 'Payment Collection' ||
-            _selectedReport == 'GSTR-1 Outward Supplies',
+            _selectedReport == 'GSTR-1 Outward Supplies' ||
+            _selectedReport == 'HSN/SAC Table 12' ||
+            _selectedReport == 'TDS (26AS)',
       ),
     );
   }
@@ -2056,9 +2128,236 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'Outstanding':
         return _buildOutstandingReport();
 
+      case 'HSN/SAC Table 12':
+        return _buildHsnSummaryReport();
+
+      case 'TDS (26AS)':
+        return _buildTdsReport();
+
       default:
         return const SizedBox.shrink();
     }
+  }
+
+  Widget _buildHsnSummaryReport() {
+    if (_hsnSummary.isEmpty) {
+      return const _EmptyReport(
+        message: 'No HSN/SAC outward supplies found for this period.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    final csv =
+                        CsvExportService.buildHsnSacSummaryCsv(_hsnSummary);
+                    CsvExportService.saveOrShareCsv(
+                      context: context,
+                      fileName: 'GSTR1_Table12_HSN_Summary.csv',
+                      csvContent: csv,
+                      share: false,
+                    );
+                  },
+                  icon: const Icon(Icons.download_rounded, size: 17),
+                  label: const Text('Export Table 12 CSV'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final csv =
+                      CsvExportService.buildHsnSacSummaryCsv(_hsnSummary);
+                  CsvExportService.saveOrShareCsv(
+                    context: context,
+                    fileName: 'GSTR1_Table12_HSN_Summary.csv',
+                    csvContent: csv,
+                    share: true,
+                  );
+                },
+                icon: const Icon(Icons.share_rounded, size: 17),
+                label: const Text('Share'),
+              ),
+            ],
+          ),
+        ),
+        ..._hsnSummary.map((r) {
+          final hsn = (r['hsn_sac'] ?? '998233').toString();
+          final desc = (r['description'] ?? 'Consultancy Service').toString();
+          final rate = ((r['gst_rate'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0);
+          final taxVal = (r['taxable_value'] as num?)?.toDouble() ?? 0.0;
+          final c = (r['cgst'] as num?)?.toDouble() ?? 0.0;
+          final s = (r['sgst'] as num?)?.toDouble() ?? 0.0;
+          final ig = (r['igst'] as num?)?.toDouble() ?? 0.0;
+          final tot = (r['total_value'] as num?)?.toDouble() ?? 0.0;
+          return Card(
+            elevation: 1,
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: ListTile(
+              title: Text(
+                'HSN/SAC $hsn ($rate% GST) • $desc',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+              ),
+              subtitle: Text(
+                'Taxable: ₹${taxVal.toStringAsFixed(2)} • CGST: ₹${c.toStringAsFixed(2)} • SGST: ₹${s.toStringAsFixed(2)} • IGST: ₹${ig.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: Text(
+                '₹${tot.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildTdsReport() {
+    final tRows =
+        (_tdsReport['rows'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final totalCash = (_tdsReport['total_cash'] as num?)?.toDouble() ?? 0.0;
+    final totalTds = (_tdsReport['total_tds'] as num?)?.toDouble() ?? 0.0;
+    final totalSettled =
+        (_tdsReport['total_settled'] as num?)?.toDouble() ?? 0.0;
+    if (tRows.isEmpty) {
+      return const _EmptyReport(
+        message: 'No TDS deductions recorded yet. Enter TDS Deducted while recording client payments.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Card(
+          color: const Color(0xFF0F172A),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Total TDS Receivable (Form 26AS)',
+                      style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                    ),
+                    Text(
+                      '₹${totalTds.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                        color: Color(0xFF10B981),
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      'Cash: ₹${totalCash.toStringAsFixed(0)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    Text(
+                      'Settled: ₹${totalSettled.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F766E),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    final csv = CsvExportService.buildTds26asCsv(tRows);
+                    CsvExportService.saveOrShareCsv(
+                      context: context,
+                      fileName: 'PSTC_TDS_26AS_Receivables.csv',
+                      csvContent: csv,
+                      share: false,
+                    );
+                  },
+                  icon: const Icon(Icons.download_rounded, size: 17),
+                  label: const Text('Export 26AS TDS CSV'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final csv = CsvExportService.buildTds26asCsv(tRows);
+                  CsvExportService.saveOrShareCsv(
+                    context: context,
+                    fileName: 'PSTC_TDS_26AS_Receivables.csv',
+                    csvContent: csv,
+                    share: true,
+                  );
+                },
+                icon: const Icon(Icons.share_rounded, size: 17),
+                label: const Text('Share'),
+              ),
+            ],
+          ),
+        ),
+        ...tRows.map((r) {
+          final cash = (r['amount'] as num?)?.toDouble() ?? 0.0;
+          final tds = (r['tds_amount'] as num?)?.toDouble() ?? 0.0;
+          final pan = (r['customer_pan'] ?? '').toString().trim();
+          final invNo = (r['invoice_number'] ?? 'Advance').toString();
+          return Card(
+            elevation: 1,
+            margin: const EdgeInsets.only(bottom: 8),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: ListTile(
+              title: Text(
+                (r['customer_name'] ?? 'Client').toString(),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              subtitle: Text(
+                '${_date(r['payment_date'])} • Inv: $invNo${pan.isNotEmpty ? ' • PAN: $pan' : ''}\nCash: ₹${cash.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: Text(
+                'TDS ₹${tds.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF0F766E),
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
   }
 
   // MAIN SCREEN
@@ -2205,6 +2504,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             children: [
                               'Monthly Billing',
                               'GSTR-1 Outward Supplies',
+                              'HSN/SAC Table 12',
+                              'TDS (26AS)',
                               'Payment Collection',
                               'Customer-wise',
                               'Outstanding',
@@ -2306,6 +2607,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                   }
                                 }
                               });
+                              _loadReports();
                             }
                           },
                         ),

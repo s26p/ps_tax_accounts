@@ -72,6 +72,10 @@ class _CreateInvoiceScreenState
   String instantPaymentMode = 'UPI';
   List<String> availablePaymentModes = ['UPI', 'Cash', 'Bank Transfer', 'Card'];
   bool isLoadingNextNumber = false;
+  double _customerAdvanceCredit = 0.0;
+  bool _applyAdvanceOnSave = false;
+  List<Map<String, dynamic>> _firmProfiles = [];
+  int? _selectedFirmId;
 
   double subtotal = 0;
   double discountAmount = 0;
@@ -173,6 +177,53 @@ class _CreateInvoiceScreenState
       _loadPaymentModePreferences();
       loadDefaultInvoiceSettings();
     }
+    _loadContextMetadata();
+  }
+
+  Future<void> _loadContextMetadata() async {
+    try {
+      final db = DatabaseHelper.instance;
+      final cid = int.tryParse(
+            widget.customer['id']?.toString() ??
+                widget.customer['customer_id']?.toString() ??
+                '',
+          ) ??
+          0;
+      double adv = 0.0;
+      if (cid > 0) {
+        final net = await db.getCustomerNetBalance(cid);
+        if (net < -0.005) adv = -net;
+      }
+      final firms = await db.getFirmProfiles();
+      final editFirmId = (widget.invoice?['firm_id'] as num?)?.toInt();
+      int? defFirmId;
+      for (final f in firms) {
+        final fid = (f['id'] as num?)?.toInt();
+        if (editFirmId != null && fid == editFirmId) {
+          defFirmId = fid;
+          break;
+        }
+        if ((f['is_default'] as num?)?.toInt() == 1) {
+          defFirmId = fid;
+        }
+      }
+      defFirmId ??=
+          firms.isNotEmpty ? (firms.first['id'] as num?)?.toInt() : null;
+
+      if (!isEditMode && widget.invoice == null) {
+        final activeStaff = await db.getActiveStaffName();
+        if (activeStaff.isNotEmpty && mounted) {
+          preparedByController.text = activeStaff;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _customerAdvanceCredit = adv;
+        _applyAdvanceOnSave = !isEditMode && docType == 'INVOICE' && adv > 0.01;
+        _firmProfiles = firms;
+        _selectedFirmId = defFirmId;
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadPaymentModePreferences() async {
@@ -388,6 +439,10 @@ class _CreateInvoiceScreenState
         gstController.text =
             formatGst(defaultGst);
       }
+
+      try {
+        await DatabaseHelper.instance.syncConsultancyServicesWithCatalog();
+      } catch (_) {}
 
       final savedServices = prefs.getStringList('consultancy_services');
       if (savedServices != null && savedServices.isNotEmpty) {
@@ -1421,6 +1476,7 @@ class _CreateInvoiceScreenState
         'prepared_by': preparedByController.text.trim().isNotEmpty
             ? preparedByController.text.trim()
             : 'Office Staff',
+        if (_selectedFirmId != null) 'firm_id': _selectedFirmId,
       };
 
       // ===================================================
@@ -1500,6 +1556,15 @@ class _CreateInvoiceScreenState
         initialPaymentNotes: 'Received at billing',
         initialPaymentDate: selectedInvoiceDate,
       );
+
+      if (_applyAdvanceOnSave &&
+          docType == 'INVOICE' &&
+          _customerAdvanceCredit > 0.01) {
+        await DatabaseHelper.instance.applyAvailableAdvanceToInvoice(
+          invoiceId,
+          customerId,
+        );
+      }
 
       FirestoreSyncService.instance.triggerBackgroundSync();
 
@@ -3527,6 +3592,65 @@ class _CreateInvoiceScreenState
                                 ),
                               ),
                             ],
+                          ),
+                          if (!isEditMode &&
+                              docType == 'INVOICE' &&
+                              _customerAdvanceCredit > 0.01) ...[
+                            const Divider(height: 18),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: AppColors.emeraldSoft,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: AppColors.emeraldBorder),
+                              ),
+                              child: SwitchListTile(
+                                dense: true,
+                                value: _applyAdvanceOnSave,
+                                activeThumbColor: AppColors.emerald,
+                                title: Text(
+                                  'Auto-Adjust Advance Credit (₹${_customerAdvanceCredit.toStringAsFixed(2)})',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.5,
+                                    color: AppColors.emerald,
+                                  ),
+                                ),
+                                subtitle: const Text(
+                                  'Automatically settles this invoice from client advance balance on save',
+                                  style: TextStyle(fontSize: 11),
+                                ),
+                                onChanged: (val) =>
+                                    setState(() => _applyAdvanceOnSave = val),
+                              ),
+                            ),
+                          ],
+                        ],
+                        if (_firmProfiles.length > 1) ...[
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<int>(
+                            initialValue: _selectedFirmId,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Billing Firm / Branch Profile',
+                              isDense: true,
+                              prefixIcon: Icon(Icons.domain_rounded, size: 18),
+                            ),
+                            items: _firmProfiles.map((f) {
+                              final fid = (f['id'] as num?)?.toInt();
+                              final fn = (f['firm_name'] ?? 'Firm').toString();
+                              final gstin = (f['gstin'] ?? '').toString();
+                              return DropdownMenuItem<int>(
+                                value: fid,
+                                child: Text(
+                                  gstin.isNotEmpty ? '$fn ($gstin)' : fn,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (v) =>
+                                setState(() => _selectedFirmId = v),
                           ),
                         ],
                         const SizedBox(height: 10),

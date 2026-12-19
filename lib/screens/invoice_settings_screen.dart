@@ -26,6 +26,7 @@ class _InvoiceSettingsScreenState
 
   String nextInvoiceNumber = 'Loading...';
   String _invoicePrefixDisplay = 'PSTC-INV-';
+  bool fySeriesEnabled = false;
 
   bool isLoading = true;
   bool isSaving = false;
@@ -99,6 +100,8 @@ class _InvoiceSettingsScreenState
           savedDateFormat.isNotEmpty) {
         dateFormat = savedDateFormat;
       }
+
+      fySeriesEnabled = prefs.getBool('invoice_fy_series_enabled') ?? false;
 
       await loadNextInvoiceNumber();
 
@@ -192,6 +195,12 @@ class _InvoiceSettingsScreenState
         'invoice_date_format',
         dateFormat,
       );
+
+      await prefs.setBool(
+        'invoice_fy_series_enabled',
+        fySeriesEnabled,
+      );
+      await loadNextInvoiceNumber();
 
       if (!mounted) return;
 
@@ -433,6 +442,30 @@ class _InvoiceSettingsScreenState
                               fontSize: 12,
                               color: Colors.grey,
                             ),
+                          ),
+                          const Divider(height: 22),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: fySeriesEnabled,
+                            activeThumbColor: primaryRed,
+                            title: const Text(
+                              'FY-Wise Invoice Number Series',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              'Auto-reset 0001 per Financial Year (e.g. PSTC/${DatabaseHelper.currentShortFyTag()}/0001)',
+                              style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                            ),
+                            onChanged: (val) async {
+                              final prefs = await SharedPreferences.getInstance();
+                              await prefs.setBool('invoice_fy_series_enabled', val);
+                              if (!mounted) return;
+                              setState(() => fySeriesEnabled = val);
+                              await loadNextInvoiceNumber();
+                            },
                           ),
                         ],
                       ),

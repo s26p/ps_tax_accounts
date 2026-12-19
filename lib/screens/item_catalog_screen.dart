@@ -55,6 +55,7 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     if (!mounted) return;
     setState(() => _isLoading = true);
     try {
+      await DatabaseHelper.instance.syncConsultancyServicesWithCatalog();
       final rows = await DatabaseHelper.instance
           .getCatalogItems(activeOnly: widget.selectionMode);
       if (!mounted) return;

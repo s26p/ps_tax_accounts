@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/database_helper.dart';
+
 class ConsultancyService {
   final String name;
   final String sacCode;
@@ -150,6 +152,7 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
 
   Future<void> loadServices() async {
     try {
+      await DatabaseHelper.instance.syncConsultancyServicesWithCatalog();
       final prefs = await SharedPreferences.getInstance();
       final savedStrings = prefs.getStringList('consultancy_services');
 
@@ -177,6 +180,9 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       final prefs = await SharedPreferences.getInstance();
       final strings = services.map((s) => s.toStorageString()).toList();
       await prefs.setStringList('consultancy_services', strings);
+      try {
+        await DatabaseHelper.instance.syncConsultancyServicesWithCatalog();
+      } catch (_) {}
       return true;
     } catch (e) {
       if (mounted) {

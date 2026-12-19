@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../services/payment_receipt_pdf_service.dart';
 
 class AddPaymentScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -24,8 +25,13 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   final TextEditingController amountController =
       TextEditingController();
 
+  final TextEditingController tdsController =
+      TextEditingController();
+
   final TextEditingController notesController =
       TextEditingController();
+
+  bool openReceiptAfterSave = false;
 
   DateTime selectedDate = DateTime.now();
 
@@ -59,6 +65,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   @override
   void dispose() {
     amountController.dispose();
+    tdsController.dispose();
     notesController.dispose();
     super.dispose();
   }
@@ -201,24 +208,18 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     if (isSaving) return;
 
     final amountText = amountController.text.trim();
+    final tdsText = tdsController.text.trim();
+    final amount = amountText.isEmpty ? 0.0 : (double.tryParse(amountText) ?? -1.0);
+    final tdsAmount = tdsText.isEmpty ? 0.0 : (double.tryParse(tdsText) ?? -1.0);
 
-    if (amountText.isEmpty) {
+    if (amount < 0 || tdsAmount < 0 || (amount + tdsAmount) <= 0) {
       _showMessage(
-        'Please enter payment amount.',
+        'Please enter a valid payment or TDS amount greater than zero.',
         isError: true,
       );
       return;
     }
-
-    final amount = double.tryParse(amountText);
-
-    if (amount == null || amount <= 0) {
-      _showMessage(
-        'Please enter a valid payment amount.',
-        isError: true,
-      );
-      return;
-    }
+    final totalSettled = amount + tdsAmount;
 
     final customerId = (widget.customer['id'] as num?)?.toInt() ??
         int.tryParse(widget.customer['id']?.toString() ?? '') ??
@@ -246,18 +247,18 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
     }
 
     final bool isOverpaymentOrAdvance = outstanding <= 0.005 ||
-        amount > outstanding + 0.01 ||
-        (selectedInvoiceId != null && amount > selectedDue + 0.01);
+        totalSettled > outstanding + 0.01 ||
+        (selectedInvoiceId != null && totalSettled > selectedDue + 0.01);
 
     if (isOverpaymentOrAdvance) {
       final double excess = selectedInvoiceId != null
-          ? (amount - selectedDue).clamp(0.0, double.infinity)
-          : (amount - outstanding).clamp(0.0, double.infinity);
+          ? (totalSettled - selectedDue).clamp(0.0, double.infinity)
+          : (totalSettled - outstanding).clamp(0.0, double.infinity);
       final String detailMsg = outstanding <= 0.005
-          ? 'This customer currently has ₹0.00 pending balance.\n\nRecord ${_money(amount)} as Advance Payment / On-Account credit?'
-          : (selectedInvoiceId != null && amount > selectedDue + 0.01
-              ? 'Amount ${_money(amount)} exceeds Invoice #$selectedInvoiceNo due (${_money(selectedDue)}) by ${_money(excess)}.\n\nThe excess ${_money(excess)} will be saved as customer Advance Credit.'
-              : 'Amount ${_money(amount)} exceeds total outstanding (${_money(outstanding)}) by ${_money(excess)}.\n\nThe excess ${_money(excess)} will be recorded as customer Advance Credit.');
+          ? 'This customer currently has ₹0.00 pending balance.\n\nRecord ${_money(totalSettled)} as Advance Payment / On-Account credit?'
+          : (selectedInvoiceId != null && totalSettled > selectedDue + 0.01
+              ? 'Total credit ${_money(totalSettled)} exceeds Invoice #$selectedInvoiceNo due (${_money(selectedDue)}) by ${_money(excess)}.\n\nThe excess ${_money(excess)} will be saved as customer Advance Credit.'
+              : 'Total credit ${_money(totalSettled)} exceeds total outstanding (${_money(outstanding)}) by ${_money(excess)}.\n\nThe excess ${_money(excess)} will be recorded as customer Advance Credit.');
       final proceed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -293,9 +294,10 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       // RECORD PAYMENT & AUTO-SETTLE INVOICES / ADVANCE
       // ========================================================
 
-      await database.recordQuickPayment(
+      final paymentId = await database.recordQuickPayment(
         customerId: customerId,
         amount: amount,
+        tdsAmount: tdsAmount,
         paymentMode: selectedPaymentMode,
         notes: notesController.text.trim(),
         paymentDate: selectedDate,
@@ -338,10 +340,18 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         ),
       );
 
-      // Give SnackBar a moment before returning.
-      await Future.delayed(
-        const Duration(milliseconds: 700),
-      );
+      if (openReceiptAfterSave && paymentId > 0) {
+        await PaymentReceiptPdfService.openOrShareReceipt(
+          context,
+          paymentId,
+          share: false,
+        );
+      } else {
+        // Give SnackBar a moment before returning.
+        await Future.delayed(
+          const Duration(milliseconds: 500),
+        );
+      }
 
       if (!mounted) return;
 
@@ -767,6 +777,53 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                           ),
                         ),
                       ),
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    // ==========================================
+                    // TDS DEDUCTED (SECTION 194J / 194C)
+                    // ==========================================
+
+                    _sectionLabel('TDS Deducted (Optional - Sec 194J/194C)'),
+
+                    const SizedBox(height: 8),
+
+                    TextField(
+                      controller: tdsController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(
+                          Icons.percent_rounded,
+                          color: Color(0xFF0F766E),
+                        ),
+                        hintText: '0.00 (Credited to invoice & 26AS tracker)',
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                      ),
+                    ),
+
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: openReceiptAfterSave,
+                      title: const Text(
+                        'Open Money Receipt PDF after saving',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      onChanged: (v) =>
+                          setState(() => openReceiptAfterSave = v ?? false),
                     ),
 
                     const SizedBox(height: 18),

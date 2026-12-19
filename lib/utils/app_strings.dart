@@ -85,4 +85,27 @@ class AppStrings {
         return t('Pending', 'நிலுவையில்');
     }
   }
+
+  // Screen Titles & Common Bilingual Labels
+  static String get screenSettings =>
+      t('Enterprise Settings', 'நிறுவன அமைப்புகள்');
+  static String get screenInvoices =>
+      t('Invoices & Estimates', 'பில்கள் & மதிப்பீடுகள்');
+  static String get screenClients =>
+      t('Client Directory', 'கிளையன்ட் பட்டியல்');
+  static String get screenCashbook =>
+      t('Cashbook & Expenses', 'பணப்பதிவு & செலவுகள்');
+  static String get screenReports =>
+      t('Reports & Analytics', 'வரி & நிதி அறிக்கைகள்');
+  static String get screenCompliance =>
+      t('Compliance & Retainers', 'வரி & Retainer கண்காணிப்பு');
+  static String get labelSave => t('Save', 'சேமி');
+  static String get labelCancel => t('Cancel', 'ரத்து');
+  static String get labelShare => t('Share', 'பகிர்');
+  static String get labelExportCsv => t('Export CSV', 'CSV ஏற்றுமதி');
+  static String get labelPreviewPdf => t('Preview PDF', 'PDF முன்னோட்டம்');
+  static String get labelMoneyReceipt =>
+      t('Money Receipt PDF', 'பண ரசீது PDF');
+  static String get labelTdsDeducted =>
+      t('TDS Deducted (₹)', 'TDS பிடித்தம் (₹)');
 }

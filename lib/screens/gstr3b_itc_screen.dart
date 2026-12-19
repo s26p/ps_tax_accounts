@@ -1,13 +1,197 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
 import '../database/database_helper.dart';
+import '../services/csv_export_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/tax_report_pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
 import '../widgets/app_lock_gate.dart';
+
+class Gstr2bReconciler {
+  static List<Map<String, dynamic>> parsePortalFileContent(String rawText) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return [];
+    final results = <Map<String, dynamic>>[];
+
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        final root = decoded is Map
+            ? ((decoded['data'] is Map) ? decoded['data'] as Map : decoded)
+            : null;
+        final docData = (root?['docdata'] is Map) ? root!['docdata'] as Map : root;
+        final b2b = docData?['b2b'];
+        if (b2b is List) {
+          for (final supplier in b2b) {
+            if (supplier is! Map) continue;
+            final gstin = (supplier['ctin'] ?? supplier['gstin'] ?? '')
+                .toString()
+                .trim()
+                .toUpperCase();
+            final supplierName =
+                (supplier['trdnm'] ?? supplier['supplier_name'] ?? gstin)
+                    .toString()
+                    .trim();
+            final invList = supplier['inv'];
+            if (invList is List) {
+              for (final inv in invList) {
+                if (inv is! Map) continue;
+                final invNo = (inv['inum'] ?? inv['invoice_no'] ?? '')
+                    .toString()
+                    .trim();
+                final igst = (inv['igst'] as num?)?.toDouble() ?? 0.0;
+                final cgst = (inv['cgst'] as num?)?.toDouble() ?? 0.0;
+                final sgst = (inv['sgst'] as num?)?.toDouble() ?? 0.0;
+                final txVal = (inv['txval'] as num?)?.toDouble() ?? 0.0;
+                results.add({
+                  'gstin': gstin,
+                  'supplier_name': supplierName,
+                  'invoice_no': invNo,
+                  'taxable': txVal,
+                  'tax': igst + cgst + sgst,
+                });
+              }
+            }
+          }
+        } else if (decoded is List) {
+          for (final row in decoded) {
+            if (row is! Map) continue;
+            final tax = ((row['tax'] ?? row['itc'] ?? row['gst_amount']) as num?)
+                    ?.toDouble() ??
+                0.0;
+            results.add({
+              'gstin': (row['gstin'] ?? '').toString().trim().toUpperCase(),
+              'supplier_name':
+                  (row['supplier_name'] ?? row['vendor_name'] ?? '').toString().trim(),
+              'invoice_no': (row['invoice_no'] ?? row['inum'] ?? '').toString().trim(),
+              'taxable': (row['taxable'] as num?)?.toDouble() ?? 0.0,
+              'tax': tax,
+            });
+          }
+        }
+        if (results.isNotEmpty) return results;
+      } catch (_) {}
+    }
+
+    // CSV fallback: GSTIN, Supplier Name, Invoice No, Tax/ITC Amount
+    final lines = trimmed
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    for (int i = 0; i < lines.length; i++) {
+      final cols = lines[i]
+          .split(',')
+          .map((c) => c.replaceAll('"', '').trim())
+          .toList();
+      if (cols.length < 3) continue;
+      if (i == 0 && cols.first.toLowerCase().contains('gstin')) continue;
+      final gstin = cols[0].toUpperCase();
+      final supplier = cols[1];
+      final invNo = cols[2];
+      final tax = cols.length > 3 ? (double.tryParse(cols[3]) ?? 0.0) : 0.0;
+      results.add({
+        'gstin': gstin,
+        'supplier_name': supplier,
+        'invoice_no': invNo,
+        'taxable': 0.0,
+        'tax': tax,
+      });
+    }
+    return results;
+  }
+
+  static List<Map<String, dynamic>> reconcile({
+    required List<Map<String, dynamic>> portalDocs,
+    required List<Map<String, dynamic>> bookExpenses,
+  }) {
+    final unmatchedBooks = bookExpenses
+        .where((e) => ((e['gst_amount'] as num?)?.toDouble() ?? 0.0) > 0.0)
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final matchedBookIds = <int>{};
+    final out = <Map<String, dynamic>>[];
+
+    for (final p in portalDocs) {
+      final pGstin = (p['gstin'] ?? '').toString().trim().toUpperCase();
+      final pInv = (p['invoice_no'] ?? '').toString().trim().toUpperCase();
+      final pSup = (p['supplier_name'] ?? '').toString().trim().toLowerCase();
+      final pTax = (p['tax'] as num?)?.toDouble() ?? 0.0;
+
+      Map<String, dynamic>? match;
+      for (final b in unmatchedBooks) {
+        final bid = (b['id'] as num?)?.toInt() ?? b.hashCode;
+        if (matchedBookIds.contains(bid)) continue;
+        final bGstin =
+            (b['vendor_gstin'] ?? '').toString().trim().toUpperCase();
+        final bInv =
+            (b['invoice_no'] ?? b['receipt_ref'] ?? '').toString().trim().toUpperCase();
+        final bVendor =
+            (b['vendor_name'] ?? b['title'] ?? '').toString().trim().toLowerCase();
+        final exactInvMatch =
+            pGstin.isNotEmpty &&
+            bGstin == pGstin &&
+            pInv.isNotEmpty &&
+            bInv == pInv;
+        final softMatch = pSup.isNotEmpty &&
+            (bVendor.contains(pSup) || pSup.contains(bVendor)) &&
+            (((b['gst_amount'] as num?)?.toDouble() ?? 0.0) - pTax).abs() <= 5.0;
+        if (exactInvMatch || softMatch) {
+          match = b;
+          matchedBookIds.add(bid);
+          break;
+        }
+      }
+
+      if (match == null) {
+        out.add({
+          'status': 'ONLY_IN_2B',
+          'gstin': pGstin,
+          'supplier_name': p['supplier_name'] ?? pGstin,
+          'invoice_no': pInv,
+          'portal_tax': pTax,
+          'books_tax': 0.0,
+        });
+      } else {
+        final bTax = (match['gst_amount'] as num?)?.toDouble() ?? 0.0;
+        final matchedExact = (pTax - bTax).abs() <= 2.0;
+        out.add({
+          'status': matchedExact ? 'MATCHED' : 'MISMATCH',
+          'gstin': pGstin,
+          'supplier_name': p['supplier_name'] ?? match['vendor_name'] ?? '',
+          'invoice_no': pInv.isNotEmpty
+              ? pInv
+              : (match['invoice_no'] ?? match['receipt_ref'] ?? '').toString(),
+          'portal_tax': pTax,
+          'books_tax': bTax,
+        });
+      }
+    }
+
+    for (final b in unmatchedBooks) {
+      final bid = (b['id'] as num?)?.toInt() ?? b.hashCode;
+      if (matchedBookIds.contains(bid)) continue;
+      final bTax = (b['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      out.add({
+        'status': 'ONLY_IN_BOOKS',
+        'gstin': (b['vendor_gstin'] ?? '').toString().toUpperCase(),
+        'supplier_name': (b['vendor_name'] ?? b['title'] ?? 'Expense').toString(),
+        'invoice_no':
+            (b['invoice_no'] ?? b['receipt_ref'] ?? '#${b['id'] ?? ''}').toString(),
+        'portal_tax': 0.0,
+        'books_tax': bTax,
+      });
+    }
+
+    return out;
+  }
+}
 
 class Gstr3bItcScreen extends StatefulWidget {
   const Gstr3bItcScreen({super.key});
@@ -22,6 +206,8 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
   String _selectedFy = FinancialYear.allTime;
   bool _isLoading = true;
   Map<String, dynamic> _summary = {};
+  List<Map<String, dynamic>> _reconRows = [];
+  String _reconFilter = 'ALL';
 
   static const _months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -201,6 +387,11 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: AppStrings.t('Import GSTR-2B JSON/CSV', 'GSTR-2B கோப்பு இறக்குமதி'),
+            icon: const Icon(Icons.upload_file_rounded),
+            onPressed: _isLoading ? null : _importAndReconcile2b,
+          ),
           IconButton(
             tooltip: 'Print / Save GSTR-3B PDF',
             icon: const Icon(Icons.picture_as_pdf_rounded),
@@ -402,8 +593,166 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                       valueColor: AppColors.emerald,
                     ),
                 ]),
+                const SizedBox(height: 14),
+                _buildGstr2bCard(),
               ],
             ),
+    );
+  }
+
+  Future<void> _importAndReconcile2b() async {
+    try {
+      final picked = await AppLockGate.runWithoutLock(
+        () => FilePicker.pickFile(
+          dialogTitle: 'Select GSTR-2B JSON or CSV File',
+          type: FileType.custom,
+          allowedExtensions: ['json', 'csv', 'txt'],
+        ),
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      final rawText = utf8.decode(bytes, allowMalformed: true);
+      final portalDocs = Gstr2bReconciler.parsePortalFileContent(rawText);
+      final expenses = await DatabaseHelper.instance.getExpenses(
+        fyLabel: _byMonth ? null : _selectedFy,
+      );
+      final matched = Gstr2bReconciler.reconcile(
+        portalDocs: portalDocs,
+        bookExpenses: expenses,
+      );
+      if (!mounted) return;
+      setState(() => _reconRows = matched);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Parsed ${portalDocs.length} GSTR-2B entries against ${expenses.length} book expenses.',
+          ),
+          backgroundColor: AppColors.obsidian,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to import GSTR-2B: $e')),
+      );
+    }
+  }
+
+  Widget _buildGstr2bCard() {
+    final matchedCnt =
+        _reconRows.where((r) => r['status'] == 'MATCHED').length;
+    final mismatchCnt =
+        _reconRows.where((r) => r['status'] == 'MISMATCH').length;
+    final only2bCnt =
+        _reconRows.where((r) => r['status'] == 'ONLY_IN_2B').length;
+    final onlyBookCnt =
+        _reconRows.where((r) => r['status'] == 'ONLY_IN_BOOKS').length;
+    final filtered = _reconFilter == 'ALL'
+        ? _reconRows
+        : _reconRows.where((r) => r['status'] == _reconFilter).toList();
+
+    return _sectionCard(
+      '4. GSTR-2B VS BOOKS ITC RECONCILIATION',
+      [
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.obsidian,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _importAndReconcile2b,
+                icon: const Icon(Icons.file_upload_outlined, size: 18),
+                label: Text(AppStrings.t(
+                  'Import GSTR-2B JSON / CSV',
+                  'GSTR-2B கோப்பு இறக்குமதி செய்க',
+                )),
+              ),
+            ),
+            if (_reconRows.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Export Reconciliation CSV',
+                icon: const Icon(Icons.download_rounded),
+                onPressed: () {
+                  final csv = CsvExportService.buildGstr2bReconciliationCsv(
+                    _reconRows,
+                  );
+                  CsvExportService.saveOrShareCsv(
+                    context: context,
+                    fileName: 'GSTR2B_Reconciliation.csv',
+                    csvContent: csv,
+                    share: false,
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+        if (_reconRows.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Text(
+              'Upload GST Portal GSTR-2B JSON or CSV (GSTIN, Supplier, InvNo, TaxAmount) to auto-match against Expense Input GST bills.',
+              style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+            ),
+          )
+        else ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ('ALL', 'All (${_reconRows.length})'),
+              ('MATCHED', 'Matched ($matchedCnt)'),
+              ('MISMATCH', 'Mismatch ($mismatchCnt)'),
+              ('ONLY_IN_2B', 'Only 2B ($only2bCnt)'),
+              ('ONLY_IN_BOOKS', 'Only Books ($onlyBookCnt)'),
+            ].map((f) {
+              return ChoiceChip(
+                label: Text(f.$2, style: const TextStyle(fontSize: 11)),
+                selected: _reconFilter == f.$1,
+                onSelected: (_) => setState(() => _reconFilter = f.$1),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+          ...filtered.take(25).map((r) {
+            final st = (r['status'] ?? '').toString();
+            final stColor = st == 'MATCHED'
+                ? AppColors.emerald
+                : (st == 'MISMATCH' ? AppColors.amber : AppColors.crimson);
+            return ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '${r['supplier_name']} • ${r['invoice_no']}',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              subtitle: Text(
+                '${r['gstin'] ?? 'No GSTIN'} • 2B: ₹${((r['portal_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)} | Books: ₹${((r['books_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: stColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  st.replaceAll('_', ' '),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: stColor,
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ],
     );
   }
 

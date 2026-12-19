@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,7 +30,11 @@ class _PdfInvoiceDesignSettingsScreenState
   bool showGstDetails = true;
   bool showBankDetails = true;
   bool showSignature = true;
+  bool showSeal = true;
   bool showFooter = true;
+  String? _logoB64;
+  String? _signatureB64;
+  String? _sealB64;
 
   InvoicePdfTheme selectedTheme = InvoicePdfTheme.classic;
   int selectedAccentArgb = 0xFFB91C1C;
@@ -106,6 +113,17 @@ class _PdfInvoiceDesignSettingsScreenState
                 ) ??
                 true;
 
+        showSeal =
+            preferences.getBool(
+                  InvoicePdfService.prefShowSealKey,
+                ) ??
+                true;
+
+        _logoB64 = preferences.getString(InvoicePdfService.prefCustomLogoB64Key);
+        _signatureB64 =
+            preferences.getString(InvoicePdfService.prefCustomSignatureB64Key);
+        _sealB64 = preferences.getString(InvoicePdfService.prefCustomSealB64Key);
+
         showFooter =
             preferences.getBool(
                   'invoice_pdf_show_footer',
@@ -178,6 +196,11 @@ class _PdfInvoiceDesignSettingsScreenState
       await preferences.setBool(
         'invoice_pdf_show_signature',
         showSignature,
+      );
+
+      await preferences.setBool(
+        InvoicePdfService.prefShowSealKey,
+        showSeal,
       );
 
       await preferences.setBool(
@@ -304,6 +327,11 @@ class _PdfInvoiceDesignSettingsScreenState
       );
 
       await preferences.setBool(
+        InvoicePdfService.prefShowSealKey,
+        true,
+      );
+
+      await preferences.setBool(
         'invoice_pdf_show_footer',
         true,
       );
@@ -324,6 +352,7 @@ class _PdfInvoiceDesignSettingsScreenState
         showGstDetails = true;
         showBankDetails = true;
         showSignature = true;
+        showSeal = true;
         showFooter = true;
         footerText =
             'Thank you for your business.';
@@ -930,6 +959,196 @@ class _PdfInvoiceDesignSettingsScreenState
     );
   }
 
+  Future<void> _pickBrandingImage({
+    required String prefKey,
+    required String label,
+    required void Function(String? val) onUpdated,
+  }) async {
+    try {
+      final picked = await AppLockGate.runWithoutLock(
+        () => FilePicker.pickFile(
+          dialogTitle: 'Select $label Image (PNG / JPG)',
+          type: FileType.image,
+        ),
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.isEmpty) {
+        _showMessage('Unable to read image bytes. Choose a PNG or JPG under 1 MB.');
+        return;
+      }
+      if (bytes.length > 1024 * 1024) {
+        _showMessage('Image is too large (${(bytes.length / 1024).toStringAsFixed(0)} KB). Keep under 1 MB.');
+        return;
+      }
+      final b64 = base64Encode(bytes);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(prefKey, b64);
+      if (!mounted) return;
+      setState(() => onUpdated(b64));
+      _showMessage('Custom $label updated!');
+    } catch (e) {
+      _showMessage('Image upload failed: $e');
+    }
+  }
+
+  Future<void> _clearBrandingImage({
+    required String prefKey,
+    required String label,
+    required void Function(String? val) onUpdated,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(prefKey);
+    if (!mounted) return;
+    setState(() => onUpdated(null));
+    _showMessage('$label reset to default.');
+  }
+
+  Widget _brandingAssetTile({
+    required String title,
+    required String subtitle,
+    required String? b64Value,
+    required IconData fallbackIcon,
+    required VoidCallback onUpload,
+    required VoidCallback onClear,
+  }) {
+    final hasCustom = b64Value != null && b64Value.trim().isNotEmpty;
+    return Row(
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: hasCustom
+              ? Image.memory(
+                  base64Decode(b64Value),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => Icon(fallbackIcon, color: primaryRed),
+                )
+              : Icon(fallbackIcon, color: primaryRed),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              Text(
+                hasCustom ? 'Custom uploaded image active' : subtitle,
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+              ),
+            ],
+          ),
+        ),
+        TextButton(onPressed: onUpload, child: const Text('Upload')),
+        if (hasCustom)
+          IconButton(
+            tooltip: 'Reset to default',
+            icon: const Icon(Icons.close_rounded, size: 18),
+            onPressed: onClear,
+          ),
+      ],
+    );
+  }
+
+  Widget _brandingUploadCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'CUSTOM LOGO, SIGNATURE & OFFICE SEAL',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: Colors.black54,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.verified_rounded, color: primaryRed),
+            title: const Text(
+              'Show Office Rubber Seal on PDFs',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            subtitle: const Text(
+              'Place uploaded stamp/seal beside signatory',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            value: showSeal,
+            activeThumbColor: primaryRed,
+            onChanged: (v) => setState(() => showSeal = v),
+          ),
+          const Divider(height: 18),
+          _brandingAssetTile(
+            title: 'Company Logo',
+            subtitle: 'Using built-in office logo',
+            b64Value: _logoB64,
+            fallbackIcon: Icons.image_outlined,
+            onUpload: () => _pickBrandingImage(
+              prefKey: InvoicePdfService.prefCustomLogoB64Key,
+              label: 'Company Logo',
+              onUpdated: (v) => _logoB64 = v,
+            ),
+            onClear: () => _clearBrandingImage(
+              prefKey: InvoicePdfService.prefCustomLogoB64Key,
+              label: 'Company Logo',
+              onUpdated: (v) => _logoB64 = v,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _brandingAssetTile(
+            title: 'Authorized Signature',
+            subtitle: 'Using default signature graphic',
+            b64Value: _signatureB64,
+            fallbackIcon: Icons.draw_outlined,
+            onUpload: () => _pickBrandingImage(
+              prefKey: InvoicePdfService.prefCustomSignatureB64Key,
+              label: 'Authorized Signature',
+              onUpdated: (v) => _signatureB64 = v,
+            ),
+            onClear: () => _clearBrandingImage(
+              prefKey: InvoicePdfService.prefCustomSignatureB64Key,
+              label: 'Authorized Signature',
+              onUpdated: (v) => _signatureB64 = v,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _brandingAssetTile(
+            title: 'Office Rubber Seal / Stamp',
+            subtitle: 'Optional transparent PNG stamp',
+            b64Value: _sealB64,
+            fallbackIcon: Icons.approval_outlined,
+            onUpload: () => _pickBrandingImage(
+              prefKey: InvoicePdfService.prefCustomSealB64Key,
+              label: 'Office Seal',
+              onUpdated: (v) => _sealB64 = v,
+            ),
+            onClear: () => _clearBrandingImage(
+              prefKey: InvoicePdfService.prefCustomSealB64Key,
+              label: 'Office Seal',
+              onUpdated: (v) => _sealB64 = v,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _infoCard() {
     return Container(
       width: double.infinity,
@@ -1161,6 +1380,8 @@ class _PdfInvoiceDesignSettingsScreenState
                     ),
                     const SizedBox(height: 4),
                     _footerCard(),
+                    const SizedBox(height: 16),
+                    _brandingUploadCard(),
                     const SizedBox(height: 16),
                     _infoCard(),
                     const SizedBox(height: 20),

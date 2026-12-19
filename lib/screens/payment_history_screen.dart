@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../services/payment_receipt_pdf_service.dart';
 import '../utils/financial_year.dart';
 
 class PaymentHistoryScreen extends StatefulWidget {
@@ -587,6 +588,11 @@ class _PaymentHistoryScreenState
         (payment['amount'] as num?)?.toDouble() ??
         double.tryParse('${payment['amount'] ?? ''}') ??
         0.0;
+    final tdsAmt =
+        (payment['tds_amount'] as num?)?.toDouble() ??
+        double.tryParse('${payment['tds_amount'] ?? ''}') ??
+        0.0;
+    final paymentId = (payment['id'] as num?)?.toInt() ?? 0;
 
     final mode =
         (payment['payment_mode'] ??
@@ -647,7 +653,9 @@ class _PaymentHistoryScreenState
                         CrossAxisAlignment.start,
                     children: [
                       Text(
-                        money(amount),
+                        tdsAmt > 0.005
+                            ? '${money(amount)} + TDS ${money(tdsAmt)}'
+                            : money(amount),
                         style:
                             const TextStyle(
                           fontSize: 17,
@@ -701,7 +709,19 @@ class _PaymentHistoryScreenState
 
                 PopupMenuButton<String>(
                   onSelected: (value) {
-                    if (value == 'delete') {
+                    if (value == 'receipt' && paymentId > 0) {
+                      PaymentReceiptPdfService.openOrShareReceipt(
+                        context,
+                        paymentId,
+                        share: false,
+                      );
+                    } else if (value == 'share_receipt' && paymentId > 0) {
+                      PaymentReceiptPdfService.openOrShareReceipt(
+                        context,
+                        paymentId,
+                        share: true,
+                      );
+                    } else if (value == 'delete') {
                       deletePayment(
                         payment,
                       );
@@ -709,6 +729,32 @@ class _PaymentHistoryScreenState
                   },
                   itemBuilder:
                       (context) => const [
+                    PopupMenuItem<String>(
+                      value: 'receipt',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.receipt_long_rounded,
+                            color: Color(0xFF0F172A),
+                          ),
+                          SizedBox(width: 8),
+                          Text('Money Receipt PDF'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'share_receipt',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.share_rounded,
+                            color: Color(0xFF0F766E),
+                          ),
+                          SizedBox(width: 8),
+                          Text('Share Receipt PDF'),
+                        ],
+                      ),
+                    ),
                     PopupMenuItem<String>(
                       value: 'delete',
                       child: Row(

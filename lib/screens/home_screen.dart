@@ -26,6 +26,7 @@ import 'compliance_retainer_screen.dart';
 import 'pdf_invoice_design_settings_screen.dart';
 import '../data/daily_calendar_events.dart';
 import '../services/firestore_sync_service.dart';
+import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
@@ -454,8 +455,37 @@ class _HomeScreenState extends State<HomeScreen> {
                           fontSize: 12,
                         ),
                       ),
-                      trailing: const Icon(Icons.arrow_forward_ios_rounded,
-                          size: 14),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: AppStrings.t(
+                              'Send DSC Renewal WhatsApp Alert',
+                              'DSC புதுப்பித்தல் WhatsApp அனுப்ப',
+                            ),
+                            icon: const Icon(
+                              Icons.chat_rounded,
+                              color: Color(0xFF16A34A),
+                              size: 20,
+                            ),
+                            onPressed: () {
+                              final msg = PaymentReminderService
+                                  .buildDscRenewalMessage(
+                                clientName: (c['name'] ?? 'Client').toString(),
+                                expiryDate: dscDateStr,
+                                daysRemaining: days,
+                                isExpired: isExpired,
+                                useTamil: AppStrings.isTamil,
+                              );
+                              PaymentReminderService.sendWhatsApp(
+                                rawPhone: (c['mobile'] ?? '').toString(),
+                                message: msg,
+                              );
+                            },
+                          ),
+                          const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                        ],
+                      ),
                       onTap: () async {
                         Navigator.pop(ctx);
                         await Navigator.push(
@@ -550,6 +580,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     DateTime paymentDate = DateTime.now();
     final amountController = TextEditingController();
+    final tdsController = TextEditingController();
     if (custDue > 0) {
       amountController.text = custDue.toStringAsFixed(2);
     }
@@ -585,6 +616,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!mounted) {
       amountController.dispose();
+      tdsController.dispose();
       notesController.dispose();
       return;
     }
@@ -1172,6 +1204,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
                     // Notes / Reference
                     TextField(
+                      controller: tdsController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'TDS Deducted (₹, Optional - 194J/194C)',
+                        hintText: '0.00',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        prefixIcon: const Icon(Icons.percent_rounded,
+                            color: Color(0xFF00897B)),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
                       controller: notesController,
                       decoration: InputDecoration(
                         labelText: 'Transaction Reference / Notes (Optional)',
@@ -1254,12 +1304,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         onPressed: isSavingPayment
                             ? null
                             : () async {
-                                final amt = double.tryParse(
-                                        amountController.text.trim()) ??
-                                    0.0;
-                                if (amt <= 0) {
+                                final amt = amountController.text.trim().isEmpty
+                                    ? 0.0
+                                    : (double.tryParse(
+                                            amountController.text.trim()) ??
+                                        -1.0);
+                                final tds = tdsController.text.trim().isEmpty
+                                    ? 0.0
+                                    : (double.tryParse(
+                                            tdsController.text.trim()) ??
+                                        -1.0);
+                                if (amt < 0 || tds < 0 || (amt + tds) <= 0) {
                                   setModalState(() => paymentModalError =
-                                      'Please enter a valid payment amount greater than 0.');
+                                      'Please enter a valid payment or TDS amount greater than 0.');
                                   return;
                                 }
 
@@ -1272,6 +1329,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       .recordQuickPayment(
                                     customerId: selectedCustomerId,
                                     amount: amt,
+                                    tdsAmount: tds,
                                     paymentMode: paymentMode,
                                     notes: notesController.text.trim(),
                                     paymentDate: paymentDate,
@@ -1320,6 +1378,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       amountController.dispose();
+      tdsController.dispose();
       notesController.dispose();
     });
   }

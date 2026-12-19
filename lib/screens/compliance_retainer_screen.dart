@@ -26,6 +26,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   bool _isLoading = true;
+  bool _isBulkGenerating = false;
   String _statusFilter = 'ALL';
   final String _typeFilter = 'ALL';
   final Set<int> _generatingRetainerIds = {};
@@ -320,9 +321,13 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
     final due = _formatDate(filing['due_date']);
     final mobile = (filing['client_mobile'] ?? '').toString();
 
-    final msg = AppStrings.isTamil
-        ? 'வணக்கம் $clientName,\n\n$period காலத்திற்கான *$fType* தாக்கல் செய்ய கடைசி தேதி *$due* ஆகும்.\nதயவுசெய்து தேவையான பில் மற்றும் ஆவணங்களை விரைவில் அனுப்பி வைக்கவும்.\n\nநன்றி,\nPS Tax Consultancy'
-        : 'Dear $clientName,\n\nGentle reminder from PS Tax Consultancy: Your *$fType* filing for *$period* is due on *$due*.\nKindly share your invoices / supporting documents at the earliest so we can file on time.\n\nThank you!';
+    final msg = PaymentReminderService.buildComplianceDocsRequestMessage(
+      clientName: clientName,
+      filingType: fType,
+      periodLabel: period,
+      dueDate: due,
+      useTamil: AppStrings.isTamil,
+    );
 
     final launched = await PaymentReminderService.sendWhatsApp(
       rawPhone: mobile,
@@ -839,6 +844,98 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
     if (saved == true) _loadData();
   }
 
+  Future<void> _generateAllDueRetainers() async {
+    if (_isBulkGenerating) return;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final todayIso = today.toIso8601String().split('T').first;
+    final dueList = _retainers.where((r) {
+      final isActive = (r['is_active'] as num?)?.toInt() != 0;
+      final nextDt = FinancialYear.parseDate(r['next_due_date']);
+      final lastBilled = (r['last_billed_date'] ?? '').toString().trim();
+      final isDue = nextDt != null &&
+          !DateTime(nextDt.year, nextDt.month, nextDt.day).isAfter(today);
+      return isActive && isDue && lastBilled != todayIso;
+    }).toList();
+
+    if (dueList.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppStrings.t(
+            'No due retainers waiting to be billed right now.',
+            'தற்போது பில் செய்ய நிலுவையில் உள்ள Retainer-கள் இல்லை.',
+          )),
+        ),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(AppStrings.t(
+          'Bulk Generate Retainer Invoices?',
+          'அனைத்து Retainer பில்களையும் உருவாக்கவா?',
+        )),
+        content: Text(AppStrings.t(
+          'Generate ${dueList.length} tax invoices for all due retainers and automatically advance their next billing cycle?',
+          'நிலுவையில் உள்ள ${dueList.length} Retainer கிளையன்ட்களுக்கு ஒரே கிளிக்கில் பில்கள் உருவாக்கி அடுத்த தேதிக்கு மாற்றவா?',
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(AppStrings.t('Cancel', 'ரத்து')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.obsidian,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(AppStrings.t('Generate All (${dueList.length})', 'உருவாக்கு (${dueList.length})')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() => _isBulkGenerating = true);
+    int created = 0;
+    try {
+      for (final r in dueList) {
+        final id = (r['id'] as num?)?.toInt() ?? 0;
+        if (id <= 0) continue;
+        await DatabaseHelper.instance.generateInvoiceFromRetainer(id);
+        created++;
+      }
+      await DatabaseHelper.instance.logAuditAction(
+        action: 'BULK_RETAINER',
+        entityType: 'invoice',
+        summary: 'Bulk generated $created recurring retainer invoices',
+      );
+      FirestoreSyncService.instance.triggerBackgroundSync();
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppStrings.t(
+            'Generated $created retainer invoices successfully!',
+            '$created Retainer பில்கள் வெற்றிகரமாக உருவாக்கப்பட்டன!',
+          )),
+          backgroundColor: AppColors.emerald,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk generation stopped after $created bills: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isBulkGenerating = false);
+    }
+  }
+
   Future<void> _generateBillFromRetainer(Map<String, dynamic> retainer) async {
     final id = (retainer['id'] as num?)?.toInt() ?? 0;
     if (id <= 0 || _generatingRetainerIds.contains(id)) return;
@@ -1231,10 +1328,68 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
   Widget _buildRetainersTab() {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final dueCount = _retainers.where((r) {
+      final nextDt = FinancialYear.parseDate(r['next_due_date']);
+      return (r['is_active'] as num?)?.toInt() != 0 &&
+          nextDt != null &&
+          !DateTime(nextDt.year, nextDt.month, nextDt.day).isAfter(today);
+    }).length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
       children: [
+        if (_retainers.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+              ),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.auto_awesome_rounded,
+                    color: AppColors.champagneGold, size: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        dueCount > 0
+                            ? '$dueCount Due Retainers Ready'
+                            : 'All Retainers Up to Date',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      const Text(
+                        '1-Tap batch invoice generation for monthly/quarterly cycles',
+                        style: TextStyle(color: Colors.white70, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.emerald,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: (_isBulkGenerating || dueCount == 0)
+                      ? null
+                      : _generateAllDueRetainers,
+                  child: Text(_isBulkGenerating
+                      ? 'Working...'
+                      : 'Bill All ($dueCount)'),
+                ),
+              ],
+            ),
+          ),
         if (_retainers.isEmpty)
           Card(
             child: Padding(

@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'firebase_options.dart';
 import 'screens/login_screen.dart';
 import 'screens/main_shell_screen.dart';
+import 'services/auto_backup_service.dart';
 import 'services/notification_service.dart';
 import 'services/firestore_sync_service.dart';
 import 'theme/app_theme.dart';
@@ -43,6 +45,11 @@ Future<void> main() async {
     } catch (error) {
       debugPrint('Reminder startup sync failed: $error');
     }
+  }
+
+  // Trigger lightweight local auto-backup rotation on non-web targets.
+  if (!kIsWeb) {
+    unawaited(AutoBackupService.runAutoBackupIfDue());
   }
 
   runApp(PSTaxAccountsApp(isFirebaseReady: isFirebaseReady));
