@@ -33,8 +33,10 @@ jobs:
       - name: Run unit tests
         run: flutter test --no-pub
 
-      - name: Run backend API tests
-        run: npm test --prefix backend
+      - name: Install backend dependencies & run API tests
+        run: |
+          npm ci --prefix backend
+          npm test --prefix backend
 
       - name: Build Windows release
         run: flutter build windows --release
