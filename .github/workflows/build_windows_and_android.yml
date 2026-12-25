@@ -33,10 +33,16 @@ jobs:
       - name: Run unit tests
         run: flutter test --no-pub
 
-      - name: Install backend dependencies & run API tests
-        run: |
-          npm ci --prefix backend
-          npm test --prefix backend
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend --no-audit --no-fund
+
+      - name: Run backend API tests
+        run: node --test backend/test/routes.test.js
 
       - name: Build Windows release
         run: flutter build windows --release
