@@ -20,6 +20,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/daily_calendar_events.dart';
 import '../data/greeting_presets.dart';
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_lock_gate.dart';
@@ -151,10 +152,19 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     _websiteController = TextEditingController();
 
     _loadInitialData();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !_isExporting) {
+      _loadInitialData();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     _titleController.dispose();
     _subtitleController.dispose();
     _recipientNameController.dispose();
@@ -542,11 +552,23 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             ),
           );
         }
-        if (result.status == ShareResultStatus.unavailable && mounted) {
+        if (result.status == ShareResultStatus.unavailable &&
+            !Platform.isWindows &&
+            mounted) {
           setState(() => _isExporting = false);
           await _savePosterPng();
         }
       } on UnimplementedError {
+        if (mounted) {
+          setState(() => _isExporting = false);
+          await _savePosterPng();
+        }
+      } on MissingPluginException {
+        if (mounted) {
+          setState(() => _isExporting = false);
+          await _savePosterPng();
+        }
+      } on PlatformException {
         if (mounted) {
           setState(() => _isExporting = false);
           await _savePosterPng();

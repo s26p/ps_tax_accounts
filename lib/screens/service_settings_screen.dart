@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 
 class ConsultancyService {
   final String name;
@@ -148,6 +149,20 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
   void initState() {
     super.initState();
     loadServices();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) {
+      loadServices();
+    }
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
   }
 
   Future<void> loadServices() async {
@@ -183,6 +198,7 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       try {
         await DatabaseHelper.instance.syncConsultancyServicesWithCatalog();
       } catch (_) {}
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
       return true;
     } catch (e) {
       if (mounted) {

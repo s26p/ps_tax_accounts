@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Centralized Ultra-Premium Executive Color & Theme Tokens.
 /// Architecture: ~88% Obsidian/Pearl/Platinum surfaces + ~12% subtle semantic luxury accents.
@@ -39,6 +40,29 @@ class AppColors {
 }
 
 class AppTheme {
+  static final ValueNotifier<ThemeMode> themeModeNotifier =
+      ValueNotifier<ThemeMode>(ThemeMode.light);
+
+  static Future<void> loadSavedThemeMode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = (prefs.getString('app_theme_mode') ?? 'light').toLowerCase();
+      themeModeNotifier.value = switch (saved) {
+        'dark' => ThemeMode.dark,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.light,
+      };
+    } catch (_) {}
+  }
+
+  static Future<void> setThemeMode(ThemeMode mode) async {
+    themeModeNotifier.value = mode;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('app_theme_mode', mode.name);
+    } catch (_) {}
+  }
+
   static ThemeData lightTheme() {
     return ThemeData(
       useMaterial3: true,
@@ -192,6 +216,86 @@ class AppTheme {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: AppColors.obsidian, width: 1.5),
+        ),
+      ),
+    );
+  }
+
+  static ThemeData darkTheme() {
+    const darkBg = Color(0xFF0B1120);
+    const darkCard = Color(0xFF131C31);
+    const darkBorder = Color(0xFF26334D);
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      fontFamily: 'NotoSans',
+      fontFamilyFallback: const [
+        'Nirmala UI',
+        'Latha',
+        'Noto Sans Tamil',
+        'NotoSansTamil',
+        'Roboto',
+        'sans-serif',
+      ],
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: AppColors.sapphireBright,
+        primary: const Color(0xFF60A5FA),
+        secondary: AppColors.emeraldBright,
+        surface: darkCard,
+        error: AppColors.crimsonBright,
+        brightness: Brightness.dark,
+      ),
+      scaffoldBackgroundColor: darkBg,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: darkCard,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: darkBorder),
+        ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: darkBorder,
+        thickness: 1,
+        space: 1,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: darkCard,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: darkCard,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF182238),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF60A5FA), width: 1.5),
         ),
       ),
     );

@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/firestore_sync_service.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class TermsConditionsSettingsScreen extends StatefulWidget {
@@ -26,6 +27,13 @@ class _TermsConditionsSettingsScreenState
   void initState() {
     super.initState();
     _loadSettings();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !_isSaving) {
+      _loadSettings();
+    }
   }
 
   Future<void> _loadSettings() async {
@@ -83,6 +91,7 @@ class _TermsConditionsSettingsScreenState
         'invoice_include_terms_conditions',
         _includeTermsInInvoice,
       );
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
 
       if (!mounted) return;
 
@@ -111,6 +120,8 @@ class _TermsConditionsSettingsScreenState
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     _termsController.dispose();
     super.dispose();
   }

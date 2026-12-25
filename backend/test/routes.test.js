@@ -275,3 +275,208 @@ test('sync router rejects invalid queue sizes and unsupported entities', async (
     await syncServer.close();
   }
 });
+
+test('customers router escapes ILIKE wildcards and supports dsc_expiry_date and dob', async () => {
+  const captured = [];
+  const mockPool = {
+    query: async (sql, params) => {
+      captured.push({ sql, params });
+      if (sql.includes('FROM customers') && sql.includes('ILIKE')) {
+        return {
+          rows: [
+            {
+              id: 10,
+              sync_id: '110e8400-e29b-41d4-a716-446655440000',
+              name: 'A_B Tax % Client',
+              mobile: '9876543210',
+              dsc_expiry_date: '2027-03-31',
+              dob: '1990-05-12',
+              version: 1,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('INSERT INTO customers')) {
+        return {
+          rows: [
+            {
+              id: 11,
+              sync_id: '220e8400-e29b-41d4-a716-446655440000',
+              name: 'Karthik',
+              business_name: null,
+              mobile: '9123456789',
+              email: null,
+              address: null,
+              gstin: null,
+              pan: null,
+              dsc_expiry_date: '2027-12-31',
+              dob: '1988-01-15',
+              version: 1,
+              created_at: new Date().toISOString(),
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  const server = await createTestServer(
+    createCustomersRouter({ pool: mockPool, requireFirebaseAuth: fakeAuth('admin') }),
+  );
+  try {
+    const searchRes = await fetch(`${server.baseUrl}/?search=${encodeURIComponent('A_B%')}`);
+    assert.equal(searchRes.status, 200);
+    const searchQuery = captured.find((q) => q.sql.includes('ILIKE'));
+    assert.ok(searchQuery, 'Expected ILIKE query');
+    assert.ok(searchQuery.sql.includes("ESCAPE '\\'"), 'Expected SQL ESCAPE clause');
+    assert.ok(searchQuery.sql.includes('dsc_expiry_date'), 'Expected dsc_expiry_date in SELECT');
+    assert.equal(searchQuery.params[1], '%A\\_B\\%%');
+
+    const createRes = await fetch(`${server.baseUrl}/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Karthik',
+        mobile: '9123456789',
+        dsc_expiry_date: '2027-12-31',
+        dob: '1988-01-15',
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    assert.equal(createJson.customer.dsc_expiry_date, '2027-12-31');
+    assert.equal(createJson.customer.dob, '1988-01-15');
+  } finally {
+    await server.close();
+  }
+});
+
+test('sync router preserves tds_amount, resolves converted_from_id, and cascades soft-delete', async () => {
+  const queries = [];
+  const fakeClient = {
+    query: async (sql, params) => {
+      queries.push({ sql, params });
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('FROM customers WHERE organization_id')) {
+        return { rows: [{ id: 101 }], rowCount: 1 };
+      }
+      if (sql.includes('FROM invoices')) {
+        return { rows: [{ id: 500, customer_id: 101 }], rowCount: 1 };
+      }
+      if (sql.includes('INSERT INTO payments')) {
+        return { rows: [{ id: 700 }], rowCount: 1 };
+      }
+      if (sql.includes('INSERT INTO invoices')) {
+        return { rows: [{ id: 501 }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT id, version, deleted_at')) {
+        return { rows: [{ id: 101, version: 1, deleted_at: null }], rowCount: 1 };
+      }
+      if (sql.includes('UPDATE customers') && sql.includes('RETURNING id')) {
+        return { rows: [{ id: 101 }], rowCount: 1 };
+      }
+      return { rows: [{ id: 1 }], rowCount: 1 };
+    },
+    release: () => {},
+  };
+
+  const syncServer = await createTestServer(
+    createSyncRouter({
+      pool: { connect: async () => fakeClient },
+      requireFirebaseAuth: fakeAuth('admin'),
+    }),
+  );
+
+  try {
+    const custSyncId = '660e8400-e29b-41d4-a716-446655440000';
+    const invSyncId = '770e8400-e29b-41d4-a716-446655440000';
+    const quoteSyncId = '880e8400-e29b-41d4-a716-446655440000';
+    const paySyncId = '990e8400-e29b-41d4-a716-446655440000';
+
+    const pushRes = await fetch(`${syncServer.baseUrl}/push`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        records: [
+          {
+            queue_id: 1,
+            local_id: 21,
+            record_version: 1,
+            entity_type: 'invoices',
+            operation: 'upsert',
+            sync_id: invSyncId,
+            data: {
+              customer_sync_id: custSyncId,
+              converted_from_sync_id: quoteSyncId,
+              invoice_number: 'PSTC-INV-0002',
+              invoice_date: '2026-04-12',
+              service: 'ITR Filing',
+              gst_type: 'LOCAL',
+              subtotal: 1000,
+              gst_amount: 180,
+              total: 1180,
+              version: 1,
+            },
+          },
+          {
+            queue_id: 2,
+            local_id: 31,
+            record_version: 1,
+            entity_type: 'payments',
+            operation: 'upsert',
+            sync_id: paySyncId,
+            data: {
+              customer_sync_id: custSyncId,
+              invoice_sync_id: invSyncId,
+              amount: 1080,
+              tds_amount: 100,
+              payment_date: '2026-04-12',
+              payment_mode: 'UPI',
+              version: 1,
+            },
+          },
+          {
+            queue_id: 3,
+            local_id: 10,
+            record_version: 2,
+            entity_type: 'customers',
+            operation: 'delete',
+            sync_id: custSyncId,
+          },
+        ],
+      }),
+    });
+
+    assert.equal(pushRes.status, 200);
+    const parentLookup = queries.find((q) => q.sql.includes('FROM customers WHERE organization_id'));
+    assert.ok(parentLookup.sql.includes('deleted_at IS NULL'), 'Expected active parent lookup');
+
+    const insertInv = queries.find((q) => q.sql.includes('INSERT INTO invoices'));
+    assert.ok(insertInv.sql.includes('converted_from_id'));
+    assert.ok(insertInv.params.includes(500));
+
+    const insertPay = queries.find((q) => q.sql.includes('INSERT INTO payments'));
+    assert.ok(insertPay.sql.includes('tds_amount'));
+    assert.ok(insertPay.params.includes(100));
+
+    assert.ok(
+      queries.some((q) => q.sql.includes('UPDATE invoice_items') && q.sql.includes('deleted_at')),
+      'Expected cascade soft-delete on invoice_items',
+    );
+    assert.ok(
+      queries.some((q) => q.sql.includes('UPDATE invoices') && q.sql.includes('customer_id = $2')),
+      'Expected cascade soft-delete on invoices',
+    );
+    assert.ok(
+      queries.some((q) => q.sql.includes('UPDATE payments') && q.sql.includes('customer_id = $2')),
+      'Expected cascade soft-delete on payments',
+    );
+  } finally {
+    await syncServer.close();
+  }
+});

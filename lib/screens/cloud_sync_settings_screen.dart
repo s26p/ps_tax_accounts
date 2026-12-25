@@ -802,7 +802,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: AppColors.crimsonBorder),
               ),
-              child: Text(
+              child: SelectableText(
                 'Last sync error: $_lastSyncError',
                 style: const TextStyle(
                   fontSize: 11.5,
@@ -1159,7 +1159,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: logs
-                      .take(12)
+                      .take(25)
                       .map(
                         (entry) => Padding(
                           padding: const EdgeInsets.symmetric(vertical: 4),

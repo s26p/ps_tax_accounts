@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/firestore_sync_service.dart';
+
 class AppStrings {
   static final ValueNotifier<String> locale = ValueNotifier<String>('en');
 
@@ -22,6 +24,7 @@ class AppStrings {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('app_locale', norm);
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
     } catch (_) {}
   }
 

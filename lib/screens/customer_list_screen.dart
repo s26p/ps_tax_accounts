@@ -179,6 +179,19 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   Future<void> confirmDeleteCustomer(
     Map<String, dynamic> customer,
   ) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!canDel) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delete permission is restricted for this Staff role.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     final name = customer['name']?.toString() ?? 'Customer';
 
     final confirmed = await showDialog<bool>(

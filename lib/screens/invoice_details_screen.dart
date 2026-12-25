@@ -1,8 +1,8 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
@@ -612,12 +612,22 @@ class _InvoiceDetailsScreenState
             ),
           ),
         );
-        if (result.status == ShareResultStatus.unavailable && mounted) {
+        if (result.status == ShareResultStatus.unavailable &&
+            (kIsWeb || !Platform.isWindows) &&
+            mounted) {
           await AppLockGate.runWithoutLock(
             () => Printing.sharePdf(bytes: pdf, filename: fileName),
           );
         }
       } on UnimplementedError {
+        await AppLockGate.runWithoutLock(
+          () => Printing.sharePdf(bytes: pdf, filename: fileName),
+        );
+      } on MissingPluginException {
+        await AppLockGate.runWithoutLock(
+          () => Printing.sharePdf(bytes: pdf, filename: fileName),
+        );
+      } on PlatformException {
         await AppLockGate.runWithoutLock(
           () => Printing.sharePdf(bytes: pdf, filename: fileName),
         );
@@ -742,6 +752,9 @@ class _InvoiceDetailsScreenState
 
     final roundOff =
         numberValue(invoice['round_off']);
+
+    final govtFeeReimbursement =
+        numberValue(invoice['govt_fee_reimbursement']);
 
     final paidAmount =
         numberValue(invoice['paid_amount']);
@@ -1377,6 +1390,12 @@ class _InvoiceDetailsScreenState
                             'Total GST',
                             '₹ ${gstAmount.toStringAsFixed(2)}',
                           ),
+
+                          if (govtFeeReimbursement > 0.001)
+                            detailRow(
+                              'Govt Fee (Non-GST u/r 33)',
+                              '₹ ${govtFeeReimbursement.toStringAsFixed(2)}',
+                            ),
 
                           if (roundOff.abs() > 0.001)
                             detailRow(

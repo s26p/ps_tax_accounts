@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS payments (
     customer_id BIGINT NOT NULL,
     invoice_id BIGINT,
     amount NUMERIC(18,4) NOT NULL,
+    tds_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
     payment_date TEXT NOT NULL,
     payment_mode TEXT NOT NULL,
     notes TEXT,
@@ -209,6 +210,8 @@ CREATE INDEX IF NOT EXISTS idx_payments_org_invoice_date
 -- Idempotent column & constraint migrations for existing development databases
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS dsc_expiry_date TEXT;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS dob TEXT;
+
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS tds_amount NUMERIC(18,4) NOT NULL DEFAULT 0;
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS doc_type TEXT NOT NULL DEFAULT 'INVOICE';
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0;

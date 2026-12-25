@@ -561,13 +561,19 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                       bold: true),
                 ]),
                 const SizedBox(height: 14),
-                _sectionCard('2. ELIGIBLE ITC FROM EXPENSES (TABLE 4A)', [
+                _sectionCard('2. ELIGIBLE ITC: EXPENSES + PURCHASES (TABLE 4A)', [
                   _rowItem(
-                    'Expenses with GST (${_summary['expenseWithGstCount'] ?? 0} bills)',
+                    'Total Eligible ITC (${_summary['expenseWithGstCount'] ?? 0} exp + ${_summary['purchaseBillsCount'] ?? 0} pur)',
                     _rs(_d('inputItcTotal')),
                     valueColor: AppColors.emerald,
                     bold: true,
                   ),
+                  if (_d('purchaseItcTotal') > 0)
+                    _rowItem(
+                      'Purchase Bills ITC Included',
+                      _rs(_d('purchaseItcTotal')),
+                      valueColor: AppColors.emerald,
+                    ),
                   _rowItem('CGST Input Credit', _rs(_d('inputItcCgst'))),
                   _rowItem('SGST Input Credit', _rs(_d('inputItcSgst'))),
                   _rowItem('IGST Input Credit', _rs(_d('inputItcIgst'))),
@@ -578,12 +584,24 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                   _rowItem('IGST Cash Payable', _rs(_d('cashPayableIgst'))),
                   _rowItem('CGST Cash Payable', _rs(_d('cashPayableCgst'))),
                   _rowItem('SGST Cash Payable', _rs(_d('cashPayableSgst'))),
+                  if (_d('rcmPayableTotal') > 0)
+                    _rowItem(
+                      'Add: RCM Cash Liability (Table 3.1(d))',
+                      _rs(_d('rcmPayableTotal')),
+                      valueColor: AppColors.amber,
+                    ),
                   const Divider(),
                   _rowItem(
-                    'Net Cash GST Payable',
-                    _rs(payable),
+                    _d('rcmPayableTotal') > 0
+                        ? 'Total Cash GST + RCM Payable'
+                        : 'Net Cash GST Payable',
+                    _rs(_d('rcmPayableTotal') > 0
+                        ? _d('totalCashWithRcm')
+                        : payable),
                     valueColor:
-                        payable > 0 ? AppColors.crimson : AppColors.emerald,
+                        (payable + _d('rcmPayableTotal')) > 0
+                            ? AppColors.crimson
+                            : AppColors.emerald,
                     bold: true,
                   ),
                   if (carryForward > 0.005)

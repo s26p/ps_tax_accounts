@@ -1,9 +1,9 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
@@ -13,6 +13,7 @@ import '../database/database_helper.dart';
 import '../services/csv_export_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/gst_lookup_service.dart';
+import '../services/gst_tally_export_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../services/tax_report_pdf_service.dart';
 import '../theme/app_theme.dart';
@@ -51,13 +52,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   double _totalBilling = 0;
   double _totalCollected = 0;
+  List<Map<String, dynamic>> _gstr9Rows = [];
 
   List<Map<String, dynamic>> _customers = [];
   List<Map<String, dynamic>> _payments = [];
   List<Map<String, dynamic>> _invoices = [];
+  List<Map<String, dynamic>> _expenses = [];
   List<Map<String, dynamic>> _hsnSummary = [];
   Map<String, dynamic> _tdsReport = {};
   String _homeStateCode = '33';
+  String _supplierGstin = '';
+  String _companyName = 'PS Tax Consultancy';
+  double _overdueInterestRate = 18.0;
 
   @override
   void initState() {
@@ -165,6 +171,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         SharedPreferences.getInstance(),
         _database.getHsnSacSummaryReport(fyLabel: _selectedFy),
         _database.getTdsSummaryReport(fyLabel: _selectedFy),
+        _database.getExpenses(fyLabel: _selectedFy),
+        _database.getGstr9AnnualSummary(_selectedFy),
       ]);
       final billing = results[0] as double;
       final collected = results[1] as double;
@@ -174,8 +182,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final prefs = results[5] as SharedPreferences;
       final hsnRows = results[6] as List<Map<String, dynamic>>;
       final tdsRep = results[7] as Map<String, dynamic>;
+      final expenses = results[8] as List<Map<String, dynamic>>;
+      final gstr9Rows = results[9] as List<Map<String, dynamic>>;
       final homeGstin =
           (prefs.getString('business_gstin') ?? '').trim().toUpperCase();
+      final bizName =
+          (prefs.getString('business_name') ?? '').trim();
       final homeState = homeGstin.length >= 2 &&
               GstLookupService.stateMap.containsKey(homeGstin.substring(0, 2))
           ? homeGstin.substring(0, 2)
@@ -189,9 +201,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         _customers = customers;
         _payments = payments;
         _invoices = invoices;
+        _expenses = expenses;
+        _gstr9Rows = gstr9Rows;
         _hsnSummary = hsnRows;
         _tdsReport = tdsRep;
         _homeStateCode = homeState;
+        _supplierGstin = homeGstin;
+        _companyName = bizName.isNotEmpty ? bizName : 'PS Tax Consultancy';
         _isLoading = false;
       });
     } catch (e) {
@@ -402,6 +418,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  double _customerTds(dynamic customerId) {
+    return _filteredPayments.where((payment) {
+      return payment['customer_id'].toString() == customerId.toString();
+    }).fold<double>(
+      0,
+      (sum, payment) => sum + _number(payment['tds_amount']),
+    );
+  }
+
   double _customerCreditNotes(dynamic customerId) {
     return _filteredCreditNotes.where((inv) {
       return inv['customer_id'].toString() == customerId.toString();
@@ -416,14 +441,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final invId = (p['invoice_id'] as num?)?.toInt() ?? 0;
       return invId <= 0 &&
           p['customer_id'].toString() == customerId.toString();
-    }).fold<double>(0.0, (sum, p) => sum + _number(p['amount']));
+    }).fold<double>(
+      0.0,
+      (sum, p) => sum + _number(p['amount']) + _number(p['tds_amount']),
+    );
   }
 
   double _customerOutstanding(dynamic customerId) {
     if (_selectedFy == FinancialYear.allTime) {
       return (_customerGrossInvoiced(customerId) -
               _customerCreditNotes(customerId) -
-              _customerPaid(customerId))
+              _customerPaid(customerId) -
+              _customerTds(customerId))
           .clamp(0.0, double.infinity);
     }
     final perInvDue = _filteredInvoices.where((inv) {
@@ -656,10 +685,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
             );
           }
-          if (result.status == ShareResultStatus.unavailable) {
+          if (result.status == ShareResultStatus.unavailable &&
+              (kIsWeb || !Platform.isWindows)) {
             await saveViaPicker();
           }
         } on UnimplementedError {
+          await saveViaPicker();
+        } on MissingPluginException {
+          await saveViaPicker();
+        } on PlatformException {
           await saveViaPicker();
         }
       } else {
@@ -733,6 +767,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
           'Invoice No.',
           'Cash (Rs.)',
           'TDS (Rs.)',
+        ];
+
+      case 'Aging Analysis':
+        return [
+          'Invoice No.',
+          'Client',
+          'Due Date',
+          'Days Late',
+          'Bucket',
+          'Pending (Rs.)',
+          'Interest (${_overdueInterestRate.toStringAsFixed(0)}%)',
+        ];
+
+      case 'GSTR-9 Annual Summary':
+        return [
+          'Month',
+          'Out Taxable',
+          'Output Tax',
+          'Credit Notes',
+          'ITC Claimed',
+          'RCM Liab',
         ];
 
       default:
@@ -869,6 +924,31 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ];
         }).toList();
 
+      case 'Aging Analysis':
+        return _agingSummary.rows.map((r) {
+          return [
+            r.invoiceNumber,
+            r.customerName,
+            _date(r.dueDate),
+            '${r.daysPastDue}d',
+            '${r.bucket}d',
+            _pdfMoney(r.pendingAmount),
+            _pdfMoney(r.interestAmount),
+          ];
+        }).toList();
+
+      case 'GSTR-9 Annual Summary':
+        return _gstr9Rows.map((r) {
+          return [
+            (r['label'] ?? '').toString(),
+            _pdfMoney((r['outTaxable'] as num?)?.toDouble() ?? 0.0),
+            _pdfMoney((r['outTax'] as num?)?.toDouble() ?? 0.0),
+            _pdfMoney((r['creditNotes'] as num?)?.toDouble() ?? 0.0),
+            _pdfMoney((r['itcClaimed'] as num?)?.toDouble() ?? 0.0),
+            _pdfMoney((r['rcmLiability'] as num?)?.toDouble() ?? 0.0),
+          ];
+        }).toList();
+
       default:
         return [];
     }
@@ -919,6 +999,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
       case 'TDS (26AS)':
         return (_tdsReport['total_tds'] as num?)?.toDouble() ?? 0.0;
+
+      case 'Aging Analysis':
+        return _agingSummary.totalPending;
+
+      case 'GSTR-9 Annual Summary':
+        return _gstr9Rows.fold<double>(
+          0,
+          (sum, r) =>
+              sum +
+              ((r['outTax'] as num?)?.toDouble() ?? 0.0) +
+              ((r['rcmLiability'] as num?)?.toDouble() ?? 0.0),
+        );
 
       default:
         return 0;
@@ -973,6 +1065,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       'Outstanding' => {1},
       'HSN/SAC Table 12' => {2, 3, 4, 5, 6, 7},
       'TDS (26AS)' => {4, 5},
+      'Aging Analysis' => {3, 5, 6},
+      'GSTR-9 Annual Summary' => {1, 2, 3, 4, 5},
       _ => {},
     };
 
@@ -1151,7 +1245,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
         landscape: _selectedReport == 'Payment Collection' ||
             _selectedReport == 'GSTR-1 Outward Supplies' ||
             _selectedReport == 'HSN/SAC Table 12' ||
-            _selectedReport == 'TDS (26AS)',
+            _selectedReport == 'TDS (26AS)' ||
+            _selectedReport == 'Aging Analysis' ||
+            _selectedReport == 'GSTR-9 Annual Summary',
       ),
     );
   }
@@ -1272,12 +1368,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         );
       }
-      if (result.status == ShareResultStatus.unavailable) {
+      if (result.status == ShareResultStatus.unavailable &&
+          (kIsWeb || !Platform.isWindows)) {
         await AppLockGate.runWithoutLock(
           () => Printing.sharePdf(bytes: bytes, filename: fileName),
         );
       }
     } on UnimplementedError {
+      final bytes = await _generatePdfBytes();
+      await AppLockGate.runWithoutLock(
+        () => Printing.sharePdf(bytes: bytes, filename: _makeFileName()),
+      );
+    } on MissingPluginException {
+      final bytes = await _generatePdfBytes();
+      await AppLockGate.runWithoutLock(
+        () => Printing.sharePdf(bytes: bytes, filename: _makeFileName()),
+      );
+    } on PlatformException {
       final bytes = await _generatePdfBytes();
       await AppLockGate.runWithoutLock(
         () => Printing.sharePdf(bytes: bytes, filename: _makeFileName()),
@@ -1609,6 +1716,38 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     : () => _exportGstr1Csv(share: true),
                 icon: const Icon(Icons.share_rounded, size: 18),
                 label: const Text('Share CSV'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0F766E),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: (invoices.isEmpty && creditNotes.isEmpty)
+                    ? null
+                    : _exportGstr1Json,
+                icon: const Icon(Icons.data_object_rounded, size: 18),
+                label: const Text('GST Portal GSTR-1 JSON'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  side: const BorderSide(color: Color(0xFF1E3A8A)),
+                  foregroundColor: const Color(0xFF1E3A8A),
+                ),
+                onPressed: _exportTallyXml,
+                icon: const Icon(Icons.code_rounded, size: 18),
+                label: const Text('Tally XML'),
               ),
             ),
           ],
@@ -2134,9 +2273,548 @@ class _ReportsScreenState extends State<ReportsScreen> {
       case 'TDS (26AS)':
         return _buildTdsReport();
 
+      case 'Aging Analysis':
+        return _buildAgingReport();
+
+      case 'GSTR-9 Annual Summary':
+        return _buildGstr9Report();
+
       default:
         return const SizedBox.shrink();
     }
+  }
+
+  Widget _buildGstr9Report() {
+    double sumOutTaxable = 0;
+    double sumOutTax = 0;
+    double sumCn = 0;
+    double sumItc = 0;
+    double sumRcm = 0;
+    for (final r in _gstr9Rows) {
+      sumOutTaxable += (r['outTaxable'] as num?)?.toDouble() ?? 0.0;
+      sumOutTax += (r['outTax'] as num?)?.toDouble() ?? 0.0;
+      sumCn += (r['creditNotes'] as num?)?.toDouble() ?? 0.0;
+      sumItc += (r['itcClaimed'] as num?)?.toDouble() ?? 0.0;
+      sumRcm += (r['rcmLiability'] as num?)?.toDouble() ?? 0.0;
+    }
+    final netCashGst = (sumOutTax + sumRcm - sumItc).clamp(0.0, double.infinity);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Card(
+          color: AppColors.obsidian,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'GSTR-9 ANNUAL CONSOLIDATION (${_selectedFy == FinancialYear.allTime ? FinancialYear.current : _selectedFy})',
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 8,
+                  children: [
+                    _gstr9Stat('Outward Taxable', _money(sumOutTaxable), Colors.white),
+                    _gstr9Stat('Output Tax', _money(sumOutTax), const Color(0xFFFBBF24)),
+                    _gstr9Stat('Credit Notes', _money(sumCn), const Color(0xFFF87171)),
+                    _gstr9Stat('ITC Claimed', _money(sumItc), const Color(0xFF34D399)),
+                    _gstr9Stat('RCM Liab', _money(sumRcm), const Color(0xFF60A5FA)),
+                    _gstr9Stat('Net Cash GST', _money(netCashGst), Colors.white),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.obsidian,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () {
+                  final headers = [
+                    'Month',
+                    'Out Taxable',
+                    'Output Tax',
+                    'Credit Notes',
+                    'ITC Claimed',
+                    'RCM Liability',
+                  ];
+                  final csvBuf = StringBuffer();
+                  csvBuf.writeln(headers.map(CsvExportService.sanitizeCsvCell).join(','));
+                  for (final r in _gstr9Rows) {
+                    csvBuf.writeln([
+                      (r['label'] ?? '').toString(),
+                      ((r['outTaxable'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+                      ((r['outTax'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+                      ((r['creditNotes'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+                      ((r['itcClaimed'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+                      ((r['rcmLiability'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+                    ].map(CsvExportService.sanitizeCsvCell).join(','));
+                  }
+                  final fySlug = (_selectedFy == FinancialYear.allTime
+                          ? FinancialYear.current
+                          : _selectedFy)
+                      .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+                  CsvExportService.saveOrShareCsv(
+                    context: context,
+                    fileName: 'GSTR9_Annual_$fySlug.csv',
+                    csvContent: csvBuf.toString(),
+                    share: false,
+                  );
+                },
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: const Text('Export GSTR-9 CSV'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_gstr9Rows.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No monthly data found for this Financial Year.'),
+            ),
+          )
+        else
+          ..._gstr9Rows.map((r) {
+            final label = (r['label'] ?? '').toString();
+            final outTaxable = (r['outTaxable'] as num?)?.toDouble() ?? 0.0;
+            final outTax = (r['outTax'] as num?)?.toDouble() ?? 0.0;
+            final cn = (r['creditNotes'] as num?)?.toDouble() ?? 0.0;
+            final itc = (r['itcClaimed'] as num?)?.toDouble() ?? 0.0;
+            final rcm = (r['rcmLiability'] as num?)?.toDouble() ?? 0.0;
+            return Card(
+              color: Colors.white,
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        Text(
+                          'Taxable: ${_money(outTaxable)}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: AppColors.obsidian,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Out Tax: ${_money(outTax)}  •  ITC: ${_money(itc)}  •  RCM: ${_money(rcm)}'
+                      '${cn > 0 ? '  •  Cr Note: ${_money(cn)}' : ''}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _gstr9Stat(String label, String val, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(color: Colors.white60, fontSize: 10.5)),
+        Text(
+          val,
+          style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w800),
+        ),
+      ],
+    );
+  }
+
+  Map<int, Map<String, dynamic>> get _customersByIdMap {
+    final map = <int, Map<String, dynamic>>{};
+    for (final c in _customers) {
+      final cid = (c['id'] as num?)?.toInt();
+      if (cid != null) map[cid] = c;
+    }
+    return map;
+  }
+
+  AgingReportSummary get _agingSummary {
+    return GstTallyExportService.buildAgingReport(
+      invoices: _filteredInvoices,
+      customersById: _customersByIdMap,
+      annualInterestPercent: _overdueInterestRate,
+    );
+  }
+
+  Future<void> _exportGstr1Json() async {
+    final fp =
+        '${_selectedMonth.month.toString().padLeft(2, '0')}${_selectedMonth.year}';
+    final jsonText = GstTallyExportService.buildGstr1Json(
+      supplierGstin: _supplierGstin,
+      returnPeriodMmYyyy: fp,
+      invoices: _monthlyInvoices,
+      creditNotes: _monthlyCreditNotes,
+      customersById: _customersByIdMap,
+      hsnRows: _hsnSummary,
+      homeStateCode: _homeStateCode,
+    );
+    await GstTallyExportService.exportTextFile(
+      context,
+      content: jsonText,
+      fileName: 'GSTR1_${fp}_${_supplierGstin.isEmpty ? 'PSTC' : _supplierGstin}.json',
+      extension: 'json',
+      shareSubject: 'GSTR-1 JSON ($_monthLabel)',
+    );
+  }
+
+  Future<void> _exportTallyXml() async {
+    final xmlText = GstTallyExportService.buildTallyXml(
+      companyName: _companyName,
+      invoices: [..._filteredInvoices, ..._filteredCreditNotes],
+      payments: _filteredPayments,
+      expenses: _expenses,
+      customersById: _customersByIdMap,
+      homeStateCode: _homeStateCode,
+    );
+    final fySlug = _selectedFy.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
+    await GstTallyExportService.exportTextFile(
+      context,
+      content: xmlText,
+      fileName: 'Tally_Vouchers_$fySlug.xml',
+      extension: 'xml',
+      shareSubject: 'Tally XML Vouchers ($_selectedFy)',
+    );
+  }
+
+  Widget _buildAgingReport() {
+    final summary = _agingSummary;
+    if (summary.rows.isEmpty) {
+      return const _EmptyReport(
+        message: 'No unpaid/overdue receivables found. All real invoices are settled.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _summaryCard(
+                '0–30 Days',
+                summary.bucket0To30,
+                Icons.timelapse_rounded,
+                AppColors.sapphire,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _summaryCard(
+                '31–60 Days',
+                summary.bucket31To60,
+                Icons.schedule_rounded,
+                AppColors.amber,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _summaryCard(
+                '61–90 Days',
+                summary.bucket61To90,
+                Icons.warning_amber_rounded,
+                const Color(0xFFEA580C),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _summaryCard(
+                '90+ Days Overdue',
+                summary.bucket90Plus,
+                Icons.report_problem_rounded,
+                AppColors.crimson,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Card(
+          color: const Color(0xFF0F172A),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Total Pending Receivables',
+                          style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                        ),
+                        Text(
+                          _money(summary.totalPending),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          'Est. Late Interest (${_overdueInterestRate.toStringAsFixed(0)}% p.a.)',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                          ),
+                        ),
+                        Text(
+                          _money(summary.totalInterest),
+                          style: const TextStyle(
+                            color: Color(0xFFFBBF24),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  children: [0.0, 12.0, 18.0, 24.0].map((rate) {
+                    final selected = (_overdueInterestRate - rate).abs() < 0.01;
+                    return ChoiceChip(
+                      label: Text('${rate.toStringAsFixed(0)}% p.a.'),
+                      selected: selected,
+                      onSelected: (_) =>
+                          setState(() => _overdueInterestRate = rate),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.obsidian,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () {
+                  final headers = [
+                    'Invoice No',
+                    'Client',
+                    'Mobile',
+                    'Due Date',
+                    'Days Late',
+                    'Bucket',
+                    'Pending',
+                    'Est Interest',
+                  ];
+                  final csvBuf = StringBuffer();
+                  csvBuf.writeln(headers.map(CsvExportService.sanitizeCsvCell).join(','));
+                  for (final r in summary.rows) {
+                    csvBuf.writeln([
+                      r.invoiceNumber,
+                      r.customerName,
+                      r.customerMobile,
+                      _date(r.dueDate),
+                      r.daysPastDue,
+                      '${r.bucket} days',
+                      r.pendingAmount.toStringAsFixed(2),
+                      r.interestAmount.toStringAsFixed(2),
+                    ].map(CsvExportService.sanitizeCsvCell).join(','));
+                  }
+                  CsvExportService.saveOrShareCsv(
+                    context: context,
+                    fileName: 'PSTC_Receivable_Aging.csv',
+                    csvContent: csvBuf.toString(),
+                    share: false,
+                  );
+                },
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: const Text('Export Aging CSV'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (summary.topCustomers.isNotEmpty) ...[
+          const Text(
+            'Top Pending Clients (1-Tap Follow-Up)',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+          ),
+          const SizedBox(height: 8),
+          ...summary.topCustomers.take(8).map((c) {
+            final pending = (c['pending'] as num?)?.toDouble() ?? 0.0;
+            final interest = (c['interest'] as num?)?.toDouble() ?? 0.0;
+            final maxDays = (c['max_overdue_days'] as num?)?.toInt() ?? 0;
+            final mobile = (c['mobile'] ?? '').toString().trim();
+            final name = (c['customer_name'] ?? 'Client').toString();
+            return Card(
+              color: Colors.white,
+              margin: const EdgeInsets.only(bottom: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                title: Text(
+                  name,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                subtitle: Text(
+                  'Bills: ${c['bill_count']} • Max Overdue: $maxDays days'
+                  '${interest > 0 ? ' • Int: ${_money(interest)}' : ''}',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _money(pending),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: AppColors.crimson,
+                      ),
+                    ),
+                    if (mobile.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Send WhatsApp Reminder',
+                        icon: const Icon(
+                          Icons.chat_rounded,
+                          color: Color(0xFF16A34A),
+                          size: 20,
+                        ),
+                        onPressed: () async {
+                          final msg = await PaymentReminderService.buildReminderMessage(
+                            customer: {
+                              'name': name,
+                              'mobile': mobile,
+                            },
+                            pendingAmount: pending,
+                            invoiceNumber: '$maxDays+ days overdue bills',
+                          );
+                          await PaymentReminderService.sendWhatsApp(
+                            rawPhone: mobile,
+                            message: msg,
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 12),
+        ],
+        const Text(
+          'Invoice-wise Aging Breakup',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+        ),
+        const SizedBox(height: 8),
+        ...summary.rows.map((r) {
+          final Color badgeColor = switch (r.bucket) {
+            '90+' => AppColors.crimson,
+            '61-90' => const Color(0xFFEA580C),
+            '31-60' => AppColors.amber,
+            _ => AppColors.sapphire,
+          };
+          return Card(
+            color: Colors.white,
+            margin: const EdgeInsets.only(bottom: 8),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: ListTile(
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${r.bucket}d',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: badgeColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${r.invoiceNumber} • ${r.customerName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+              subtitle: Text(
+                'Due: ${_date(r.dueDate)} • Overdue: ${r.daysPastDue} days'
+                '${r.interestAmount > 0 ? ' • Int: ${_money(r.interestAmount)}' : ''}',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: Text(
+                _money(r.pendingAmount),
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: badgeColor,
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
   }
 
   Widget _buildHsnSummaryReport() {
@@ -2509,6 +3187,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               'Payment Collection',
                               'Customer-wise',
                               'Outstanding',
+                              'Aging Analysis',
+                              'GSTR-9 Annual Summary',
                             ].map((rep) {
                               final isSel = _selectedReport == rep;
                               return Padding(
@@ -2772,39 +3452,68 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 44,
-                          child: OutlinedButton.icon(
-                            onPressed: _isExporting ? null : _exportPdf,
-                            icon: _isExporting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Color(0xFF0F172A),
-                                    ),
-                                  )
-                                : const Icon(Icons.print_rounded,
-                                    size: 18, color: Color(0xFF0F172A)),
-                            label: Text(
-                              _isExporting
-                                  ? 'Preparing PDF...'
-                                  : 'Preview PDF / Print',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: Color(0xFF0F172A),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _isExporting ? null : _exportPdf,
+                                icon: _isExporting
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      )
+                                    : const Icon(Icons.print_rounded,
+                                        size: 18, color: Color(0xFF0F172A)),
+                                label: Text(
+                                  _isExporting
+                                      ? 'Preparing PDF...'
+                                      : 'Preview / Print',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  side: const BorderSide(color: Color(0xFF0F172A)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                ),
                               ),
                             ),
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: Color(0xFF0F172A)),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _exportTallyXml,
+                                icon: const Icon(
+                                  Icons.code_rounded,
+                                  size: 18,
+                                  color: Color(0xFF1E3A8A),
+                                ),
+                                label: const Text(
+                                  'Tally XML',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5,
+                                    color: Color(0xFF1E3A8A),
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  side: const BorderSide(color: Color(0xFF1E3A8A)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ),
                       ],
                     ),

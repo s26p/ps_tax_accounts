@@ -60,6 +60,7 @@ class _CreateInvoiceScreenState
   final preparedByController = TextEditingController();
   final TextEditingController invoiceNumberController = TextEditingController();
   final TextEditingController discountController = TextEditingController(text: '0');
+  final TextEditingController govtFeeController = TextEditingController(text: '0');
   final TextEditingController instantPaidController = TextEditingController();
   final TextEditingController notesController = TextEditingController();
   DateTime selectedInvoiceDate = DateTime.now();
@@ -73,6 +74,7 @@ class _CreateInvoiceScreenState
   List<String> availablePaymentModes = ['UPI', 'Cash', 'Bank Transfer', 'Card'];
   bool isLoadingNextNumber = false;
   double _customerAdvanceCredit = 0.0;
+  double _customerGovtFeeRecoverable = 0.0;
   bool _applyAdvanceOnSave = false;
   List<Map<String, dynamic>> _firmProfiles = [];
   int? _selectedFirmId;
@@ -80,6 +82,7 @@ class _CreateInvoiceScreenState
   double subtotal = 0;
   double discountAmount = 0;
   double discountPercent = 0;
+  double govtFeeAmount = 0;
   double roundOffAmount = 0;
   double cgst = 0;
   double sgst = 0;
@@ -164,6 +167,11 @@ class _CreateInvoiceScreenState
         discountController.text = formatGst(savedDiscAmt);
       }
       autoRoundOff = ((widget.invoice?['round_off'] as num?)?.toDouble() ?? 0.0).abs() > 0.001;
+      final savedGovtFee =
+          (widget.invoice?['govt_fee_reimbursement'] as num?)?.toDouble() ?? 0.0;
+      if (savedGovtFee > 0.001) {
+        govtFeeController.text = formatGst(savedGovtFee);
+      }
       taxInclusive = ((widget.invoice?['tax_inclusive'] as num?)?.toInt() ?? 0) == 1;
       notesController.text = (widget.invoice?['notes'] ?? '').toString();
       _loadPaymentModePreferences();
@@ -178,6 +186,14 @@ class _CreateInvoiceScreenState
       loadDefaultInvoiceSettings();
     }
     _loadContextMetadata();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !isSaving) {
+      _loadContextMetadata();
+      _loadPaymentModePreferences();
+    }
   }
 
   Future<void> _loadContextMetadata() async {
@@ -190,9 +206,13 @@ class _CreateInvoiceScreenState
           ) ??
           0;
       double adv = 0.0;
+      double govtFeeBal = 0.0;
       if (cid > 0) {
         final net = await db.getCustomerNetBalance(cid);
         if (net < -0.005) adv = -net;
+        final gfSum = await db.getGovtFeeBalanceSummary(customerId: cid);
+        final netGf = (gfSum['netRecoverable'] as num?)?.toDouble() ?? 0.0;
+        if (netGf > 0.01) govtFeeBal = netGf;
       }
       final firms = await db.getFirmProfiles();
       final editFirmId = (widget.invoice?['firm_id'] as num?)?.toInt();
@@ -219,6 +239,7 @@ class _CreateInvoiceScreenState
       if (!mounted) return;
       setState(() {
         _customerAdvanceCredit = adv;
+        _customerGovtFeeRecoverable = govtFeeBal;
         _applyAdvanceOnSave = !isEditMode && docType == 'INVOICE' && adv > 0.01;
         _firmProfiles = firms;
         _selectedFirmId = defFirmId;
@@ -540,9 +561,12 @@ class _CreateInvoiceScreenState
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     invoiceNumberController.dispose();
     preparedByController.dispose();
     discountController.dispose();
+    govtFeeController.dispose();
     instantPaidController.dispose();
     notesController.dispose();
     for (final item in serviceItems) {
@@ -728,11 +752,25 @@ class _CreateInvoiceScreenState
               (item['rate'] as num?)
                       ?.toDouble() ??
                   0;
-          final double rate = (taxInclusive &&
-                  gstType != 'WITHOUT_GST' &&
-                  savedGst > 0)
-              ? _round2(rawLoadedRate * (1.0 + savedGst / 100.0))
-              : rawLoadedRate;
+          final double itemTotalVal =
+              (item['total'] as num?)?.toDouble() ?? 0.0;
+          final double savedDiscPct =
+              (widget.invoice?['discount_percent'] as num?)?.toDouble() ?? 0.0;
+          final double savedDiscAmt =
+              (widget.invoice?['discount_amount'] as num?)?.toDouble() ?? 0.0;
+          double rate = rawLoadedRate;
+          if (taxInclusive && gstType != 'WITHOUT_GST' && savedGst > 0) {
+            final multiplied = _round2(rawLoadedRate * (1.0 + savedGst / 100.0));
+            if (savedDiscPct <= 0 &&
+                savedDiscAmt <= 0 &&
+                quantity > 0 &&
+                itemTotalVal > 0 &&
+                ((itemTotalVal / quantity) - multiplied).abs() <= 0.02) {
+              rate = _round2(itemTotalVal / quantity);
+            } else {
+              rate = multiplied;
+            }
+          }
 
           addServiceItem(
             service: service,
@@ -761,11 +799,25 @@ class _CreateInvoiceScreenState
             (invoice['rate'] as num?)
                     ?.toDouble() ??
                 0;
-        final double rate = (taxInclusive &&
-                gstType != 'WITHOUT_GST' &&
-                savedGst > 0)
-            ? _round2(rawLoadedRate * (1.0 + savedGst / 100.0))
-            : rawLoadedRate;
+        final double invTotalVal =
+            (invoice['total'] as num?)?.toDouble() ?? 0.0;
+        final double savedDiscPct =
+            (invoice['discount_percent'] as num?)?.toDouble() ?? 0.0;
+        final double savedDiscAmt =
+            (invoice['discount_amount'] as num?)?.toDouble() ?? 0.0;
+        double rate = rawLoadedRate;
+        if (taxInclusive && gstType != 'WITHOUT_GST' && savedGst > 0) {
+          final multiplied = _round2(rawLoadedRate * (1.0 + savedGst / 100.0));
+          if (savedDiscPct <= 0 &&
+              savedDiscAmt <= 0 &&
+              quantity > 0 &&
+              invTotalVal > 0 &&
+              ((invTotalVal / quantity) - multiplied).abs() <= 0.02) {
+            rate = _round2(invTotalVal / quantity);
+          } else {
+            rate = multiplied;
+          }
+        }
 
         addServiceItem(
           service: service,
@@ -927,6 +979,10 @@ class _CreateInvoiceScreenState
         double.tryParse(gstController.text.trim()) ?? 0;
 
     final rawDisc = double.tryParse(discountController.text.trim()) ?? 0.0;
+    final calcGovtFee = _round2(
+      (double.tryParse(govtFeeController.text.trim()) ?? 0.0)
+          .clamp(0.0, double.infinity),
+    );
 
     if (gstType == 'WITHOUT_GST' || gstPercent <= 0) {
       double calcDiscAmt = 0.0;
@@ -940,8 +996,9 @@ class _CreateInvoiceScreenState
           calcDiscPct = 0.0;
         }
       }
-      final rawTotal =
-          _round2((rawGrossSum - calcDiscAmt).clamp(0.0, double.infinity));
+      final rawTotal = _round2(
+        (rawGrossSum - calcDiscAmt).clamp(0.0, double.infinity) + calcGovtFee,
+      );
       final finalTotal =
           autoRoundOff ? rawTotal.roundToDouble() : _round2(rawTotal);
       final rOff = _round2(finalTotal - rawTotal);
@@ -951,6 +1008,7 @@ class _CreateInvoiceScreenState
         subtotal = rawGrossSum;
         discountAmount = calcDiscAmt;
         discountPercent = calcDiscPct;
+        govtFeeAmount = calcGovtFee;
         roundOffAmount = rOff;
         cgst = 0;
         sgst = 0;
@@ -992,7 +1050,7 @@ class _CreateInvoiceScreenState
       calculatedGst = _round2(
         (netInclusive - taxableBase).clamp(0.0, double.infinity),
       );
-      rawTotal = netInclusive;
+      rawTotal = _round2(netInclusive + calcGovtFee);
     } else {
       calculatedSubtotal = rawGrossSum;
       if (rawDisc > 0 && calculatedSubtotal > 0) {
@@ -1008,7 +1066,7 @@ class _CreateInvoiceScreenState
         (calculatedSubtotal - calcDiscAmt).clamp(0.0, double.infinity),
       );
       calculatedGst = _round2(taxableBase * gstPercent / 100.0);
-      rawTotal = _round2(taxableBase + calculatedGst);
+      rawTotal = _round2(taxableBase + calculatedGst + calcGovtFee);
     }
 
     double calculatedCgst = 0;
@@ -1032,6 +1090,7 @@ class _CreateInvoiceScreenState
       subtotal = calculatedSubtotal;
       discountAmount = calcDiscAmt;
       discountPercent = calcDiscPct;
+      govtFeeAmount = calcGovtFee;
       roundOffAmount = rOff;
       gstAmount = calculatedGst;
       cgst = calculatedCgst;
@@ -1253,7 +1312,9 @@ class _CreateInvoiceScreenState
         final quantity =
             double.tryParse(item['quantity']!.text.trim()) ?? 1.0;
         final rawRate = double.tryParse(item['rate']!.text.trim()) ?? 0.0;
-        final double unitExclRate = _round2(rawRate / divisor);
+        final double unitExclRate = useInclusiveSplit
+            ? ((rawRate / divisor) * 10000.0).roundToDouble() / 10000.0
+            : _round2(rawRate);
         final double rawItemSub = _round2(quantity * (rawRate / divisor));
         final double rawInclGross = _round2(quantity * rawRate);
         rawTaxableTotal += rawItemSub;
@@ -1443,6 +1504,7 @@ class _CreateInvoiceScreenState
         'discount_amount': _round2(discountAmount),
         'discount_percent': _round2(discountPercent),
         'round_off': _round2(roundOffAmount),
+        'govt_fee_reimbursement': _round2(govtFeeAmount),
         'tax_inclusive': taxInclusive ? 1 : 0,
         'due_date': dueDate,
         'notes': notesController.text.trim(),
@@ -3284,6 +3346,38 @@ class _CreateInvoiceScreenState
                             '${roundOffAmount >= 0 ? '+' : ''}₹ ${roundOffAmount.toStringAsFixed(2)}',
                           ),
                         ],
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: govtFeeController,
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                decoration: const InputDecoration(
+                                  labelText: 'Govt Fee Reimb. (No GST u/r 33)',
+                                  isDense: true,
+                                ),
+                                onChanged: (_) => calculateTotal(),
+                              ),
+                            ),
+                            if (_customerGovtFeeRecoverable > 0.01) ...[
+                              const SizedBox(width: 8),
+                              ActionChip(
+                                label: Text(
+                                  'Add ₹${_customerGovtFeeRecoverable.toStringAsFixed(0)}',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                onPressed: () {
+                                  govtFeeController.text =
+                                      _customerGovtFeeRecoverable.toStringAsFixed(2);
+                                  calculateTotal();
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
                         const SizedBox(height: 12),
 
                         if (gstType ==
@@ -3335,6 +3429,14 @@ class _CreateInvoiceScreenState
                           '₹ ${gstAmount.toStringAsFixed(2)}',
                           bold: true,
                         ),
+
+                        if (govtFeeAmount > 0.001) ...[
+                          const SizedBox(height: 8),
+                          amountRow(
+                            'Govt Fee (Non-GST u/r 33)',
+                            '₹ ${govtFeeAmount.toStringAsFixed(2)}',
+                          ),
+                        ],
 
                         const SizedBox(
                           height: 15,

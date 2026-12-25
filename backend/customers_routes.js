@@ -19,6 +19,8 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
     ['address', 2000, false],
     ['gstin', 15, false],
     ['pan', 10, false],
+    ['dsc_expiry_date', 40, false],
+    ['dob', 40, false],
   ];
 
   function validateField(body, field, maxLength, required) {
@@ -97,25 +99,29 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
         ? requestedOffset
         : 0;
 
+      const escapedSearch = search
+        ? search.replace(/[\\%_]/g, '\\$&')
+        : null;
+
       const result = await pool.query(
-        `SELECT id, name, business_name, mobile, email,
-                address, gstin, pan, version,
+        `SELECT id, sync_id, name, business_name, mobile, email,
+                address, gstin, pan, dsc_expiry_date, dob, version,
                 created_at, updated_at
          FROM customers
          WHERE organization_id = $1
            AND deleted_at IS NULL
            AND (
              $2::text IS NULL
-             OR name ILIKE $2
-             OR COALESCE(business_name, '') ILIKE $2
-             OR mobile ILIKE $2
-             OR COALESCE(email, '') ILIKE $2
+             OR name ILIKE $2 ESCAPE '\\'
+             OR COALESCE(business_name, '') ILIKE $2 ESCAPE '\\'
+             OR mobile ILIKE $2 ESCAPE '\\'
+             OR COALESCE(email, '') ILIKE $2 ESCAPE '\\'
            )
          ORDER BY id DESC
          LIMIT $3 OFFSET $4`,
         [
           req.user.organizationId,
-          search ? `%${search}%` : null,
+          escapedSearch ? `%${escapedSearch}%` : null,
           limit,
           offset,
         ],
@@ -151,8 +157,8 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
       }
 
       const result = await pool.query(
-        `SELECT id, name, business_name, mobile, email,
-                address, gstin, pan, version,
+        `SELECT id, sync_id, name, business_name, mobile, email,
+                address, gstin, pan, dsc_expiry_date, dob, version,
                 created_at, updated_at
          FROM customers
          WHERE organization_id = $1
@@ -206,11 +212,13 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
            email,
            address,
            gstin,
-           pan
+           pan,
+           dsc_expiry_date,
+           dob
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         RETURNING id, name, business_name, mobile, email,
-                   address, gstin, pan, version, created_at`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         RETURNING id, sync_id, name, business_name, mobile, email,
+                   address, gstin, pan, dsc_expiry_date, dob, version, created_at`,
         [req.user.organizationId, ...values],
       );
 
@@ -299,8 +307,8 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
          WHERE organization_id = $1
            AND id = $2
            AND deleted_at IS NULL
-         RETURNING id, name, business_name, mobile, email,
-                   address, gstin, pan, version, updated_at`,
+         RETURNING id, sync_id, name, business_name, mobile, email,
+                   address, gstin, pan, dsc_expiry_date, dob, version, updated_at`,
         values,
       );
 

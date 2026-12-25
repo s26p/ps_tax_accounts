@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/firestore_sync_service.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class PaymentSettingsScreen extends StatefulWidget {
@@ -37,6 +38,20 @@ class _PaymentSettingsScreenState
   void initState() {
     super.initState();
     _loadPaymentSettings();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !isSaving) {
+      _loadPaymentSettings();
+    }
+  }
+
+  @override
+  void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
+    super.dispose();
   }
 
   Future<void> _loadPaymentSettings() async {
@@ -118,6 +133,7 @@ class _PaymentSettingsScreenState
         'payment_card_enabled',
         cardEnabled,
       );
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
 
       if (!mounted) return;
 
@@ -218,6 +234,7 @@ class _PaymentSettingsScreenState
         'payment_card_enabled',
         true,
       );
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
 
       if (!mounted) return;
 

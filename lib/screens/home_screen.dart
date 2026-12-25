@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
@@ -25,11 +27,14 @@ import 'expenses_cashbook_screen.dart';
 import 'compliance_retainer_screen.dart';
 import 'pdf_invoice_design_settings_screen.dart';
 import '../data/daily_calendar_events.dart';
+import '../services/app_update_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/payment_reminder_service.dart';
+import '../services/practice_digest_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 import '../widgets/bulk_reminder_sheet.dart';
 import '../widgets/executive_ui.dart';
 import '../widgets/global_search_dialog.dart';
@@ -89,10 +94,12 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> expiringDscCustomers = [];
   List<Map<String, dynamic>> _todayBirthdays = [];
   List<Map<String, dynamic>> _lowStockItems = [];
+  Map<String, dynamic> _practiceDigest = const {};
   String selectedFy = FinancialYear.allTime;
 
   bool isDashboardLoading = true;
   String? _dashboardError;
+  AppUpdateInfo? _availableUpdate;
 
   // ============================================================
   // INIT & DISPOSE
@@ -102,6 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadDashboardData();
+    _checkAppUpdateSilently();
     widget.refreshSignal?.addListener(_onRemoteSyncReceived);
     FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSyncReceived);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -115,6 +123,71 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
     });
+  }
+
+  Future<void> _checkAppUpdateSilently() async {
+    try {
+      final info = await AppUpdateService.checkForUpdate();
+      if (mounted && info != null) {
+        setState(() => _availableUpdate = info);
+      }
+    } catch (_) {}
+  }
+
+  Widget _buildAppUpdateBanner() {
+    final upd = _availableUpdate;
+    if (upd == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFA7F3D0)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.system_update_rounded, color: Color(0xFF047857)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'New App Update Available (${upd.versionTag})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    color: Color(0xFF064E3B),
+                  ),
+                ),
+                Text(
+                  upd.releaseTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () => AppUpdateService.openDownload(context, upd),
+            child: const Text('Update'),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 18, color: Color(0xFF065F46)),
+            onPressed: () async {
+              await AppUpdateService.dismissUpdate(upd);
+              if (mounted) setState(() => _availableUpdate = null);
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   void _onRemoteSyncReceived() {
@@ -154,6 +227,7 @@ class _HomeScreenState extends State<HomeScreen> {
         database.getExpiringDscCustomers(daysThreshold: 30),
         database.getTodayBirthdays(),
         database.getLowStockCatalogItems(),
+        database.getPracticeDigestSnapshot(),
       ]);
 
       final customers = results[0] as int;
@@ -172,6 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final expiring = results[10] as List<Map<String, dynamic>>;
       final birthdays = results[11] as List<Map<String, dynamic>>;
       final lowStock = results[12] as List<Map<String, dynamic>>;
+      final digestSnap = results[13] as Map<String, dynamic>;
 
       if (!mounted || reqSeq != _dashboardLoadSeq || requestFy != selectedFy) {
         return;
@@ -194,6 +269,7 @@ class _HomeScreenState extends State<HomeScreen> {
         expiringDscCustomers = expiring;
         _todayBirthdays = birthdays;
         _lowStockItems = lowStock;
+        _practiceDigest = digestSnap;
         _dashboardError = null;
         isDashboardLoading = false;
       });
@@ -2000,6 +2076,8 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+              _buildAppUpdateBanner(),
+
               _buildBirthdayNotificationBanner(),
 
               // ==================================================
@@ -2011,6 +2089,10 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 14),
 
               _buildHybridBillingBar(),
+
+              const SizedBox(height: 14),
+
+              _buildPracticeDigestCard(),
 
               const SizedBox(height: 20),
 
@@ -3898,6 +3980,219 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPracticeDigestCard() {
+    final snap = _practiceDigest;
+    final todayBilled = (snap['todaySales'] as num?)?.toDouble() ?? todaySales;
+    final todayColl =
+        (snap['todayCollected'] as num?)?.toDouble() ?? todayCollected;
+    final todayExp = (snap['todayExpenses'] as num?)?.toDouble() ?? 0.0;
+    final overdueCnt = (snap['overdueCount'] as num?)?.toInt() ?? 0;
+    final openTasks = (snap['openTasksCount'] as num?)?.toInt() ?? 0;
+    final openNotices = (snap['openNoticesCount'] as num?)?.toInt() ?? 0;
+    final dscCnt = (snap['expiringDscCount'] as num?)?.toInt() ?? 0;
+    final unbilledMins = (snap['unbilledMinutes'] as num?)?.toInt() ?? 0;
+    final msmeCnt = (snap['msme43bAlertCount'] as num?)?.toInt() ?? 0;
+    final openJobs = (snap['openServiceJobsCount'] as num?)?.toInt() ?? 0;
+    final expLic = (snap['expiringLicensesCount'] as num?)?.toInt() ?? 0;
+    final openLeads = (snap['pendingEnquiriesCount'] as num?)?.toInt() ?? 0;
+    final docsInOffice = (snap['docsInOfficeCount'] as num?)?.toInt() ?? 0;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: AppColors.sapphire.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.summarize_rounded,
+                  size: 18,
+                  color: AppColors.sapphire,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Daily Practice EOD Digest',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Today collections, unbilled time & compliance alerts',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _digestChip('Billed: ${_money(todayBilled)}', AppColors.sapphire),
+              _digestChip('Collected: ${_money(todayColl)}', AppColors.emerald),
+              _digestChip('Exp: ${_money(todayExp)}', AppColors.crimson),
+              _digestChip('Overdue: $overdueCnt',
+                  overdueCnt > 0 ? AppColors.crimson : AppColors.textSecondary),
+              _digestChip('Tasks: $openTasks', AppColors.textSecondary),
+              _digestChip('Notices: $openNotices',
+                  openNotices > 0 ? AppColors.amber : AppColors.textSecondary),
+              _digestChip('DSC ≤30d: $dscCnt',
+                  dscCnt > 0 ? AppColors.amber : AppColors.textSecondary),
+              _digestChip(
+                'Unbilled: ${PracticeDigestService.formatHoursMinutes(unbilledMins)}',
+                AppColors.sapphire,
+              ),
+              _digestChip(
+                'MSME 43B(h): $msmeCnt',
+                msmeCnt > 0 ? AppColors.crimson : AppColors.emerald,
+              ),
+              _digestChip('Jobs Open: $openJobs', AppColors.sapphire),
+              _digestChip('Licenses ≤60d: $expLic',
+                  expLic > 0 ? AppColors.amber : AppColors.textSecondary),
+              _digestChip('Leads: $openLeads', AppColors.textSecondary),
+              _digestChip('Files In: $docsInOffice', AppColors.textSecondary),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final prefs = await SharedPreferences.getInstance();
+                    final biz = (prefs.getString('business_name') ?? '').trim();
+                    final rawPhone = (prefs.getString('business_mobile') ??
+                            prefs.getString('business_phone') ??
+                            '')
+                        .trim();
+                    final msg = PracticeDigestService.buildWhatsAppDigest(
+                      snap,
+                      businessName: biz.isEmpty ? null : biz,
+                    );
+                    bool sent = false;
+                    if (rawPhone.isNotEmpty) {
+                      sent = await PracticeDigestService.sendDigestToWhatsApp(
+                        rawPhone: rawPhone,
+                        snap: snap,
+                      );
+                    }
+                    if (!sent) {
+                      await AppLockGate.runWithoutLock(
+                        () => SharePlus.instance.share(
+                          ShareParams(
+                            text: msg,
+                            subject: 'PS Tax Daily EOD Digest',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.chat_rounded,
+                      size: 16, color: Color(0xFF16A34A)),
+                  label: const Text('WhatsApp', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final prefs = await SharedPreferences.getInstance();
+                    final biz = (prefs.getString('business_name') ?? '').trim();
+                    final msg = PracticeDigestService.buildWhatsAppDigest(
+                      snap,
+                      businessName: biz.isEmpty ? null : biz,
+                    );
+                    await AppLockGate.runWithoutLock(
+                      () => SharePlus.instance.share(
+                        ShareParams(
+                          text: msg,
+                          subject: 'PS Tax Daily EOD Digest',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.share_rounded, size: 16),
+                  label: const Text('Share', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.obsidian,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    await AppLockGate.runWithoutLock(
+                      () => Printing.layoutPdf(
+                        name:
+                            'PSTC_EOD_Digest_${DateTime.now().toIso8601String().split('T').first}.pdf',
+                        onLayout: (_) =>
+                            PracticeDigestService.generateEodDigestPdf(snap),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                  label: const Text('EOD PDF', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _digestChip(String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: color,
         ),
       ),
     );

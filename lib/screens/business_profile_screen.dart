@@ -255,9 +255,16 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
               .doc('bank_details')
               .set({
             'bank_name': bankName,
+            'bank_account_holder':
+                (preferences.getString('bank_account_holder') ?? '').trim().isNotEmpty
+                    ? preferences.getString('bank_account_holder')!
+                    : bName,
             'bank_account_number': accNumber,
             'bank_ifsc': ifsc,
             'bank_branch': branch,
+            'bank_upi': preferences.getString('upi_id') ??
+                preferences.getString('bank_upi') ??
+                '',
             'updated_at': nowIso,
             'updated_by': updatedBy,
           }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
@@ -266,6 +273,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
         } catch (cloudError) {
           debugPrint('Firestore bank details sync notice: $cloudError');
         }
+        FirestoreSyncService.instance.triggerBackgroundSync();
       }
       final cloudSynced = profileSynced && bankSynced;
 
@@ -293,6 +301,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       entityId: firmId,
       summary: 'Switched active firm to ${firm['firm_name'] ?? 'Firm'}',
     );
+    FirestoreSyncService.instance.triggerBackgroundSync();
     await _loadBusinessProfile();
     if (!mounted) return;
     _showMessage(AppStrings.t(
@@ -308,92 +317,101 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     final addrCtrl = TextEditingController();
     final mobileCtrl = TextEditingController();
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(AppStrings.t('Add Secondary Firm / Branch', 'புதிய நிறுவனம் / கிளை சேர்க்க')),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('Firm / Branch Name *', 'நிறுவனம் / கிளை பெயர் *'),
-                  border: const OutlineInputBorder(),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(AppStrings.t('Add Secondary Firm / Branch', 'புதிய நிறுவனம் / கிளை சேர்க்க')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t('Firm / Branch Name *', 'நிறுவனம் / கிளை பெயர் *'),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: gstinCtrl,
-                textCapitalization: TextCapitalization.characters,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('GSTIN (Optional)', 'GSTIN (விருப்பம்)'),
-                  border: const OutlineInputBorder(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: gstinCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t('GSTIN (Optional)', 'GSTIN (விருப்பம்)'),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: prefixCtrl,
-                textCapitalization: TextCapitalization.characters,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('Invoice Prefix (e.g. BR2)', 'பில் முன்னொட்டு'),
-                  border: const OutlineInputBorder(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: prefixCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t('Invoice Prefix (e.g. BR2)', 'பில் முன்னொட்டு'),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: mobileCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('Mobile / Phone', 'மொபைல் எண்'),
-                  border: const OutlineInputBorder(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: mobileCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t('Mobile / Phone', 'மொபைல் எண்'),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: addrCtrl,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: AppStrings.t('Branch Address', 'கிளை முகவரி'),
-                  border: const OutlineInputBorder(),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: addrCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: AppStrings.t('Branch Address', 'கிளை முகவரி'),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(AppStrings.t('Cancel', 'ரத்து')),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
+              child: Text(AppStrings.t('Create & Switch', 'உருவாக்கி மாற்று')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(AppStrings.t('Cancel', 'ரத்து')),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (nameCtrl.text.trim().isEmpty) return;
-              Navigator.pop(ctx, true);
-            },
-            child: Text(AppStrings.t('Create & Switch', 'உருவாக்கி மாற்று')),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (ok == true) {
-      await DatabaseHelper.instance.saveFirmProfile({
-        'firm_name': nameCtrl.text.trim(),
-        'gstin': gstinCtrl.text.trim().toUpperCase(),
-        'pan': gstinCtrl.text.trim().length >= 12
-            ? gstinCtrl.text.trim().substring(2, 12).toUpperCase()
-            : '',
-        'mobile': mobileCtrl.text.trim(),
-        'address': addrCtrl.text.trim(),
-        'invoice_prefix': prefixCtrl.text.trim().isNotEmpty
-            ? prefixCtrl.text.trim().toUpperCase()
-            : 'FIRM',
-        'is_default': 1,
-      });
-      await _loadBusinessProfile();
+      if (ok == true) {
+        await DatabaseHelper.instance.saveFirmProfile({
+          'firm_name': nameCtrl.text.trim(),
+          'gstin': gstinCtrl.text.trim().toUpperCase(),
+          'pan': gstinCtrl.text.trim().length >= 12
+              ? gstinCtrl.text.trim().substring(2, 12).toUpperCase()
+              : '',
+          'mobile': mobileCtrl.text.trim(),
+          'address': addrCtrl.text.trim(),
+          'invoice_prefix': prefixCtrl.text.trim().isNotEmpty
+              ? prefixCtrl.text.trim().toUpperCase()
+              : 'FIRM',
+          'is_default': 1,
+        });
+        FirestoreSyncService.instance.triggerBackgroundSync();
+        await _loadBusinessProfile();
+      }
+    } finally {
+      nameCtrl.dispose();
+      gstinCtrl.dispose();
+      prefixCtrl.dispose();
+      addrCtrl.dispose();
+      mobileCtrl.dispose();
     }
   }
 
@@ -454,6 +472,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                 onDeleted: (!isDef && _firmProfiles.length > 1)
                     ? () async {
                         await DatabaseHelper.instance.deleteFirmProfile(id);
+                        FirestoreSyncService.instance.triggerBackgroundSync();
                         await _loadBusinessProfile();
                       }
                     : null,

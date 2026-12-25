@@ -1,5 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../database/database_helper.dart';
 import '../services/csv_export_service.dart';
@@ -7,6 +13,7 @@ import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
+import '../widgets/app_lock_gate.dart';
 
 class ExpensesCashbookScreen extends StatefulWidget {
   final bool embeddedInShell;
@@ -31,6 +38,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   int _activeTab = 0; // 0: Daybook/Cashbook, 1: Expenses, 2: Profit & Loss
 
   bool _isLoading = true;
+  bool _canViewProfit = true;
   double _totalIn = 0.0;
   double _totalOut = 0.0;
   double _fyTotalIn = 0.0;
@@ -113,9 +121,11 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         fyLabel: _selectedFy,
       );
       final totals = await db.getDashboardTotals(fyLabel: _selectedFy);
+      final perms = await db.getActiveOperatorPermissions();
 
       if (!mounted) return;
       setState(() {
+        _canViewProfit = perms['canViewProfit'] ?? true;
         _cashbookEntries =
             (cashbook['entries'] as List).cast<Map<String, dynamic>>();
         _totalIn = (cashbook['totalIn'] as num?)?.toDouble() ?? 0.0;
@@ -146,6 +156,227 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   String _rs(double val) => '₹${val.toStringAsFixed(2)}';
+
+  Future<void> _deleteContra(int id) async {
+    await DatabaseHelper.instance.deleteContraTransfer(id);
+    FirestoreSyncService.instance.triggerBackgroundSync();
+    if (!mounted) return;
+    await _loadData();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Contra transfer deleted.')),
+    );
+  }
+
+  Future<void> _openContraModal({Map<String, dynamic>? existing}) async {
+    const baseAccounts = ['Cash', 'Bank', 'UPI'];
+    String fromAcc = (existing?['from_account'] ?? 'Cash').toString().trim();
+    if (fromAcc.isEmpty) fromAcc = 'Cash';
+    String toAcc = (existing?['to_account'] ?? 'Bank').toString().trim();
+    if (toAcc.isEmpty) toAcc = 'Bank';
+    final fromOptions = <String>[
+      ...baseAccounts,
+      if (!baseAccounts.contains(fromAcc)) fromAcc,
+    ];
+    final toOptions = <String>[
+      ...baseAccounts,
+      if (!baseAccounts.contains(toAcc)) toAcc,
+    ];
+    final amountCtrl = TextEditingController(
+      text: existing != null
+          ? ((existing['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)
+          : '',
+    );
+    final refCtrl = TextEditingController(
+      text: (existing?['reference_no'] ?? '').toString(),
+    );
+    final notesCtrl = TextEditingController(
+      text: (existing?['notes'] ?? '').toString(),
+    );
+    DateTime transferDate =
+        FinancialYear.parseDate(existing?['transfer_date']) ?? DateTime.now();
+    String? modalError;
+    bool isSaving = false;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            18,
+            18,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  existing == null
+                      ? 'Contra Transfer (Cash ↔ Bank)'
+                      : 'Edit Contra Transfer',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: fromAcc,
+                        decoration:
+                            const InputDecoration(labelText: 'From Account'),
+                        items: fromOptions
+                            .map((a) =>
+                                DropdownMenuItem(value: a, child: Text(a)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setModal(() => fromAcc = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: toAcc,
+                        decoration:
+                            const InputDecoration(labelText: 'To Account'),
+                        items: toOptions
+                            .map((a) =>
+                                DropdownMenuItem(value: a, child: Text(a)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setModal(() => toAcc = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Transfer Amount (₹)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: transferDate,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null) {
+                            setModal(() => transferDate = picked);
+                          }
+                        },
+                        icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                        label: Text(
+                          'Date: ${_formatDate(transferDate.toIso8601String().split('T').first)}',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Reference / UTR / Slip No. (Optional)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Notes (Optional)',
+                  ),
+                ),
+                if (modalError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    modalError!,
+                    style: const TextStyle(
+                      color: AppColors.crimson,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            if (fromAcc.toLowerCase() == toAcc.toLowerCase()) {
+                              setModal(() => modalError =
+                                  'From & To accounts must be different.');
+                              return;
+                            }
+                            final amt =
+                                double.tryParse(amountCtrl.text.trim()) ?? 0.0;
+                            if (amt <= 0) {
+                              setModal(() =>
+                                  modalError = 'Enter a valid amount > 0.');
+                              return;
+                            }
+                            setModal(() {
+                              modalError = null;
+                              isSaving = true;
+                            });
+                            await DatabaseHelper.instance.saveContraTransfer({
+                              if (existing?['id'] != null) 'id': existing!['id'],
+                              'transfer_date': transferDate
+                                  .toIso8601String()
+                                  .split('T')
+                                  .first,
+                              'from_account': fromAcc,
+                              'to_account': toAcc,
+                              'amount': amt,
+                              'reference_no': refCtrl.text.trim(),
+                              'notes': notesCtrl.text.trim(),
+                            });
+                            FirestoreSyncService.instance
+                                .triggerBackgroundSync();
+                            if (ctx.mounted) Navigator.pop(ctx, true);
+                          },
+                    icon: const Icon(Icons.swap_horiz_rounded),
+                    label: Text(
+                      isSaving ? 'Saving...' : 'Save Contra Transfer',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      await _loadData();
+    }
+  }
 
   Future<void> _openExpenseModal({Map<String, dynamic>? existing}) async {
     final titleCtrl = TextEditingController(
@@ -198,6 +429,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
     if (expenseDate.isAfter(DateTime(2035))) expenseDate = DateTime(2035);
     String? modalError;
     bool isSaving = false;
+    String receiptPath = (existing?['receipt_path'] ?? '').toString();
+    String receiptName = (existing?['receipt_name'] ?? '').toString();
+    String receiptB64 = (existing?['receipt_b64'] ?? '').toString();
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -387,6 +621,61 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                         labelText: 'Notes / Bill Ref (Optional)',
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await AppLockGate.runWithoutLock(
+                          () => FilePicker.pickFiles(
+                            type: FileType.custom,
+                            allowedExtensions: const [
+                              'jpg',
+                              'jpeg',
+                              'png',
+                              'pdf',
+                            ],
+                          ),
+                        );
+                        if (picked.isEmpty) return;
+                        final pf = picked.first;
+                        final bytes = await pf.readAsBytes();
+                        String targetPath = pf.path ?? '';
+                        if (!kIsWeb) {
+                          final appDir = await getApplicationDocumentsDirectory();
+                          final dir = Directory(
+                            p.join(appDir.path, 'expense_receipts'),
+                          );
+                          if (!await dir.exists()) {
+                            await dir.create(recursive: true);
+                          }
+                          final safe = pf.name.replaceAll(
+                            RegExp(r'[^a-zA-Z0-9._-]'),
+                            '_',
+                          );
+                          final dest = File(
+                            p.join(
+                              dir.path,
+                              '${DateTime.now().millisecondsSinceEpoch}_$safe',
+                            ),
+                          );
+                          await dest.writeAsBytes(bytes, flush: true);
+                          targetPath = dest.path;
+                        }
+                        setModalState(() {
+                          receiptName = pf.name;
+                          receiptPath = targetPath;
+                          receiptB64 = bytes.length <= 180 * 1024
+                              ? base64Encode(bytes)
+                              : '';
+                        });
+                      },
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                      label: Text(
+                        receiptName.isEmpty
+                            ? 'Attach Bill Photo / Receipt (Optional)'
+                            : 'Attached: $receiptName',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     const SizedBox(height: 16),
                     SizedBox(
                       height: 48,
@@ -461,6 +750,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                                         .toIso8601String()
                                         .split('T')
                                         .first,
+                                    'receipt_path': receiptPath,
+                                    'receipt_name': receiptName,
+                                    'receipt_b64': receiptB64,
                                     'notes': notesCtrl.text.trim(),
                                   };
                                   if (existing == null) {
@@ -512,6 +804,17 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   Future<void> _deleteExpense(Map<String, dynamic> exp) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!mounted) return;
+    if (!canDel) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Delete permission is restricted for this Staff role.'),
+          backgroundColor: AppColors.crimson,
+        ),
+      );
+      return;
+    }
     final id = (exp['id'] as num?)?.toInt() ?? 0;
     if (id <= 0) return;
     final ok = await showDialog<bool>(
@@ -884,6 +1187,15 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
           ),
         ),
         const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerRight,
+          child: OutlinedButton.icon(
+            onPressed: () => _openContraModal(),
+            icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+            label: const Text('Contra (Cash ↔ Bank)'),
+          ),
+        ),
+        const SizedBox(height: 8),
         if (_cashbookEntries.isEmpty)
           const Card(
             child: Padding(
@@ -898,8 +1210,88 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
           )
         else
           ..._cashbookEntries.map((entry) {
-            final isIn = entry['type'] == 'IN';
+            final typeStr = (entry['type'] ?? '').toString();
             final amt = (entry['amount'] as num?)?.toDouble() ?? 0.0;
+            if (typeStr == 'CONTRA') {
+              final rawCt = entry['raw'] is Map
+                  ? Map<String, dynamic>.from(entry['raw'] as Map)
+                  : null;
+              final ctId = (entry['id'] as num?)?.toInt();
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(
+                    color: AppColors.sapphire.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: InkWell(
+                  onTap: rawCt == null
+                      ? null
+                      : () => _openContraModal(existing: rawCt),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor:
+                            AppColors.sapphire.withValues(alpha: 0.12),
+                        child: const Icon(
+                          Icons.swap_horiz_rounded,
+                          size: 18,
+                          color: AppColors.sapphire,
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              (entry['title'] ?? 'Contra Transfer').toString(),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${_formatDate((entry['date'] ?? '').toString())}'
+                              '${(entry['subtitle'] ?? '').toString().trim().isNotEmpty ? ' • ${entry['subtitle']}' : ''}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        _rs(amt),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: AppColors.sapphire,
+                        ),
+                      ),
+                      if (ctId != null && ctId > 0)
+                        IconButton(
+                          tooltip: 'Delete Contra',
+                          onPressed: () => _deleteContra(ctId),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: AppColors.crimson,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            final isIn = typeStr == 'IN';
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(12),
@@ -1061,12 +1453,25 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                 ),
                 subtitle: Text(
                   '${exp['category']} • ${exp['payment_mode']} • ${_formatDate((exp['expense_date'] ?? '').toString())}'
-                  '${gst > 0 ? ' • $gstLabel ₹${gst.toStringAsFixed(0)}' : ''}',
+                  '${gst > 0 ? ' • $gstLabel ₹${gst.toStringAsFixed(0)}' : ''}'
+                  '${(exp['receipt_name'] ?? '').toString().trim().isNotEmpty ? ' • Receipt' : ''}',
                   style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if ((exp['receipt_path'] ?? '').toString().trim().isNotEmpty ||
+                        (exp['receipt_b64'] ?? '').toString().trim().isNotEmpty)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'View Receipt',
+                        icon: const Icon(
+                          Icons.attachment_rounded,
+                          size: 18,
+                          color: AppColors.sapphire,
+                        ),
+                        onPressed: () => _previewExpenseReceipt(exp),
+                      ),
                     Text(
                       '- ${_rs(amt)}',
                       style: const TextStyle(
@@ -1093,7 +1498,100 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
     );
   }
 
+  Future<void> _previewExpenseReceipt(Map<String, dynamic> exp) async {
+    final rPath = (exp['receipt_path'] ?? '').toString().trim();
+    final rB64 = (exp['receipt_b64'] ?? '').toString().trim();
+    final rName = (exp['receipt_name'] ?? 'Receipt').toString().trim();
+    Uint8List? bytes;
+    if (rPath.isNotEmpty) {
+      final f = File(rPath);
+      if (await f.exists()) {
+        bytes = await f.readAsBytes();
+      }
+    }
+    if (bytes == null && rB64.isNotEmpty) {
+      bytes = base64Decode(rB64);
+    }
+    if (bytes == null || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Receipt file is not available on this device.')),
+        );
+      }
+      return;
+    }
+    final isPdf = rName.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(rName),
+          content: Text(
+            'PDF Receipt (${(bytes!.length / 1024).toStringAsFixed(1)} KB) attached.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppBar(
+              title: Text(rName, overflow: TextOverflow.ellipsis),
+              automaticallyImplyLeading: false,
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+            Flexible(
+              child: InteractiveViewer(
+                child: Image.memory(bytes!, fit: BoxFit.contain),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildProfitLossTab() {
+    if (!_canViewProfit) {
+      return Card(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: const Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Icon(Icons.lock_outline_rounded, size: 40, color: AppColors.amber),
+              SizedBox(height: 10),
+              Text(
+                'Profit & Loss Restricted',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'Current Staff operator does not have permission to view P&L figures. Switch to Owner in Staff Roles to unlock.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final double netProfit = _totalBilling - _fyTotalOut;
     final double realizedSurplus = _fyTotalIn - _fyTotalOut;
 

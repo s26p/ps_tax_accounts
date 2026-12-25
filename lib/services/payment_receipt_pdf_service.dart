@@ -119,7 +119,9 @@ class PaymentReceiptPdfService {
         ? 'Rupees ${NumberToWords.convert(rupeesPart)} and ${NumberToWords.convert(paisePart)} Paise Only'
         : 'Rupees ${NumberToWords.convert(rupeesPart)} Only';
 
-    final accentArgb = prefs.getInt('invoice_pdf_accent_argb') ?? 0xFF0F172A;
+    final accentArgb = prefs.getInt('invoice_pdf_accent_color') ??
+        prefs.getInt('invoice_pdf_accent_argb') ??
+        0xFF0F172A;
     final accentColor = PdfColor.fromInt(accentArgb);
 
     final doc = pw.Document();
@@ -510,7 +512,8 @@ class PaymentReceiptPdfService {
           ),
         );
       }
-      if (result.status == ShareResultStatus.unavailable) {
+      if (result.status == ShareResultStatus.unavailable &&
+          (kIsWeb || !Platform.isWindows)) {
         await saveViaPicker();
       }
     } on UnimplementedError {

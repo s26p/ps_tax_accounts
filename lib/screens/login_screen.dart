@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/database_helper.dart';
 import '../widgets/app_lock_gate.dart';
 import 'main_shell_screen.dart';
 import '../services/firestore_sync_service.dart';
@@ -103,6 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     debugPrint('[LOGIN] Sign-in started');
+    AppLockGate.suppressNextSessionLock();
 
     try {
       final credential =
@@ -121,12 +123,76 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      if (credential.user == null) {
+      final signedInUser = credential.user;
+      if (signedInUser == null) {
+        AppLockGate.setSessionActive(false);
         _showMessage('Login failed. Please try again.');
       } else {
         final prefs = await SharedPreferences.getInstance();
+        final prevUid = (prefs.getString('last_synced_uid') ?? '').trim();
+        final prevEmail =
+            (prefs.getString('last_synced_email') ?? prefs.getString('logged_in_email') ?? '')
+                .trim()
+                .toLowerCase();
+        final newEmail = (signedInUser.email ?? email).trim().toLowerCase();
+
+        final bool isDifferentUid =
+            prevUid.isNotEmpty && prevUid != signedInUser.uid;
+        final bool isDifferentLegacyEmail =
+            prevUid.isEmpty && prevEmail.isNotEmpty && prevEmail != newEmail;
+
+        if (isDifferentUid || isDifferentLegacyEmail) {
+          final counts = await DatabaseHelper.instance.getSyncDiagnosticsCounts();
+          final hasLocalRecords = (counts['customers'] ?? 0) > 0 ||
+              (counts['invoices'] ?? 0) > 0 ||
+              (counts['payments'] ?? 0) > 0 ||
+              (counts['expenses'] ?? 0) > 0;
+          if (hasLocalRecords && mounted) {
+            final confirmedSwitch = await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              builder: (ctx) => AlertDialog(
+                title: const Text(
+                  'Switch Cloud Account?',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                content: Text(
+                  'This device has cached local data from '
+                  '${prevEmail.isNotEmpty ? prevEmail : 'another account'}.\n\n'
+                  'To prevent mixing records between accounts, switching to '
+                  '${signedInUser.email ?? email} will clear the previous cached local data '
+                  'and pull the new account\'s Cloud data.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('CANCEL'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryRed,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: const Text('SWITCH & LOAD CLOUD'),
+                  ),
+                ],
+              ),
+            );
+            if (confirmedSwitch != true) {
+              FirestoreSyncService.instance.cancelListeners();
+              await FirebaseAuth.instance.signOut();
+              AppLockGate.setSessionActive(false);
+              return;
+            }
+            await DatabaseHelper.instance.clearLocalBusinessDataForAccountSwitch();
+          }
+        }
+
         await prefs.setBool('is_logged_in', true);
-        await prefs.setString('logged_in_email', email);
+        await prefs.setString('logged_in_email', signedInUser.email ?? email);
+        await prefs.setString('last_synced_uid', signedInUser.uid);
+        await prefs.setString('last_synced_email', signedInUser.email ?? email);
         await prefs.setBool('is_offline_mode', false);
         try {
           unawaited(
@@ -145,11 +211,13 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
     } on FirebaseAuthException catch (error) {
+      AppLockGate.setSessionActive(false);
       debugPrint('[LOGIN] FirebaseAuthException code: ${error.code}');
 
       if (!mounted) return;
       _showMessage(_getFirebaseErrorMessage(error.code));
     } catch (error, stackTrace) {
+      AppLockGate.setSessionActive(false);
       debugPrint('[LOGIN] Unexpected error: $error');
       debugPrintStack(stackTrace: stackTrace);
 

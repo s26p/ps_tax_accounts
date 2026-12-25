@@ -4,20 +4,33 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../widgets/global_search_dialog.dart';
+import 'advance_tax_cheques_screen.dart';
+import 'bank_reconciliation_screen.dart';
+import 'client_vault_screen.dart';
 import 'cloud_sync_settings_screen.dart';
 import 'compliance_retainer_screen.dart';
 import 'customer_list_screen.dart';
 import 'expenses_cashbook_screen.dart';
 import 'festivals_screen.dart';
+import 'fixed_assets_screen.dart';
 import 'greeting_studio_screen.dart';
 import 'gstr3b_itc_screen.dart';
 import 'home_screen.dart';
 import 'invoice_list_screen.dart';
 import 'item_catalog_screen.dart';
 import 'payment_management_screen.dart';
+import 'portal_locker_notices_screen.dart';
+import 'purchase_bills_screen.dart';
 import 'reports_screen.dart';
 import 'settings_screen.dart';
 import 'staff_audit_screen.dart';
+import 'statutory_calendar_screen.dart';
+import 'tax_calculators_screen.dart';
+import 'tds_workbench_screen.dart';
+import 'time_tracker_screen.dart';
+import 'audit_checklist_screen.dart';
+import 'service_jobs_screen.dart';
+import 'practice_registers_screen.dart';
 
 class MainShellScreen extends StatefulWidget {
   final int initialIndex;
@@ -543,12 +556,120 @@ class _MoreHubTab extends StatelessWidget {
                   ),
                   _HubTileData(
                     title: AppStrings.t(
-                      'GST & GSTR-1 Tax Reports',
-                      'GST & GSTR-1 வரி அறிக்கைகள்',
+                      'Client Document Vault',
+                      'கிளையன்ட் ஆவணக் களஞ்சியம்',
                     ),
                     subtitle: AppStrings.t(
-                      'Tax summaries, GSTR-1 CSV/PDF & client ledgers PDF',
-                      'வரி சுருக்கம், GSTR-1 CSV/PDF & கிளையன்ட் பேரேடு',
+                      'Store & share PAN, GST Cert, ITR-V Ack & Challans by FY',
+                      'PAN, GST, ITR-V & சலான்களை FY வாரியாகச் சேமிக்க',
+                    ),
+                    icon: Icons.folder_shared_rounded,
+                    color: AppColors.sapphire,
+                    onTap: () => _push(context, const ClientVaultScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Cheques (PDC) & Advance Tax',
+                      'காசோலைகள் & Advance Tax',
+                    ),
+                    subtitle: AppStrings.t(
+                      'PDC deposit alerts, cheque clear -> payment & quarterly challans',
+                      'PDC நினைவூட்டல் & Advance Tax சலான் கண்காணிப்பு',
+                    ),
+                    icon: Icons.payments_outlined,
+                    color: AppColors.emerald,
+                    onTap: () =>
+                        _push(context, const AdvanceTaxChequesScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Bank Statement Reconciliation',
+                      'வங்கி ஸ்டேட்மென்ட் ஒப்பீடு',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Import bank CSV to auto-match receipts & office expenses',
+                      'வங்கி CSV மூலம் வரவு-செலவுகளை தானாக ஒப்பிட',
+                    ),
+                    icon: Icons.account_balance_rounded,
+                    color: const Color(0xFF1E3A8A),
+                    onTap: () =>
+                        _push(context, const BankReconciliationScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Portal Passwords & Tax Notices',
+                      'போர்ட்டல் கடவுச்சொல் & நோட்டீஸ்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Secure client IT/GST logins, DSC PIN & scrutiny notice tracker',
+                      'IT/GST Login கடவுச்சொல், DSC PIN & நோட்டீஸ் கண்காணிப்பு',
+                    ),
+                    icon: Icons.vpn_key_rounded,
+                    color: AppColors.obsidian,
+                    onTap: () =>
+                        _push(context, const PortalLockerNoticesScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Tax Calculators (New/Old, GST, TDS)',
+                      'வரி கால்குலேட்டர்கள் (New/Old, GST, TDS)',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Regime comparison PDF, GST 18% late fee, 234A/B/F & TDS table',
+                      'New vs Old Regime, GST வட்டி, 234A/B & TDS விகிதங்கள்',
+                    ),
+                    icon: Icons.calculate_outlined,
+                    color: AppColors.sapphire,
+                    onTap: () => _push(context, const TaxCalculatorsScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Purchase Bills, Debit Notes & RCM',
+                      'கொள்முதல் பில்கள் & RCM',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Vendor bills, Reverse Charge GST & GSTR-3B ITC claim',
+                      'சப்ளையர் பில்கள், RCM வரி & GSTR-3B ITC இணைப்பு',
+                    ),
+                    icon: Icons.shopping_bag_outlined,
+                    color: const Color(0xFF0F766E),
+                    onTap: () => _push(context, const PurchaseBillsScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Fixed Assets & Depreciation',
+                      'சொத்து & தேய்மான அட்டவணை',
+                    ),
+                    subtitle: AppStrings.t(
+                      'IT Act Sec 32 block WDV schedule, 180-day rule & Audit PDF',
+                      'IT Act தேய்மான விகித அட்டவணை & Audit PDF',
+                    ),
+                    icon: Icons.domain_rounded,
+                    color: AppColors.amber,
+                    onTap: () => _push(context, const FixedAssetsScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Statutory Tax Due Dates Calendar',
+                      'அரசு வரி கடைசி தேதி நாள்காட்டி',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Monthly GSTR-1/3B, TDS, Adv Tax + live notices & PDC dues',
+                      'மாதாந்திர GST, TDS, Adv Tax + நோட்டீஸ் & PDC தேதிகள்',
+                    ),
+                    icon: Icons.event_available_rounded,
+                    color: AppColors.emerald,
+                    onTap: () =>
+                        _push(context, const StatutoryCalendarScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'GST, GSTR-1 JSON, Tally & Aging',
+                      'GST அறிக்கைகள், JSON, Tally & Aging',
+                    ),
+                    subtitle: AppStrings.t(
+                      'GSTR-1 JSON/CSV, Tally XML, Aging buckets & client ledgers PDF',
+                      'GSTR-1 JSON, Tally XML, நிலுவை Aging & பேரேடு',
                     ),
                     icon: Icons.analytics_rounded,
                     color: const Color(0xFF0F766E),
@@ -635,16 +756,93 @@ class _MoreHubTab extends StatelessWidget {
                   ),
                   _HubTileData(
                     title: AppStrings.t(
-                      'Staff Roles & Audit Log',
-                      'பணியாளர்கள் & செயல் பதிவேடு',
+                      'Staff Roles, Tasks & Audit Log',
+                      'பணியாளர்கள், பணிகள் & செயல் பதிவு',
                     ),
                     subtitle: AppStrings.t(
-                      'Switch operator, set staff PIN & audit transaction history',
-                      'பணியாளர் மாற்றம், PIN & செயல் வரலாற்றைப் பார்க்க',
+                      'Task assignment board, role permissions & operator audit log',
+                      'பணி ஒதுக்கீடு, அனுமதி கட்டுப்பாடு & செயல் வரலாறு',
                     ),
                     icon: Icons.badge_outlined,
                     color: AppColors.sapphire,
                     onTap: () => _push(context, const StaffAuditScreen()),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 16),
+
+              _sectionCard(
+                context,
+                title: AppStrings.t(
+                  'Practice Filings & Billing Tools',
+                  'வரி தாக்கல், நேர பதிவு & சரிபார்ப்பு பட்டியல்',
+                ),
+                items: [
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Time Tracker & Billable Hours',
+                      'பணி நேர கணக்கு & பில் உருவாக்கம்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Live consultation timer & 1-tap invoice conversion',
+                      'நேரடி டைமர் & ஒரு கிளிக்கில் பில் தயாரிப்பு',
+                    ),
+                    icon: Icons.timer_outlined,
+                    color: AppColors.sapphire,
+                    onTap: () => _push(context, const TimeTrackerScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'TDS Return Workbench (24Q/26Q/27Q)',
+                      'TDS காலாண்டு ரிட்டர்ன் (24Q/26Q/27Q)',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Quarterly deductee register, ITNS 281 challans & CSV export',
+                      'காலாண்டு TDS சலான் பதிவு & CSV ஏற்றுமதி',
+                    ),
+                    icon: Icons.receipt_long_outlined,
+                    color: AppColors.emerald,
+                    onTap: () => _push(context, const TdsWorkbenchScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Audit Checklists & Engagement Letter',
+                      'ஆடிட் சரிபார்ப்பு & ஒப்பந்த கடிதம்',
+                    ),
+                    subtitle: AppStrings.t(
+                      'ITR / 44AB / GST / ROC checklists & client authorization PDF',
+                      'ITR / 44AB / GST ஆவண பட்டியல் & PDF ஒப்பந்தம்',
+                    ),
+                    icon: Icons.fact_check_outlined,
+                    color: AppColors.amber,
+                    onTap: () => _push(context, const AuditChecklistScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Service Desk & Enquiries CRM',
+                      'சேவை மேசை & வாடிக்கையாளர் Leads',
+                    ),
+                    subtitle: AppStrings.t(
+                      'Track New GST, PAN, Udyam, FSSAI jobs & convert leads',
+                      'புதிய GST, PAN, Udyam, FSSAI வேலைகள் & Leads கண்காணிப்பு',
+                    ),
+                    icon: Icons.assignment_turned_in_outlined,
+                    color: AppColors.sapphire,
+                    onTap: () => _push(context, const ServiceJobsScreen()),
+                  ),
+                  _HubTileData(
+                    title: AppStrings.t(
+                      'Licenses, Govt Fees & File Register',
+                      'உரிமங்கள், அரசு கட்டணம் & ஆவணப் பதிவேடு',
+                    ),
+                    subtitle: AppStrings.t(
+                      'FSSAI/Trade renewals, Rule 33 Challan passbook & DSC rack log',
+                      'உரிமப் புதுப்பிப்பு, அரசு கட்டணப் பதிவேடு & கோப்பு பதிவு',
+                    ),
+                    icon: Icons.folder_special_outlined,
+                    color: AppColors.emerald,
+                    onTap: () => _push(context, const PracticeRegistersScreen()),
                   ),
                 ],
               ),

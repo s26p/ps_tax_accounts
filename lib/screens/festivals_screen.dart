@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/daily_calendar_events.dart';
 import '../database/database_helper.dart';
+import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_lock_gate.dart';
 import '../widgets/greeting_poster_canvas.dart';
@@ -65,10 +66,19 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
     _language = widget.initialLanguage ?? GreetingLanguage.english;
     _loadEvents();
     _loadBirthdays();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted) {
+      _loadBirthdays();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     _searchController.dispose();
     super.dispose();
   }
@@ -1026,11 +1036,23 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
             ),
           );
         }
-        if (result.status == ShareResultStatus.unavailable && mounted) {
+        if (result.status == ShareResultStatus.unavailable &&
+            !Platform.isWindows &&
+            mounted) {
           setState(() => _isExporting = false);
           await _savePng();
         }
       } on UnimplementedError {
+        if (mounted) {
+          setState(() => _isExporting = false);
+          await _savePng();
+        }
+      } on MissingPluginException {
+        if (mounted) {
+          setState(() => _isExporting = false);
+          await _savePng();
+        }
+      } on PlatformException {
         if (mounted) {
           setState(() => _isExporting = false);
           await _savePng();

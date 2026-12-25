@@ -91,10 +91,17 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
     return gstType;
   }
 
-  async function findIdBySyncId(client, table, organizationId, syncId) {
+  async function findIdBySyncId(
+    client,
+    table,
+    organizationId,
+    syncId,
+    activeOnly = false,
+  ) {
     if (!TABLES.has(table)) throw new Error('Internal table selection error.');
+    const activeClause = activeOnly ? ' AND deleted_at IS NULL' : '';
     const result = await client.query(
-      `SELECT id FROM ${table} WHERE organization_id = $1 AND sync_id = $2 LIMIT 1`,
+      `SELECT id FROM ${table} WHERE organization_id = $1 AND sync_id = $2${activeClause} LIMIT 1`,
       [organizationId, syncId],
     );
     return result.rowCount ? result.rows[0].id : null;
@@ -104,7 +111,13 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
     if (typeof customerSyncId !== 'string' || !UUID_RE.test(customerSyncId)) {
       throw new SyncRequestError(409, 'Invoice or payment is missing a valid customer sync_id.');
     }
-    const id = await findIdBySyncId(client, 'customers', organizationId, customerSyncId);
+    const id = await findIdBySyncId(
+      client,
+      'customers',
+      organizationId,
+      customerSyncId,
+      true,
+    );
     if (id === null) {
       throw new SyncRequestError(409, 'Customer must sync before its invoice or payment. Retry sync.');
     }
@@ -117,7 +130,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
     }
     const result = await client.query(
       `SELECT id, customer_id FROM invoices
-       WHERE organization_id = $1 AND sync_id = $2 LIMIT 1`,
+       WHERE organization_id = $1 AND sync_id = $2 AND deleted_at IS NULL LIMIT 1`,
       [organizationId, invoiceSyncId],
     );
     if (!result.rowCount) {
@@ -157,13 +170,26 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
       const customerId = await findCustomerId(
         client, organizationId, data.customer_sync_id,
       );
+      let convertedFromId = null;
+      if (
+        typeof data.converted_from_sync_id === 'string' &&
+        UUID_RE.test(data.converted_from_sync_id)
+      ) {
+        convertedFromId = await findIdBySyncId(
+          client,
+          'invoices',
+          organizationId,
+          data.converted_from_sync_id,
+          true,
+        );
+      }
       fields = [
         'invoice_number', 'invoice_date', 'customer_id', 'service',
         'quantity', 'rate', 'gst_percent', 'gst_type', 'subtotal',
         'cgst', 'sgst', 'igst', 'gst_amount', 'total',
         'payment_status', 'paid_amount', 'payment_date', 'payment_mode',
         'doc_type', 'discount_amount', 'discount_percent', 'round_off',
-        'tax_inclusive', 'due_date', 'notes', 'prepared_by',
+        'tax_inclusive', 'due_date', 'notes', 'converted_from_id', 'prepared_by',
       ];
       const rawDocType = readText(data.doc_type, 'doc_type', 30);
       const rawInclusive = data.tax_inclusive === true || Number(data.tax_inclusive) === 1;
@@ -193,6 +219,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         rawInclusive,
         readText(data.due_date, 'due_date', 40),
         readText(data.notes, 'notes', 2000),
+        convertedFromId,
         readText(data.prepared_by, 'prepared_by', 200),
       ];
     } else if (entityType === 'invoice_items') {
@@ -236,12 +263,14 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         invoiceId = invoice.id;
       }
       fields = [
-        'customer_id', 'invoice_id', 'amount', 'payment_date', 'payment_mode', 'notes',
+        'customer_id', 'invoice_id', 'amount', 'tds_amount',
+        'payment_date', 'payment_mode', 'notes',
       ];
       values = [
         customerId,
         invoiceId,
         readNumber(data.amount, 'amount'),
+        readNumber(data.tds_amount, 'tds_amount'),
         readText(data.payment_date, 'payment_date', 40, true, false),
         readText(data.payment_mode, 'payment_mode', 80, true, false),
         readText(data.notes, 'notes', 2000),
@@ -393,7 +422,45 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
       );
     }
 
-    return archived.rows[0].id;
+    const archivedId = archived.rows[0].id;
+    const cascadeTables = [];
+    if (entityType === 'invoices') {
+      cascadeTables.push({
+        table: 'invoice_items',
+        whereSql: 'organization_id = $1 AND invoice_id = $2 AND deleted_at IS NULL',
+      });
+    } else if (entityType === 'customers') {
+      cascadeTables.push(
+        {
+          table: 'invoice_items',
+          whereSql: `organization_id = $1 AND deleted_at IS NULL AND invoice_id IN (
+            SELECT id FROM invoices WHERE organization_id = $1 AND customer_id = $2
+          )`,
+        },
+        {
+          table: 'invoices',
+          whereSql: 'organization_id = $1 AND customer_id = $2 AND deleted_at IS NULL',
+        },
+        {
+          table: 'payments',
+          whereSql: 'organization_id = $1 AND customer_id = $2 AND deleted_at IS NULL',
+        },
+      );
+    }
+
+    for (const { table, whereSql } of cascadeTables) {
+      await client.query(
+        `UPDATE ${table}
+         SET deleted_at = COALESCE(deleted_at, NOW()),
+             deleted_by = $3,
+             updated_at = NOW(),
+             version = version + 1
+         WHERE ${whereSql}`,
+        [organizationId, archivedId, userId],
+      );
+    }
+
+    return archivedId;
   }
 
   router.get('/status', (req, res) => {

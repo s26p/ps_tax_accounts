@@ -60,10 +60,19 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   void initState() {
     super.initState();
     _loadCustomerSummary();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !isSaving) {
+      _loadCustomerSummary();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     amountController.dispose();
     tdsController.dispose();
     notesController.dispose();

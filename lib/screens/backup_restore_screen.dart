@@ -211,15 +211,23 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       }
     }
 
-    // Mark restored business profile & bank keys dirty so cloud sync preserves them.
-    if (values.containsKey('business_name') ||
-        values.containsKey('business_gstin')) {
+    // Mark restored business profile, bank, settings & branding keys dirty so cloud sync preserves them.
+    if (values.keys.any((k) => k.startsWith('business_') || k == 'owner_name' || k == 'invoice_prefix')) {
       await prefs.setBool('business_profile_dirty', true);
     }
-    if (values.containsKey('bank_name') ||
-        values.containsKey('bank_account_number') ||
-        values.containsKey('bank_upi')) {
+    if (values.keys.any((k) => k.startsWith('bank_') || const {'account_number', 'ifsc_code', 'branch', 'upi_id'}.contains(k))) {
       await prefs.setBool('bank_details_dirty', true);
+    }
+    if (values.keys.any((k) =>
+        k.startsWith('invoice_') ||
+        k.startsWith('payment_') ||
+        k == 'default_payment_method' ||
+        k == 'consultancy_services' ||
+        k == 'app_locale')) {
+      await prefs.setBool('app_settings_dirty', true);
+    }
+    if (values.keys.any((k) => k.startsWith('pdf_custom_'))) {
+      await prefs.setBool('branding_assets_dirty', true);
     }
   }
 
@@ -367,11 +375,6 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         requestPermission: false,
       );
     } catch (_) {}
-    if (FirestoreSyncService.instance.isFirebaseReady) {
-      try {
-        FirestoreSyncService.instance.initialize();
-      } catch (_) {}
-    }
     FirestoreSyncService.instance.syncEventNotifier.value++;
     await _loadAutoBackupStatus();
 

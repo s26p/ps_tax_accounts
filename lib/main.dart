@@ -20,6 +20,7 @@ import 'widgets/app_lock_gate.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppStrings.loadSavedLocale();
+  await AppTheme.loadSavedThemeMode();
 
   if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
     sqfliteFfiInit();
@@ -122,11 +123,16 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: _navigatorKey,
-      debugShowCheckedModeBanner: false,
-      title: 'PS Tax Consultancy',
-      theme: AppTheme.lightTheme(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: AppTheme.themeModeNotifier,
+      builder: (context, themeMode, _) {
+        return MaterialApp(
+          navigatorKey: _navigatorKey,
+          debugShowCheckedModeBanner: false,
+          title: 'PS Tax Consultancy',
+          theme: AppTheme.lightTheme(),
+          darkTheme: AppTheme.darkTheme(),
+          themeMode: themeMode,
       builder: (context, child) {
         return AppLockGate(
           navigatorKey: _navigatorKey,
@@ -313,6 +319,8 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                 );
               },
             ),
+        );
+      },
     );
   }
 }

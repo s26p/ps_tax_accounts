@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -163,6 +164,7 @@ class DatabaseHelper {
 
   Future<void> _ensureCloudSyncSchema(Database db) async {
     const tableNames = <String>[
+      'firm_profiles',
       'customers',
       'invoices',
       'invoice_items',
@@ -171,6 +173,23 @@ class DatabaseHelper {
       'catalog_items',
       'compliance_filings',
       'recurring_retainers',
+      'client_documents',
+      'cheque_pdc_entries',
+      'advance_tax_challans',
+      'staff_tasks',
+      'client_credentials',
+      'tax_notices',
+      'purchase_bills',
+      'fixed_assets',
+      'time_logs',
+      'tds_returns',
+      'audit_checklists',
+      'contra_transfers',
+      'service_jobs',
+      'client_enquiries',
+      'client_licenses',
+      'govt_fee_entries',
+      'physical_documents',
     ];
 
     const columnDefinitions = <String, String>{
@@ -385,6 +404,30 @@ class DatabaseHelper {
           'CREATE INDEX IF NOT EXISTS idx_retainers_customer_id ON recurring_retainers(customer_id)');
       await txn.execute(
           'CREATE INDEX IF NOT EXISTS idx_catalog_active_stock ON catalog_items(is_active, track_stock)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_client_docs_customer ON client_documents(customer_id, fy_label)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_cheques_customer_status ON cheque_pdc_entries(customer_id, status, deposit_date)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_advance_tax_customer ON advance_tax_challans(customer_id, fy_label)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_staff_tasks_status ON staff_tasks(assigned_to, status, due_date)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_credentials_customer ON client_credentials(customer_id, portal_name)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_tax_notices_customer_due ON tax_notices(customer_id, status, due_date)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_purchase_bills_date ON purchase_bills(bill_date, payment_status)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_fixed_assets_fy ON fixed_assets(fy_label, asset_block)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_time_logs_customer_billed ON time_logs(customer_id, is_billed, work_date)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_tds_returns_fy_form ON tds_returns(fy_label, form_type, quarter)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_audit_checklists_cust ON audit_checklists(customer_id, fy_label, engagement_type)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_contra_transfers_date ON contra_transfers(transfer_date)');
     });
   }
 
@@ -409,6 +452,11 @@ class DatabaseHelper {
     }
     if (!customerCols.contains('dob')) {
       await safeAlter('ALTER TABLE customers ADD COLUMN dob TEXT');
+    }
+    if (!customerCols.contains('gst_scheme')) {
+      await safeAlter(
+        "ALTER TABLE customers ADD COLUMN gst_scheme TEXT NOT NULL DEFAULT 'REGULAR_MONTHLY'",
+      );
     }
 
     final invoiceInfo = await db.rawQuery('PRAGMA table_info(invoices)');
@@ -453,8 +501,16 @@ class DatabaseHelper {
     if (!invoiceCols.contains('converted_from_id')) {
       await safeAlter('ALTER TABLE invoices ADD COLUMN converted_from_id INTEGER');
     }
+    if (!invoiceCols.contains('converted_from_sync_id')) {
+      await safeAlter('ALTER TABLE invoices ADD COLUMN converted_from_sync_id TEXT');
+    }
     if (!invoiceCols.contains('firm_id')) {
       await safeAlter('ALTER TABLE invoices ADD COLUMN firm_id INTEGER');
+    }
+    if (!invoiceCols.contains('govt_fee_reimbursement')) {
+      await safeAlter(
+        'ALTER TABLE invoices ADD COLUMN govt_fee_reimbursement REAL NOT NULL DEFAULT 0',
+      );
     }
 
     final payInfo = await db.rawQuery('PRAGMA table_info(payments)');
@@ -506,6 +562,15 @@ class DatabaseHelper {
     }
     if (!expenseCols.contains('invoice_no')) {
       await safeAlter('ALTER TABLE expenses ADD COLUMN invoice_no TEXT');
+    }
+    if (!expenseCols.contains('receipt_path')) {
+      await safeAlter('ALTER TABLE expenses ADD COLUMN receipt_path TEXT');
+    }
+    if (!expenseCols.contains('receipt_name')) {
+      await safeAlter('ALTER TABLE expenses ADD COLUMN receipt_name TEXT');
+    }
+    if (!expenseCols.contains('receipt_b64')) {
+      await safeAlter('ALTER TABLE expenses ADD COLUMN receipt_b64 TEXT');
     }
 
     await db.execute('''
@@ -658,8 +723,13 @@ class DatabaseHelper {
         upi_id TEXT,
         invoice_prefix TEXT NOT NULL DEFAULT 'PSTC-INV-',
         is_default INTEGER NOT NULL DEFAULT 0,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'synced',
         created_at TEXT,
-        updated_at TEXT
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
       )
     ''');
 
@@ -698,6 +768,9 @@ class DatabaseHelper {
             '',
         'invoice_prefix': invPrefix.isNotEmpty ? invPrefix : 'PSTC-INV-',
         'is_default': 1,
+        'sync_id': 'default_firm_1',
+        'sync_status': 'synced',
+        'version': 1,
         'created_at': nowIso,
         'updated_at': nowIso,
       });
@@ -710,7 +783,466 @@ class DatabaseHelper {
         role TEXT NOT NULL DEFAULT 'STAFF',
         pin_code TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
+        can_delete INTEGER NOT NULL DEFAULT 1,
+        can_view_profit INTEGER NOT NULL DEFAULT 1,
+        can_edit_settings INTEGER NOT NULL DEFAULT 1,
         created_at TEXT
+      )
+    ''');
+
+    final staffCols = (await db.rawQuery('PRAGMA table_info(staff_members)'))
+        .map((r) => r['name']?.toString())
+        .whereType<String>()
+        .toSet();
+    if (!staffCols.contains('can_delete')) {
+      await safeAlter(
+        'ALTER TABLE staff_members ADD COLUMN can_delete INTEGER NOT NULL DEFAULT 1',
+      );
+    }
+    if (!staffCols.contains('can_view_profit')) {
+      await safeAlter(
+        'ALTER TABLE staff_members ADD COLUMN can_view_profit INTEGER NOT NULL DEFAULT 1',
+      );
+    }
+    if (!staffCols.contains('can_edit_settings')) {
+      await safeAlter(
+        'ALTER TABLE staff_members ADD COLUMN can_edit_settings INTEGER NOT NULL DEFAULT 1',
+      );
+    }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS client_documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        fy_label TEXT NOT NULL DEFAULT 'FY 2026-27',
+        doc_category TEXT NOT NULL DEFAULT 'OTHER',
+        title TEXT NOT NULL,
+        file_name TEXT NOT NULL DEFAULT '',
+        file_path TEXT NOT NULL DEFAULT '',
+        mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        file_data_b64 TEXT,
+        notes TEXT,
+        uploaded_by TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS cheque_pdc_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        invoice_id INTEGER,
+        payment_id INTEGER,
+        cheque_number TEXT NOT NULL,
+        bank_name TEXT NOT NULL DEFAULT '',
+        amount REAL NOT NULL DEFAULT 0,
+        issue_date TEXT NOT NULL DEFAULT '',
+        deposit_date TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        bounce_reason TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS advance_tax_challans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        fy_label TEXT NOT NULL DEFAULT 'FY 2026-27',
+        quarter TEXT NOT NULL DEFAULT 'Q1_JUN15',
+        estimated_total_tax REAL NOT NULL DEFAULT 0,
+        challan_amount REAL NOT NULL DEFAULT 0,
+        bsr_code TEXT,
+        challan_no TEXT,
+        payment_date TEXT,
+        status TEXT NOT NULL DEFAULT 'PLANNED',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS staff_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        title TEXT NOT NULL,
+        task_type TEXT NOT NULL DEFAULT 'GST',
+        assigned_to TEXT NOT NULL DEFAULT 'Admin / Proprietor',
+        priority TEXT NOT NULL DEFAULT 'NORMAL',
+        due_date TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bank_transactions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch_name TEXT NOT NULL DEFAULT 'Statement',
+        txn_date TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        reference_no TEXT NOT NULL DEFAULT '',
+        credit_amount REAL NOT NULL DEFAULT 0,
+        debit_amount REAL NOT NULL DEFAULT 0,
+        balance REAL,
+        match_status TEXT NOT NULL DEFAULT 'UNMATCHED',
+        matched_entity_type TEXT,
+        matched_entity_id INTEGER,
+        matched_label TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS client_credentials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        portal_name TEXT NOT NULL DEFAULT 'INCOME_TAX',
+        login_id TEXT NOT NULL DEFAULT '',
+        password_secret TEXT NOT NULL DEFAULT '',
+        portal_url TEXT,
+        recovery_hint TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tax_notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        authority TEXT NOT NULL DEFAULT 'INCOME_TAX',
+        section_code TEXT NOT NULL DEFAULT '',
+        din_number TEXT,
+        notice_date TEXT NOT NULL DEFAULT '',
+        due_date TEXT NOT NULL DEFAULT '',
+        hearing_date TEXT,
+        demand_amount REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'RECEIVED',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS purchase_bills (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        vendor_name TEXT NOT NULL DEFAULT '',
+        vendor_gstin TEXT,
+        bill_number TEXT NOT NULL DEFAULT '',
+        bill_date TEXT NOT NULL DEFAULT '',
+        due_date TEXT,
+        doc_type TEXT NOT NULL DEFAULT 'PURCHASE',
+        gst_type TEXT NOT NULL DEFAULT 'LOCAL',
+        taxable_amount REAL NOT NULL DEFAULT 0,
+        cgst REAL NOT NULL DEFAULT 0,
+        sgst REAL NOT NULL DEFAULT 0,
+        igst REAL NOT NULL DEFAULT 0,
+        gst_amount REAL NOT NULL DEFAULT 0,
+        total REAL NOT NULL DEFAULT 0,
+        paid_amount REAL NOT NULL DEFAULT 0,
+        is_rcm INTEGER NOT NULL DEFAULT 0,
+        itc_eligible INTEGER NOT NULL DEFAULT 1,
+        is_msme INTEGER NOT NULL DEFAULT 0,
+        msme_udyam_no TEXT,
+        payment_status TEXT NOT NULL DEFAULT 'PENDING',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    final pbCols = (await db.rawQuery('PRAGMA table_info(purchase_bills)'))
+        .map((r) => r['name']?.toString())
+        .whereType<String>()
+        .toSet();
+    if (!pbCols.contains('is_msme')) {
+      await safeAlter(
+        'ALTER TABLE purchase_bills ADD COLUMN is_msme INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!pbCols.contains('msme_udyam_no')) {
+      await safeAlter(
+        'ALTER TABLE purchase_bills ADD COLUMN msme_udyam_no TEXT',
+      );
+    }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS fixed_assets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        asset_name TEXT NOT NULL,
+        asset_block TEXT NOT NULL DEFAULT 'COMPUTER_40',
+        rate_percent REAL NOT NULL DEFAULT 40,
+        put_to_use_date TEXT NOT NULL DEFAULT '',
+        opening_wdv REAL NOT NULL DEFAULT 0,
+        additions_more_180 REAL NOT NULL DEFAULT 0,
+        additions_less_180 REAL NOT NULL DEFAULT 0,
+        deletions REAL NOT NULL DEFAULT 0,
+        fy_label TEXT NOT NULL DEFAULT 'FY 2026-27',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS time_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        staff_name TEXT NOT NULL DEFAULT 'Admin / Proprietor',
+        task_title TEXT NOT NULL,
+        work_date TEXT NOT NULL DEFAULT '',
+        duration_minutes INTEGER NOT NULL DEFAULT 0,
+        hourly_rate REAL NOT NULL DEFAULT 0,
+        billable_amount REAL NOT NULL DEFAULT 0,
+        is_billed INTEGER NOT NULL DEFAULT 0,
+        invoice_id INTEGER,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tds_returns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        fy_label TEXT NOT NULL DEFAULT 'FY 2026-27',
+        quarter TEXT NOT NULL DEFAULT 'Q1',
+        form_type TEXT NOT NULL DEFAULT '26Q',
+        bsr_code TEXT,
+        challan_serial_no TEXT,
+        challan_date TEXT,
+        challan_amount REAL NOT NULL DEFAULT 0,
+        deductee_pan TEXT,
+        deductee_name TEXT,
+        section_code TEXT NOT NULL DEFAULT '194J',
+        gross_paid REAL NOT NULL DEFAULT 0,
+        tds_deducted REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'DRAFT',
+        ack_token_no TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS audit_checklists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        fy_label TEXT NOT NULL DEFAULT 'FY 2026-27',
+        engagement_type TEXT NOT NULL DEFAULT 'ITR',
+        item_title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS contra_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transfer_date TEXT NOT NULL DEFAULT '',
+        from_account TEXT NOT NULL DEFAULT 'Cash',
+        to_account TEXT NOT NULL DEFAULT 'Bank',
+        amount REAL NOT NULL DEFAULT 0,
+        reference_no TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS service_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER,
+        client_name TEXT NOT NULL DEFAULT '',
+        client_mobile TEXT,
+        job_type TEXT NOT NULL DEFAULT 'GST_REG',
+        job_title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'DOCS_PENDING',
+        arn_reference TEXT,
+        applied_date TEXT,
+        target_date TEXT,
+        completed_date TEXT,
+        fee_quoted REAL NOT NULL DEFAULT 0,
+        govt_fee REAL NOT NULL DEFAULT 0,
+        invoice_id INTEGER,
+        assigned_staff TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS client_enquiries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        prospect_name TEXT NOT NULL,
+        business_name TEXT,
+        mobile TEXT NOT NULL DEFAULT '',
+        email TEXT,
+        service_needed TEXT NOT NULL DEFAULT 'GST Registration',
+        quoted_fee REAL NOT NULL DEFAULT 0,
+        follow_up_date TEXT,
+        status TEXT NOT NULL DEFAULT 'NEW',
+        converted_customer_id INTEGER,
+        source TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS client_licenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        license_type TEXT NOT NULL DEFAULT 'FSSAI',
+        license_number TEXT,
+        issuing_authority TEXT,
+        issue_date TEXT,
+        expiry_date TEXT NOT NULL DEFAULT '',
+        renewal_fee REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS govt_fee_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        fee_date TEXT NOT NULL DEFAULT '',
+        fee_type TEXT NOT NULL DEFAULT 'GST_CHALLAN',
+        description TEXT NOT NULL,
+        challan_ref TEXT,
+        paid_by_office REAL NOT NULL DEFAULT 0,
+        recovered_from_client REAL NOT NULL DEFAULT 0,
+        payment_mode TEXT NOT NULL DEFAULT 'UPI',
+        invoice_id INTEGER,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS physical_documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        doc_item TEXT NOT NULL,
+        doc_category TEXT NOT NULL DEFAULT 'ORIGINAL_DOCS',
+        rack_location TEXT,
+        received_date TEXT NOT NULL DEFAULT '',
+        returned_date TEXT,
+        status TEXT NOT NULL DEFAULT 'IN_OFFICE',
+        handed_by TEXT,
+        received_by_staff TEXT,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
       )
     ''');
 
@@ -745,6 +1277,7 @@ class DatabaseHelper {
   }
 
   static const Set<String> _syncEntityTables = <String>{
+    'firm_profiles',
     'customers',
     'invoices',
     'invoice_items',
@@ -753,6 +1286,23 @@ class DatabaseHelper {
     'catalog_items',
     'compliance_filings',
     'recurring_retainers',
+    'client_documents',
+    'cheque_pdc_entries',
+    'advance_tax_challans',
+    'staff_tasks',
+    'client_credentials',
+    'tax_notices',
+    'purchase_bills',
+    'fixed_assets',
+    'time_logs',
+    'tds_returns',
+    'audit_checklists',
+    'contra_transfers',
+    'service_jobs',
+    'client_enquiries',
+    'client_licenses',
+    'govt_fee_entries',
+    'physical_documents',
   };
 
   // Build a server-ready snapshot for one local sync queue item.
@@ -793,11 +1343,25 @@ class DatabaseHelper {
     List<Map<String, Object?>> rows;
 
     switch (entityType) {
+      case 'firm_profiles':
+        rows = await db.rawQuery(
+          '''
+          SELECT firm_name, gstin, pan, mobile, email, address,
+                 bank_name, bank_account, bank_ifsc, upi_id,
+                 invoice_prefix, is_default, created_at, updated_at, version
+          FROM firm_profiles
+          WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
       case 'customers':
         rows = await db.rawQuery(
           '''
           SELECT name, business_name, mobile, email, address, gstin, pan,
-                 dsc_expiry_date, dob, created_at, updated_at, version
+                 dsc_expiry_date, dob, gst_scheme, created_at, updated_at, version
           FROM customers
           WHERE id = ? AND sync_id = ?
           LIMIT 1
@@ -819,15 +1383,18 @@ class DatabaseHelper {
                  c.address AS customer_address,
                  c.gstin AS customer_gstin,
                  c.pan AS customer_pan,
+                 i.firm_id,
+                 fp.sync_id AS firm_sync_id,
                  i.service, i.quantity, i.rate, i.gst_percent, i.gst_type,
                  i.subtotal, i.cgst, i.sgst, i.igst, i.gst_amount, i.total,
                  i.doc_type, i.discount_amount, i.discount_percent, i.round_off,
-                 i.tax_inclusive, i.due_date, i.notes, i.converted_from_id,
-                 conv.sync_id AS converted_from_sync_id,
+                 i.tax_inclusive, i.govt_fee_reimbursement, i.due_date, i.notes, i.converted_from_id,
+                 COALESCE(conv.sync_id, i.converted_from_sync_id) AS converted_from_sync_id,
                  i.payment_status, i.paid_amount, i.payment_date, i.payment_mode,
                  i.prepared_by, i.created_at, i.updated_at, i.version
           FROM invoices i
           LEFT JOIN customers c ON c.id = i.customer_id
+          LEFT JOIN firm_profiles fp ON fp.id = i.firm_id
           LEFT JOIN invoices conv ON conv.id = i.converted_from_id
           WHERE i.id = ? AND i.sync_id = ?
           LIMIT 1
@@ -862,7 +1429,8 @@ class DatabaseHelper {
                  c.business_name AS business_name,
                  c.mobile AS customer_mobile,
                  i.sync_id AS invoice_sync_id,
-                 p.amount, p.payment_date, p.payment_mode, p.notes,
+                 p.amount, COALESCE(p.tds_amount, 0) AS tds_amount,
+                 p.payment_date, p.payment_mode, p.notes,
                  p.created_at, p.updated_at, p.version
           FROM payments p
           LEFT JOIN customers c ON c.id = p.customer_id
@@ -877,8 +1445,10 @@ class DatabaseHelper {
       case 'expenses':
         rows = await db.rawQuery(
           '''
-          SELECT title, category, vendor_name, amount, gst_amount, gst_type,
-                 payment_mode, expense_date, receipt_ref, notes,
+          SELECT title, category, vendor_name, vendor_gstin, invoice_no,
+                 amount, gst_amount, gst_type,
+                 payment_mode, expense_date, receipt_ref, receipt_name,
+                 receipt_b64, notes,
                  created_at, updated_at, version
           FROM expenses
           WHERE id = ? AND sync_id = ?
@@ -947,6 +1517,353 @@ class DatabaseHelper {
         );
         break;
 
+      case 'client_documents':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 c.email AS customer_email,
+                 c.gstin AS customer_gstin,
+                 c.pan AS customer_pan,
+                 cd.customer_id, cd.fy_label, cd.doc_category, cd.title,
+                 cd.file_name, cd.mime_type, cd.file_size_bytes,
+                 cd.file_data_b64, cd.notes, cd.uploaded_by,
+                 cd.created_at, cd.updated_at, cd.version
+          FROM client_documents cd
+          LEFT JOIN customers c ON c.id = cd.customer_id
+          WHERE cd.id = ? AND cd.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'cheque_pdc_entries':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 i.sync_id AS invoice_sync_id,
+                 cp.customer_id, cp.invoice_id, cp.payment_id,
+                 cp.cheque_number, cp.bank_name, cp.amount,
+                 cp.issue_date, cp.deposit_date, cp.status,
+                 cp.bounce_reason, cp.notes,
+                 cp.created_at, cp.updated_at, cp.version
+          FROM cheque_pdc_entries cp
+          LEFT JOIN customers c ON c.id = cp.customer_id
+          LEFT JOIN invoices i ON i.id = cp.invoice_id
+          WHERE cp.id = ? AND cp.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'advance_tax_challans':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 atx.customer_id, atx.fy_label, atx.quarter,
+                 atx.estimated_total_tax, atx.challan_amount,
+                 atx.bsr_code, atx.challan_no, atx.payment_date,
+                 atx.status, atx.notes,
+                 atx.created_at, atx.updated_at, atx.version
+          FROM advance_tax_challans atx
+          LEFT JOIN customers c ON c.id = atx.customer_id
+          WHERE atx.id = ? AND atx.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'staff_tasks':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 st.customer_id, st.title, st.task_type,
+                 st.assigned_to, st.priority, st.due_date,
+                 st.status, st.notes,
+                 st.created_at, st.updated_at, st.version
+          FROM staff_tasks st
+          LEFT JOIN customers c ON c.id = st.customer_id
+          WHERE st.id = ? AND st.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'client_credentials':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 cc.customer_id, cc.portal_name, cc.login_id,
+                 cc.password_secret, cc.portal_url, cc.recovery_hint,
+                 cc.notes, cc.created_at, cc.updated_at, cc.version
+          FROM client_credentials cc
+          LEFT JOIN customers c ON c.id = cc.customer_id
+          WHERE cc.id = ? AND cc.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'tax_notices':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 tn.customer_id, tn.authority, tn.section_code, tn.din_number,
+                 tn.notice_date, tn.due_date, tn.hearing_date, tn.demand_amount,
+                 tn.status, tn.notes, tn.created_at, tn.updated_at, tn.version
+          FROM tax_notices tn
+          LEFT JOIN customers c ON c.id = tn.customer_id
+          WHERE tn.id = ? AND tn.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'purchase_bills':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 pb.customer_id, pb.vendor_name, pb.vendor_gstin,
+                 pb.bill_number, pb.bill_date, pb.due_date, pb.doc_type,
+                 pb.gst_type, pb.taxable_amount, pb.cgst, pb.sgst, pb.igst,
+                 pb.gst_amount, pb.total, pb.paid_amount, pb.is_rcm,
+                 pb.itc_eligible, pb.is_msme, pb.msme_udyam_no,
+                 pb.payment_status, pb.notes,
+                 pb.created_at, pb.updated_at, pb.version
+          FROM purchase_bills pb
+          LEFT JOIN customers c ON c.id = pb.customer_id
+          WHERE pb.id = ? AND pb.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'fixed_assets':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 fa.customer_id, fa.asset_name, fa.asset_block, fa.rate_percent,
+                 fa.put_to_use_date, fa.opening_wdv, fa.additions_more_180,
+                 fa.additions_less_180, fa.deletions, fa.fy_label, fa.notes,
+                 fa.created_at, fa.updated_at, fa.version
+          FROM fixed_assets fa
+          LEFT JOIN customers c ON c.id = fa.customer_id
+          WHERE fa.id = ? AND fa.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'time_logs':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 i.sync_id AS invoice_sync_id,
+                 tl.customer_id, tl.staff_name, tl.task_title, tl.work_date,
+                 tl.duration_minutes, tl.hourly_rate, tl.billable_amount,
+                 tl.is_billed, tl.invoice_id, tl.notes,
+                 tl.created_at, tl.updated_at, tl.version
+          FROM time_logs tl
+          LEFT JOIN customers c ON c.id = tl.customer_id
+          LEFT JOIN invoices i ON i.id = tl.invoice_id
+          WHERE tl.id = ? AND tl.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'tds_returns':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 tr.customer_id, tr.fy_label, tr.quarter, tr.form_type,
+                 tr.bsr_code, tr.challan_serial_no, tr.challan_date,
+                 tr.challan_amount, tr.deductee_pan, tr.deductee_name,
+                 tr.section_code, tr.gross_paid, tr.tds_deducted,
+                 tr.status, tr.ack_token_no, tr.notes,
+                 tr.created_at, tr.updated_at, tr.version
+          FROM tds_returns tr
+          LEFT JOIN customers c ON c.id = tr.customer_id
+          WHERE tr.id = ? AND tr.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'audit_checklists':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 ac.customer_id, ac.fy_label, ac.engagement_type,
+                 ac.item_title, ac.status, ac.notes,
+                 ac.created_at, ac.updated_at, ac.version
+          FROM audit_checklists ac
+          LEFT JOIN customers c ON c.id = ac.customer_id
+          WHERE ac.id = ? AND ac.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'contra_transfers':
+        rows = await db.rawQuery(
+          '''
+          SELECT transfer_date, from_account, to_account, amount,
+                 reference_no, notes, created_at, updated_at, version
+          FROM contra_transfers
+          WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'service_jobs':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 i.sync_id AS invoice_sync_id,
+                 sj.customer_id, sj.client_name, sj.client_mobile,
+                 sj.job_type, sj.job_title, sj.status, sj.arn_reference,
+                 sj.applied_date, sj.target_date, sj.completed_date,
+                 sj.fee_quoted, sj.govt_fee, sj.invoice_id,
+                 sj.assigned_staff, sj.notes,
+                 sj.created_at, sj.updated_at, sj.version
+          FROM service_jobs sj
+          LEFT JOIN customers c ON c.id = sj.customer_id
+          LEFT JOIN invoices i ON i.id = sj.invoice_id
+          WHERE sj.id = ? AND sj.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'client_enquiries':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS converted_customer_sync_id,
+                 ce.prospect_name, ce.business_name, ce.mobile, ce.email,
+                 ce.service_needed, ce.quoted_fee, ce.follow_up_date,
+                 ce.status, ce.converted_customer_id, ce.source, ce.notes,
+                 ce.created_at, ce.updated_at, ce.version
+          FROM client_enquiries ce
+          LEFT JOIN customers c ON c.id = ce.converted_customer_id
+          WHERE ce.id = ? AND ce.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'client_licenses':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 cl.customer_id, cl.license_type, cl.license_number,
+                 cl.issuing_authority, cl.issue_date, cl.expiry_date,
+                 cl.renewal_fee, cl.status, cl.notes,
+                 cl.created_at, cl.updated_at, cl.version
+          FROM client_licenses cl
+          LEFT JOIN customers c ON c.id = cl.customer_id
+          WHERE cl.id = ? AND cl.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'govt_fee_entries':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 i.sync_id AS invoice_sync_id,
+                 gf.customer_id, gf.fee_date, gf.fee_type, gf.description,
+                 gf.challan_ref, gf.paid_by_office, gf.recovered_from_client,
+                 gf.payment_mode, gf.invoice_id, gf.notes,
+                 gf.created_at, gf.updated_at, gf.version
+          FROM govt_fee_entries gf
+          LEFT JOIN customers c ON c.id = gf.customer_id
+          LEFT JOIN invoices i ON i.id = gf.invoice_id
+          WHERE gf.id = ? AND gf.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'physical_documents':
+        rows = await db.rawQuery(
+          '''
+          SELECT c.sync_id AS customer_sync_id,
+                 c.name AS customer_name,
+                 c.business_name AS business_name,
+                 c.mobile AS customer_mobile,
+                 pd.customer_id, pd.doc_item, pd.doc_category,
+                 pd.rack_location, pd.received_date, pd.returned_date,
+                 pd.status, pd.handed_by, pd.received_by_staff, pd.notes,
+                 pd.created_at, pd.updated_at, pd.version
+          FROM physical_documents pd
+          LEFT JOIN customers c ON c.id = pd.customer_id
+          WHERE pd.id = ? AND pd.sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
       default:
         throw StateError('Unsupported local sync entity.');
     }
@@ -991,6 +1908,7 @@ class DatabaseHelper {
   }) async {
     int queued = 0;
     const tables = [
+      'firm_profiles',
       'customers',
       'invoices',
       'payments',
@@ -998,6 +1916,23 @@ class DatabaseHelper {
       'catalog_items',
       'compliance_filings',
       'recurring_retainers',
+      'client_documents',
+      'cheque_pdc_entries',
+      'advance_tax_challans',
+      'staff_tasks',
+      'client_credentials',
+      'tax_notices',
+      'purchase_bills',
+      'fixed_assets',
+      'time_logs',
+      'tds_returns',
+      'audit_checklists',
+      'contra_transfers',
+      'service_jobs',
+      'client_enquiries',
+      'client_licenses',
+      'govt_fee_entries',
+      'physical_documents',
     ];
 
     for (final table in tables) {
@@ -1060,6 +1995,7 @@ class DatabaseHelper {
   Future<Map<String, int>> getPendingBreakdownByEntity() async {
     final db = await database;
     final counts = <String, int>{
+      'firm_profiles': 0,
       'customers': 0,
       'invoices': 0,
       'payments': 0,
@@ -1067,13 +2003,33 @@ class DatabaseHelper {
       'catalog_items': 0,
       'compliance_filings': 0,
       'recurring_retainers': 0,
+      'client_documents': 0,
+      'cheque_pdc_entries': 0,
+      'advance_tax_challans': 0,
+      'staff_tasks': 0,
+      'client_credentials': 0,
+      'tax_notices': 0,
+      'purchase_bills': 0,
+      'fixed_assets': 0,
+      'time_logs': 0,
+      'tds_returns': 0,
+      'audit_checklists': 0,
+      'contra_transfers': 0,
+      'service_jobs': 0,
+      'client_enquiries': 0,
+      'client_licenses': 0,
+      'govt_fee_entries': 0,
+      'physical_documents': 0,
       'failed': 0,
     };
+
+    const activeTypesSql =
+        "('firm_profiles', 'customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers', 'client_documents', 'cheque_pdc_entries', 'advance_tax_challans', 'staff_tasks', 'client_credentials', 'tax_notices', 'purchase_bills', 'fixed_assets', 'time_logs', 'tds_returns', 'audit_checklists', 'contra_transfers', 'service_jobs', 'client_enquiries', 'client_licenses', 'govt_fee_entries', 'physical_documents')";
 
     final pendingRows = await db.rawQuery('''
       SELECT entity_type, COUNT(*) AS cnt
       FROM sync_queue
-      WHERE attempts < 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers')
+      WHERE attempts < 5 AND entity_type IN $activeTypesSql
       GROUP BY entity_type
     ''');
     for (final row in pendingRows) {
@@ -1085,7 +2041,7 @@ class DatabaseHelper {
 
     counts['failed'] = Sqflite.firstIntValue(
           await db.rawQuery(
-            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers')",
+            "SELECT COUNT(*) FROM sync_queue WHERE attempts >= 5 AND entity_type IN $activeTypesSql",
           ),
         ) ??
         0;
@@ -1110,6 +2066,7 @@ class DatabaseHelper {
              sq.last_error,
              sq.created_at,
              CASE sq.entity_type
+               WHEN 'firm_profiles' THEN COALESCE(NULLIF(fp.firm_name, ''), 'Firm #' || sq.local_id)
                WHEN 'customers' THEN COALESCE(
                  NULLIF(c.business_name, ''),
                  NULLIF(c.name, ''),
@@ -1124,9 +2081,27 @@ class DatabaseHelper {
                WHEN 'catalog_items' THEN COALESCE(NULLIF(ci.name, ''), 'Item #' || sq.local_id)
                WHEN 'compliance_filings' THEN COALESCE(NULLIF(cf.filing_type, ''), 'Filing') || ' • ' || COALESCE(cf.period_label, '')
                WHEN 'recurring_retainers' THEN COALESCE(NULLIF(rr.service_name, ''), 'Retainer #' || sq.local_id)
+               WHEN 'client_documents' THEN COALESCE(NULLIF(cd.title, ''), 'Doc #' || sq.local_id)
+               WHEN 'cheque_pdc_entries' THEN 'Cheque #' || COALESCE(NULLIF(cp.cheque_number, ''), sq.local_id || '')
+               WHEN 'advance_tax_challans' THEN COALESCE(NULLIF(atx.quarter, ''), 'Advance Tax')
+               WHEN 'staff_tasks' THEN COALESCE(NULLIF(st.title, ''), 'Task #' || sq.local_id)
+               WHEN 'client_credentials' THEN COALESCE(NULLIF(cc.portal_name, ''), 'Portal Cred')
+               WHEN 'tax_notices' THEN COALESCE(NULLIF(tn.section_code, ''), 'Tax Notice')
+               WHEN 'purchase_bills' THEN COALESCE(NULLIF(pb.bill_number, ''), 'Purchase #' || sq.local_id)
+               WHEN 'fixed_assets' THEN COALESCE(NULLIF(fa.asset_name, ''), 'Asset #' || sq.local_id)
+               WHEN 'time_logs' THEN COALESCE(NULLIF(tl.task_title, ''), 'Time #' || sq.local_id)
+               WHEN 'tds_returns' THEN COALESCE(tr.form_type, '26Q') || ' • ' || COALESCE(tr.quarter, 'Q1')
+               WHEN 'audit_checklists' THEN COALESCE(NULLIF(ac.item_title, ''), 'Checklist #' || sq.local_id)
+               WHEN 'contra_transfers' THEN COALESCE(ct.from_account, 'Cash') || ' -> ' || COALESCE(ct.to_account, 'Bank')
+               WHEN 'service_jobs' THEN COALESCE(NULLIF(sj.job_title, ''), 'Job #' || sq.local_id)
+               WHEN 'client_enquiries' THEN COALESCE(NULLIF(ce.prospect_name, ''), 'Lead #' || sq.local_id)
+               WHEN 'client_licenses' THEN COALESCE(cl.license_type, 'License') || ' #' || COALESCE(NULLIF(cl.license_number, ''), sq.local_id || '')
+               WHEN 'govt_fee_entries' THEN COALESCE(NULLIF(gf.description, ''), 'Govt Fee #' || sq.local_id)
+               WHEN 'physical_documents' THEN COALESCE(NULLIF(pd.doc_item, ''), 'Doc #' || sq.local_id)
                ELSE sq.entity_type || ' #' || sq.local_id
              END AS display_label,
              CASE sq.entity_type
+               WHEN 'firm_profiles' THEN COALESCE(fp.invoice_prefix, '')
                WHEN 'customers' THEN COALESCE(c.mobile, '')
                WHEN 'invoices' THEN COALESCE(NULLIF(ic.business_name, ''), NULLIF(ic.name, ''), '')
                WHEN 'payments' THEN COALESCE(NULLIF(pc.business_name, ''), NULLIF(pc.name, ''), '')
@@ -1134,9 +2109,27 @@ class DatabaseHelper {
                WHEN 'catalog_items' THEN COALESCE(ci.hsn_sac, '')
                WHEN 'compliance_filings' THEN COALESCE(NULLIF(cfc.business_name, ''), NULLIF(cfc.name, ''), '')
                WHEN 'recurring_retainers' THEN COALESCE(NULLIF(rrc.business_name, ''), NULLIF(rrc.name, ''), '')
+               WHEN 'client_documents' THEN COALESCE(cd.doc_category, '')
+               WHEN 'cheque_pdc_entries' THEN COALESCE(cp.status, '')
+               WHEN 'advance_tax_challans' THEN COALESCE(atx.fy_label, '')
+               WHEN 'staff_tasks' THEN COALESCE(st.assigned_to, '')
+               WHEN 'client_credentials' THEN COALESCE(cc.login_id, '')
+               WHEN 'tax_notices' THEN COALESCE(tn.status, '')
+               WHEN 'purchase_bills' THEN COALESCE(pb.vendor_name, '')
+               WHEN 'fixed_assets' THEN COALESCE(fa.asset_block, '')
+               WHEN 'time_logs' THEN COALESCE(tl.staff_name, '')
+               WHEN 'tds_returns' THEN COALESCE(tr.status, '')
+               WHEN 'audit_checklists' THEN COALESCE(ac.engagement_type, '')
+               WHEN 'contra_transfers' THEN COALESCE(ct.transfer_date, '')
+               WHEN 'service_jobs' THEN COALESCE(sj.status, '')
+               WHEN 'client_enquiries' THEN COALESCE(ce.status, '')
+               WHEN 'client_licenses' THEN COALESCE(cl.expiry_date, '')
+               WHEN 'govt_fee_entries' THEN COALESCE(gf.fee_type, '')
+               WHEN 'physical_documents' THEN COALESCE(pd.status, '')
                ELSE ''
              END AS secondary_label
       FROM sync_queue sq
+      LEFT JOIN firm_profiles fp ON sq.entity_type = 'firm_profiles' AND fp.id = sq.local_id
       LEFT JOIN customers c ON sq.entity_type = 'customers' AND c.id = sq.local_id
       LEFT JOIN invoices i ON sq.entity_type = 'invoices' AND i.id = sq.local_id
       LEFT JOIN customers ic ON sq.entity_type = 'invoices' AND ic.id = i.customer_id
@@ -1148,7 +2141,24 @@ class DatabaseHelper {
       LEFT JOIN customers cfc ON sq.entity_type = 'compliance_filings' AND cfc.id = cf.customer_id
       LEFT JOIN recurring_retainers rr ON sq.entity_type = 'recurring_retainers' AND rr.id = sq.local_id
       LEFT JOIN customers rrc ON sq.entity_type = 'recurring_retainers' AND rrc.id = rr.customer_id
-      WHERE sq.entity_type IN ('customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers')
+      LEFT JOIN client_documents cd ON sq.entity_type = 'client_documents' AND cd.id = sq.local_id
+      LEFT JOIN cheque_pdc_entries cp ON sq.entity_type = 'cheque_pdc_entries' AND cp.id = sq.local_id
+      LEFT JOIN advance_tax_challans atx ON sq.entity_type = 'advance_tax_challans' AND atx.id = sq.local_id
+      LEFT JOIN staff_tasks st ON sq.entity_type = 'staff_tasks' AND st.id = sq.local_id
+      LEFT JOIN client_credentials cc ON sq.entity_type = 'client_credentials' AND cc.id = sq.local_id
+      LEFT JOIN tax_notices tn ON sq.entity_type = 'tax_notices' AND tn.id = sq.local_id
+      LEFT JOIN purchase_bills pb ON sq.entity_type = 'purchase_bills' AND pb.id = sq.local_id
+      LEFT JOIN fixed_assets fa ON sq.entity_type = 'fixed_assets' AND fa.id = sq.local_id
+      LEFT JOIN time_logs tl ON sq.entity_type = 'time_logs' AND tl.id = sq.local_id
+      LEFT JOIN tds_returns tr ON sq.entity_type = 'tds_returns' AND tr.id = sq.local_id
+      LEFT JOIN audit_checklists ac ON sq.entity_type = 'audit_checklists' AND ac.id = sq.local_id
+      LEFT JOIN contra_transfers ct ON sq.entity_type = 'contra_transfers' AND ct.id = sq.local_id
+      LEFT JOIN service_jobs sj ON sq.entity_type = 'service_jobs' AND sj.id = sq.local_id
+      LEFT JOIN client_enquiries ce ON sq.entity_type = 'client_enquiries' AND ce.id = sq.local_id
+      LEFT JOIN client_licenses cl ON sq.entity_type = 'client_licenses' AND cl.id = sq.local_id
+      LEFT JOIN govt_fee_entries gf ON sq.entity_type = 'govt_fee_entries' AND gf.id = sq.local_id
+      LEFT JOIN physical_documents pd ON sq.entity_type = 'physical_documents' AND pd.id = sq.local_id
+      WHERE sq.entity_type IN ('firm_profiles', 'customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers', 'client_documents', 'cheque_pdc_entries', 'advance_tax_challans', 'staff_tasks', 'client_credentials', 'tax_notices', 'purchase_bills', 'fixed_assets', 'time_logs', 'tds_returns', 'audit_checklists', 'contra_transfers', 'service_jobs', 'client_enquiries', 'client_licenses', 'govt_fee_entries', 'physical_documents')
       ORDER BY sq.attempts DESC, sq.id ASC
       LIMIT ?
       ''',
@@ -1181,6 +2191,7 @@ class DatabaseHelper {
       where: whereClause,
       whereArgs: whereArgs,
       orderBy: '''CASE entity_type
+        WHEN 'firm_profiles' THEN 0
         WHEN 'customers' THEN 1
         WHEN 'invoices' THEN 2
         WHEN 'catalog_items' THEN 3
@@ -1188,7 +2199,24 @@ class DatabaseHelper {
         WHEN 'compliance_filings' THEN 5
         WHEN 'recurring_retainers' THEN 6
         WHEN 'payments' THEN 7
-        ELSE 8
+        WHEN 'client_documents' THEN 8
+        WHEN 'cheque_pdc_entries' THEN 9
+        WHEN 'advance_tax_challans' THEN 10
+        WHEN 'staff_tasks' THEN 11
+        WHEN 'client_credentials' THEN 12
+        WHEN 'tax_notices' THEN 13
+        WHEN 'purchase_bills' THEN 14
+        WHEN 'fixed_assets' THEN 15
+        WHEN 'time_logs' THEN 16
+        WHEN 'tds_returns' THEN 17
+        WHEN 'audit_checklists' THEN 18
+        WHEN 'contra_transfers' THEN 19
+        WHEN 'service_jobs' THEN 20
+        WHEN 'client_enquiries' THEN 21
+        WHEN 'client_licenses' THEN 22
+        WHEN 'govt_fee_entries' THEN 23
+        WHEN 'physical_documents' THEN 24
+        ELSE 25
       END ASC, id ASC''',
       limit: safeLimit,
     );
@@ -1206,38 +2234,89 @@ class DatabaseHelper {
   }) async {
     final db = await database;
     await db.transaction((txn) async {
-      final currentQueue = await txn.query(
-        'sync_queue',
-        where: 'id = ? AND entity_type = ? AND sync_id = ?',
-        whereArgs: [queueId, entityType, syncId],
-        limit: 1,
-      );
-      if (currentQueue.isEmpty) return;
-
-      final currentVersion =
-          (currentQueue.first['record_version'] as num?)?.toInt() ?? -1;
-      if (currentVersion != recordVersion) return;
-
-      if (!_syncEntityTables.contains(entityType)) {
-        throw ArgumentError('Unsupported sync entity: $entityType');
-      }
-
-      final operation = currentQueue.first['operation']?.toString() ?? 'upsert';
-      if (operation != 'delete') {
-        await txn.update(
-          entityType,
-          {'cloud_id': cloudId, 'sync_status': 'synced'},
-          where: "id = ? AND sync_id = ? AND version = ? AND sync_status = 'pending'",
-          whereArgs: [localId, syncId, recordVersion],
-        );
-      }
-
-      await txn.delete(
-        'sync_queue',
-        where: 'id = ? AND record_version = ?',
-        whereArgs: [queueId, recordVersion],
+      await _acknowledgeQueueItemTxn(
+        txn,
+        queueId: queueId,
+        entityType: entityType,
+        localId: localId,
+        syncId: syncId,
+        recordVersion: recordVersion,
+        cloudId: cloudId,
       );
     });
+  }
+
+  /// Acknowledges multiple committed queue items inside a single SQLite
+  /// transaction to minimize disk fsync overhead during batch uploads.
+  Future<void> acknowledgeSyncQueueBatch(
+    List<Map<String, dynamic>> items, {
+    int cloudId = 1,
+  }) async {
+    if (items.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final item in items) {
+        final queueId = (item['id'] as num?)?.toInt();
+        final entityType = item['entity_type']?.toString() ?? '';
+        final localId = (item['local_id'] as num?)?.toInt();
+        final syncId = item['sync_id']?.toString() ?? '';
+        final recordVersion = (item['record_version'] as num?)?.toInt();
+        if (queueId == null || localId == null || recordVersion == null) {
+          continue;
+        }
+        await _acknowledgeQueueItemTxn(
+          txn,
+          queueId: queueId,
+          entityType: entityType,
+          localId: localId,
+          syncId: syncId,
+          recordVersion: recordVersion,
+          cloudId: cloudId,
+        );
+      }
+    });
+  }
+
+  Future<void> _acknowledgeQueueItemTxn(
+    Transaction txn, {
+    required int queueId,
+    required String entityType,
+    required int localId,
+    required String syncId,
+    required int recordVersion,
+    required int cloudId,
+  }) async {
+    final currentQueue = await txn.query(
+      'sync_queue',
+      where: 'id = ? AND entity_type = ? AND sync_id = ?',
+      whereArgs: [queueId, entityType, syncId],
+      limit: 1,
+    );
+    if (currentQueue.isEmpty) return;
+
+    final currentVersion =
+        (currentQueue.first['record_version'] as num?)?.toInt() ?? -1;
+    if (currentVersion != recordVersion) return;
+
+    if (!_syncEntityTables.contains(entityType)) {
+      throw ArgumentError('Unsupported sync entity: $entityType');
+    }
+
+    final operation = currentQueue.first['operation']?.toString() ?? 'upsert';
+    if (operation != 'delete') {
+      await txn.update(
+        entityType,
+        {'cloud_id': cloudId, 'sync_status': 'synced'},
+        where: "id = ? AND sync_id = ? AND version = ? AND sync_status = 'pending'",
+        whereArgs: [localId, syncId, recordVersion],
+      );
+    }
+
+    await txn.delete(
+      'sync_queue',
+      where: 'id = ? AND record_version = ?',
+      whereArgs: [queueId, recordVersion],
+    );
   }
 
   Future<void> recordSyncFailure({
@@ -1394,19 +2473,21 @@ class DatabaseHelper {
       return fallbackCustomerIdFromInvoice;
     }
 
-    final custName = remote['customer_name']?.toString() ??
-        remote['name']?.toString() ??
-        '';
-    final custMobile = remote['customer_mobile']?.toString() ??
-        remote['mobile']?.toString() ??
-        '';
+    final custName = (remote['customer_name']?.toString() ??
+            remote['name']?.toString() ??
+            '')
+        .trim();
+    final custMobile = (remote['customer_mobile']?.toString() ??
+            remote['mobile']?.toString() ??
+            '')
+        .trim();
 
     if (customerSyncId.isEmpty) {
       if (custMobile.isNotEmpty) {
         final existingByMobile = await txn.query(
           'customers',
           columns: ['id'],
-          where: 'mobile = ?',
+          where: 'mobile = ? AND COALESCE(is_placeholder, 0) = 0',
           whereArgs: [custMobile],
           limit: 1,
         );
@@ -1414,11 +2495,11 @@ class DatabaseHelper {
           return _safeInt(existingByMobile.first['id']);
         }
       }
-      if (custName.isNotEmpty) {
+      if (custMobile.isEmpty && custName.isNotEmpty) {
         final existingByName = await txn.query(
           'customers',
           columns: ['id'],
-          where: 'name = ?',
+          where: 'LOWER(TRIM(name)) = LOWER(?) AND COALESCE(is_placeholder, 0) = 0',
           whereArgs: [custName],
           limit: 1,
         );
@@ -1467,17 +2548,32 @@ class DatabaseHelper {
       '^${RegExp.escape(prefix)}(\\d+)\$',
       caseSensitive: false,
     ).firstMatch(clean);
+    final fyMatch = RegExp(
+      r'^(.+/\d{2}-\d{2}/)(\d+)$',
+      caseSensitive: false,
+    ).firstMatch(clean);
     final defaultMatch = RegExp(
       r'^PSTC-INV-(\d+)$',
       caseSensitive: false,
     ).firstMatch(clean);
-    final m = prefixMatch ?? defaultMatch;
+    final m = prefixMatch ?? fyMatch ?? defaultMatch;
     if (m == null) return;
 
-      final numVal = int.tryParse(m.group(1) ?? '');
+    final String matchedPrefix;
+    final int? numVal;
+    if (prefixMatch != null) {
+      matchedPrefix = prefix;
+      numVal = int.tryParse(prefixMatch.group(1) ?? '');
+    } else if (fyMatch != null) {
+      matchedPrefix = fyMatch.group(1) ?? prefix;
+      numVal = int.tryParse(fyMatch.group(2) ?? '');
+    } else {
+      matchedPrefix = 'PSTC-INV-';
+      numVal = int.tryParse(defaultMatch!.group(1) ?? '');
+    }
     if (numVal == null || numVal < 1 || numVal >= 999999) return;
 
-    if (prefix.contains('/')) {
+    if (matchedPrefix.contains('/')) {
       await db.execute('''
         CREATE TABLE IF NOT EXISTS invoice_fy_sequence (
           prefix TEXT PRIMARY KEY,
@@ -1487,12 +2583,12 @@ class DatabaseHelper {
       final rows = await db.query(
         'invoice_fy_sequence',
         where: 'prefix = ?',
-        whereArgs: [prefix],
+        whereArgs: [matchedPrefix],
         limit: 1,
       );
       if (rows.isEmpty) {
         await db.insert('invoice_fy_sequence', {
-          'prefix': prefix,
+          'prefix': matchedPrefix,
           'next_number': numVal + 1,
         });
       } else {
@@ -1502,7 +2598,7 @@ class DatabaseHelper {
             'invoice_fy_sequence',
             {'next_number': numVal + 1},
             where: 'prefix = ?',
-            whereArgs: [prefix],
+            whereArgs: [matchedPrefix],
           );
         }
       }
@@ -1543,6 +2639,204 @@ class DatabaseHelper {
       where: 'entity_type = ? AND sync_id IN ($placeholders)',
       whereArgs: [entityType, ...cleanIds],
     );
+  }
+
+  Future<void> applyRemoteFirmProfile(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'firm_profiles',
+            columns: ['id', 'sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) {
+            return;
+          }
+          final totalFirms = Sqflite.firstIntValue(
+                await txn.rawQuery('SELECT COUNT(*) FROM firm_profiles'),
+              ) ??
+              0;
+          if (totalFirms <= 1) return;
+          await txn.delete('firm_profiles', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'firm_profiles', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+      final isDefault = _safeInt(remote['is_default'], 0) == 1 ? 1 : 0;
+      final firmData = <String, dynamic>{
+        'firm_name': remote['firm_name']?.toString() ?? 'PS TAX CONSULTANCY',
+        'gstin': remote['gstin']?.toString() ?? '',
+        'pan': remote['pan']?.toString() ?? '',
+        'mobile': remote['mobile']?.toString() ?? '',
+        'email': remote['email']?.toString() ?? '',
+        'address': remote['address']?.toString() ?? '',
+        'bank_name': remote['bank_name']?.toString() ?? '',
+        'bank_account': remote['bank_account']?.toString() ?? '',
+        'bank_ifsc': remote['bank_ifsc']?.toString() ?? '',
+        'upi_id': remote['upi_id']?.toString() ?? '',
+        'invoice_prefix': (remote['invoice_prefix']?.toString() ?? '').trim().isNotEmpty
+            ? remote['invoice_prefix'].toString().trim()
+            : 'PSTC-INV-',
+        'is_default': isDefault,
+        'sync_id': syncId,
+        'version': remoteVersion,
+        'sync_status': 'synced',
+        'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+        'updated_at': _safeIsoString(remote['updated_at']) ?? nowIso,
+        'deleted_at': null,
+      };
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'firm_profiles',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'firm_profiles',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: firmData,
+          )) {
+            return;
+          }
+          if (isDefault == 1) {
+            await txn.update(
+              'firm_profiles',
+              {'is_default': 0},
+              where: 'sync_id <> ? AND COALESCE(sync_status, \'\') = \'synced\'',
+              whereArgs: [syncId],
+            );
+          }
+          await txn.update(
+            'firm_profiles',
+            firmData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'firm_profiles', syncId)) {
+            return;
+          }
+          if (isDefault == 1) {
+            await txn.update(
+              'firm_profiles',
+              {'is_default': 0},
+              where: "COALESCE(sync_status, '') = 'synced'",
+            );
+          }
+          await txn.insert('firm_profiles', firmData);
+        }
+      });
+
+      if (isDefault == 1) {
+        final prefs = await SharedPreferences.getInstance();
+        final dirtyProfile = prefs.getBool('business_profile_dirty') ?? false;
+        final dirtyBank = prefs.getBool('bank_details_dirty') ?? false;
+        final saved = await db.query(
+          'firm_profiles',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        if (saved.isNotEmpty && !dirtyProfile && !dirtyBank) {
+          await syncActiveFirmToPrefs(saved.first);
+        }
+      }
+    });
+  }
+
+  /// Keeps the pre-seeded placeholder firm row synchronized with pulled company
+  /// profile & bank preferences when no custom firm sync overrides it.
+  Future<void> syncDefaultPlaceholderFirmFromPrefs() async {
+    final db = await database;
+    final prefs = await SharedPreferences.getInstance();
+    final rows = await db.query(
+      'firm_profiles',
+      where: "sync_id = 'default_firm_1' AND COALESCE(sync_status, 'synced') = 'synced'",
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final bizName = (prefs.getString('business_name') ?? '').trim();
+    if (bizName.isEmpty) return;
+    final invPrefix = (prefs.getString('invoice_prefix') ?? '').trim();
+    await db.update(
+      'firm_profiles',
+      {
+        'firm_name': bizName,
+        'gstin': prefs.getString('business_gstin') ?? '',
+        'pan': prefs.getString('business_pan') ?? '',
+        'mobile': prefs.getString('business_mobile') ??
+            prefs.getString('business_phone') ??
+            '',
+        'email': prefs.getString('business_email') ?? '',
+        'address': prefs.getString('business_address') ?? '',
+        'bank_name': prefs.getString('bank_name') ?? '',
+        'bank_account': prefs.getString('bank_account_number') ??
+            prefs.getString('account_number') ??
+            prefs.getString('bank_account') ??
+            '',
+        'bank_ifsc': prefs.getString('bank_ifsc') ??
+            prefs.getString('ifsc_code') ??
+            '',
+        'upi_id': prefs.getString('upi_id') ??
+            prefs.getString('bank_upi') ??
+            prefs.getString('business_upi') ??
+            '',
+        if (invPrefix.isNotEmpty) 'invoice_prefix': invPrefix,
+      },
+      where: 'id = ?',
+      whereArgs: [(rows.first['id'] as num).toInt()],
+    );
+  }
+
+  /// Resolves out-of-order converted quotation links and advances invoice
+  /// numbering sequences after a batch pull from Firestore.
+  Future<void> reconcileRemoteInvoiceLinksAndSequences() async {
+    final db = await database;
+    final activePrefix = await _resolveInvoicePrefix();
+    await db.transaction((txn) async {
+      await txn.rawUpdate('''
+        UPDATE invoices
+        SET converted_from_id = (
+          SELECT src.id FROM invoices src
+          WHERE src.sync_id = invoices.converted_from_sync_id
+          LIMIT 1
+        )
+        WHERE converted_from_sync_id IS NOT NULL
+          AND converted_from_sync_id <> ''
+          AND converted_from_id IS NULL
+      ''');
+
+      final invRows = await txn.query(
+        'invoices',
+        columns: ['invoice_number', 'doc_type'],
+        where: _realInvoiceFilter,
+      );
+      for (final row in invRows) {
+        final numStr = row['invoice_number']?.toString() ?? '';
+        await _advanceSequenceForNumberTxn(
+          txn,
+          numStr,
+          activePrefix: activePrefix,
+        );
+      }
+    });
   }
 
   Future<void> applyRemoteCustomer(Map<String, dynamic> remote) {
@@ -1631,6 +2925,8 @@ class DatabaseHelper {
         'pan': remote['pan']?.toString(),
         'dsc_expiry_date': _safeIsoString(remote['dsc_expiry_date']),
         'dob': _safeIsoString(remote['dob']),
+        if (remote['gst_scheme'] != null)
+          'gst_scheme': remote['gst_scheme'].toString(),
         'is_placeholder': 0,
         'sync_id': syncId,
         'version': remoteVersion,
@@ -1717,6 +3013,7 @@ class DatabaseHelper {
       final nowIso = _nowUtcIso();
       final convertedFromSyncId =
           remote['converted_from_sync_id']?.toString() ?? '';
+      final firmSyncId = remote['firm_sync_id']?.toString().trim() ?? '';
       int? convertedFromId;
       if (convertedFromSyncId.isNotEmpty) {
         convertedFromId = await getInvoiceIdBySyncId(convertedFromSyncId);
@@ -1768,11 +3065,27 @@ class DatabaseHelper {
             await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
         if (localCustomerId == null) return;
 
+        int? localFirmId;
+        if (firmSyncId.isNotEmpty) {
+          final firmRows = await txn.query(
+            'firm_profiles',
+            columns: ['id'],
+            where: 'sync_id = ?',
+            whereArgs: [firmSyncId],
+            limit: 1,
+          );
+          if (firmRows.isNotEmpty) {
+            localFirmId = _safeInt(firmRows.first['id']);
+          }
+        }
+        localFirmId ??= (remote['firm_id'] as num?)?.toInt();
+
         final invoiceData = <String, dynamic>{
           'invoice_number': remote['invoice_number']?.toString() ?? '',
           'invoice_date': _safeIsoString(remote['invoice_date']) ?? '',
           'due_date': _safeIsoString(remote['due_date']),
           'customer_id': localCustomerId,
+          if (localFirmId != null && localFirmId > 0) 'firm_id': localFirmId,
           'service': remote['service']?.toString() ?? '',
           'quantity': _safeDouble(remote['quantity'], 1.0),
           'rate': _safeDouble(remote['rate']),
@@ -1787,10 +3100,15 @@ class DatabaseHelper {
           'discount_percent': _safeDouble(remote['discount_percent']),
           'round_off': _safeDouble(remote['round_off']),
           'tax_inclusive': _safeInt(remote['tax_inclusive'], 0),
+          if (remote.containsKey('govt_fee_reimbursement'))
+            'govt_fee_reimbursement':
+                _safeDouble(remote['govt_fee_reimbursement']),
           'total': _safeDouble(remote['total']),
           'doc_type': docType,
           'notes': remote['notes']?.toString(),
           'converted_from_id': convertedFromId,
+          'converted_from_sync_id':
+              convertedFromSyncId.isNotEmpty ? convertedFromSyncId : null,
           'payment_status': remote['payment_status']?.toString() ?? 'PENDING',
           'paid_amount': _safeDouble(remote['paid_amount']),
           'payment_date': _safeIsoString(remote['payment_date']),
@@ -2004,6 +3322,7 @@ class DatabaseHelper {
                   ? invoiceSyncId
                   : null,
           'amount': _safeDouble(remote['amount']),
+          'tds_amount': _safeDouble(remote['tds_amount']),
           'payment_date': _safeIsoString(remote['payment_date']) ?? '',
           'payment_mode': remote['payment_mode']?.toString() ?? 'CASH',
           'notes': remote['notes']?.toString(),
@@ -2069,12 +3388,16 @@ class DatabaseHelper {
         'title': remote['title']?.toString() ?? '',
         'category': remote['category']?.toString() ?? 'Office Rent',
         'vendor_name': remote['vendor_name']?.toString(),
+        'vendor_gstin': remote['vendor_gstin']?.toString(),
+        'invoice_no': remote['invoice_no']?.toString(),
         'amount': _safeDouble(remote['amount']),
         'gst_amount': _safeDouble(remote['gst_amount']),
         'gst_type': remote['gst_type']?.toString() ?? 'LOCAL',
         'payment_mode': remote['payment_mode']?.toString() ?? 'Cash',
         'expense_date': _safeIsoString(remote['expense_date']) ?? '',
         'receipt_ref': remote['receipt_ref']?.toString(),
+        'receipt_name': remote['receipt_name']?.toString(),
+        'receipt_b64': remote['receipt_b64']?.toString(),
         'notes': remote['notes']?.toString(),
         'sync_id': syncId,
         'version': remoteVersion,
@@ -2382,6 +3705,1500 @@ class DatabaseHelper {
           );
         } else {
           await txn.insert('recurring_retainers', retainerData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteClientDocument(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'client_documents',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) {
+            return;
+          }
+          await txn.delete('client_documents', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'client_documents', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'client_documents',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'client_documents',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {
+              'version': remoteVersion,
+              'updated_at': baseUpdated,
+            },
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'client_documents', syncId)) {
+            return;
+          }
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final existingPath = existing.isNotEmpty
+            ? (existing.first['file_path']?.toString() ?? '')
+            : '';
+
+        final docData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'fy_label': remote['fy_label']?.toString() ?? FinancialYear.current,
+          'doc_category': remote['doc_category']?.toString() ?? 'OTHER',
+          'title': remote['title']?.toString() ?? 'Document',
+          'file_name': remote['file_name']?.toString() ?? '',
+          'file_path': existingPath,
+          'mime_type': remote['mime_type']?.toString() ?? 'application/octet-stream',
+          'file_size_bytes': _safeInt(remote['file_size_bytes'], 0),
+          'file_data_b64': remote['file_data_b64']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'uploaded_by': remote['uploaded_by']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update(
+            'client_documents',
+            docData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('client_documents', docData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteChequePdc(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'cheque_pdc_entries',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) {
+            return;
+          }
+          await txn.delete('cheque_pdc_entries', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'cheque_pdc_entries', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'cheque_pdc_entries',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'cheque_pdc_entries',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {
+              'version': remoteVersion,
+              'updated_at': baseUpdated,
+            },
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'cheque_pdc_entries', syncId)) {
+            return;
+          }
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        int? localInvoiceId;
+        final invSyncId = remote['invoice_sync_id']?.toString().trim() ?? '';
+        if (invSyncId.isNotEmpty) {
+          final invRows = await txn.query(
+            'invoices',
+            columns: ['id'],
+            where: 'sync_id = ?',
+            whereArgs: [invSyncId],
+            limit: 1,
+          );
+          if (invRows.isNotEmpty) {
+            localInvoiceId = _safeInt(invRows.first['id']);
+          }
+        }
+
+        final chequeData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'invoice_id': localInvoiceId,
+          'payment_id': (remote['payment_id'] as num?)?.toInt(),
+          'cheque_number': remote['cheque_number']?.toString() ?? '',
+          'bank_name': remote['bank_name']?.toString() ?? '',
+          'amount': _safeDouble(remote['amount']),
+          'issue_date': _safeIsoString(remote['issue_date']) ?? '',
+          'deposit_date': _safeIsoString(remote['deposit_date']) ?? '',
+          'status': remote['status']?.toString() ?? 'PENDING',
+          'bounce_reason': remote['bounce_reason']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update(
+            'cheque_pdc_entries',
+            chequeData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('cheque_pdc_entries', chequeData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteAdvanceTaxChallan(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'advance_tax_challans',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) {
+            return;
+          }
+          await txn.delete('advance_tax_challans', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'advance_tax_challans', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'advance_tax_challans',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'advance_tax_challans',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {
+              'version': remoteVersion,
+              'updated_at': baseUpdated,
+            },
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'advance_tax_challans', syncId)) {
+            return;
+          }
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final challanData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'fy_label': remote['fy_label']?.toString() ?? FinancialYear.current,
+          'quarter': remote['quarter']?.toString() ?? 'Q1_JUN15',
+          'estimated_total_tax': _safeDouble(remote['estimated_total_tax']),
+          'challan_amount': _safeDouble(remote['challan_amount']),
+          'bsr_code': remote['bsr_code']?.toString(),
+          'challan_no': remote['challan_no']?.toString(),
+          'payment_date': _safeIsoString(remote['payment_date']),
+          'status': remote['status']?.toString() ?? 'PLANNED',
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update(
+            'advance_tax_challans',
+            challanData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('advance_tax_challans', challanData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteStaffTask(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'staff_tasks',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) {
+            return;
+          }
+          await txn.delete('staff_tasks', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'staff_tasks', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'staff_tasks',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'staff_tasks',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {
+              'version': remoteVersion,
+              'updated_at': baseUpdated,
+            },
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'staff_tasks', syncId)) {
+            return;
+          }
+        }
+
+        int? localCustomerId;
+        final custSyncId = remote['customer_sync_id']?.toString().trim() ?? '';
+        if (custSyncId.isNotEmpty) {
+          localCustomerId =
+              await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        }
+
+        final taskData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'title': remote['title']?.toString() ?? 'Task',
+          'task_type': remote['task_type']?.toString() ?? 'GST',
+          'assigned_to': remote['assigned_to']?.toString() ?? 'Admin / Proprietor',
+          'priority': remote['priority']?.toString() ?? 'NORMAL',
+          'due_date': _safeIsoString(remote['due_date']) ?? '',
+          'status': remote['status']?.toString() ?? 'PENDING',
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update(
+            'staff_tasks',
+            taskData,
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+          );
+        } else {
+          await txn.insert('staff_tasks', taskData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteClientCredential(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'client_credentials',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('client_credentials', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'client_credentials', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'client_credentials',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'client_credentials',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'client_credentials', syncId)) {
+            return;
+          }
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final credData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'portal_name': remote['portal_name']?.toString() ?? 'INCOME_TAX',
+          'login_id': remote['login_id']?.toString() ?? '',
+          'password_secret': remote['password_secret']?.toString() ?? '',
+          'portal_url': remote['portal_url']?.toString(),
+          'recovery_hint': remote['recovery_hint']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('client_credentials', credData, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('client_credentials', credData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteTaxNotice(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'tax_notices',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('tax_notices', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'tax_notices', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'tax_notices',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'tax_notices',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'tax_notices', syncId)) {
+            return;
+          }
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final noticeData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'authority': remote['authority']?.toString() ?? 'INCOME_TAX',
+          'section_code': remote['section_code']?.toString() ?? '',
+          'din_number': remote['din_number']?.toString(),
+          'notice_date': _safeIsoString(remote['notice_date']) ?? '',
+          'due_date': _safeIsoString(remote['due_date']) ?? '',
+          'hearing_date': _safeIsoString(remote['hearing_date']),
+          'demand_amount': _safeDouble(remote['demand_amount']),
+          'status': remote['status']?.toString() ?? 'RECEIVED',
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('tax_notices', noticeData, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('tax_notices', noticeData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemotePurchaseBill(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'purchase_bills',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('purchase_bills', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'purchase_bills', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'purchase_bills',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'purchase_bills',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'purchase_bills', syncId)) {
+            return;
+          }
+        }
+
+        int? localCustomerId;
+        final custSyncId = remote['customer_sync_id']?.toString().trim() ?? '';
+        if (custSyncId.isNotEmpty) {
+          localCustomerId =
+              await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        }
+
+        final billData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'vendor_name': remote['vendor_name']?.toString() ?? '',
+          'vendor_gstin': remote['vendor_gstin']?.toString(),
+          'bill_number': remote['bill_number']?.toString() ?? '',
+          'bill_date': _safeIsoString(remote['bill_date']) ?? '',
+          'due_date': _safeIsoString(remote['due_date']),
+          'doc_type': remote['doc_type']?.toString() ?? 'PURCHASE',
+          'gst_type': remote['gst_type']?.toString() ?? 'LOCAL',
+          'taxable_amount': _safeDouble(remote['taxable_amount']),
+          'cgst': _safeDouble(remote['cgst']),
+          'sgst': _safeDouble(remote['sgst']),
+          'igst': _safeDouble(remote['igst']),
+          'gst_amount': _safeDouble(remote['gst_amount']),
+          'total': _safeDouble(remote['total']),
+          'paid_amount': _safeDouble(remote['paid_amount']),
+          'is_rcm': _safeInt(remote['is_rcm'], 0),
+          'itc_eligible': _safeInt(remote['itc_eligible'], 1),
+          'is_msme': _safeInt(remote['is_msme'], 0),
+          'msme_udyam_no': remote['msme_udyam_no']?.toString(),
+          'payment_status': remote['payment_status']?.toString() ?? 'PENDING',
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('purchase_bills', billData, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('purchase_bills', billData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteFixedAsset(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'fixed_assets',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('fixed_assets', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'fixed_assets', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'fixed_assets',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'fixed_assets',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'fixed_assets', syncId)) {
+            return;
+          }
+        }
+
+        int? localCustomerId;
+        final custSyncId = remote['customer_sync_id']?.toString().trim() ?? '';
+        if (custSyncId.isNotEmpty) {
+          localCustomerId =
+              await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        }
+
+        final assetData = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'asset_name': remote['asset_name']?.toString() ?? 'Asset',
+          'asset_block': remote['asset_block']?.toString() ?? 'COMPUTER_40',
+          'rate_percent': _safeDouble(remote['rate_percent'], 40.0),
+          'put_to_use_date': _safeIsoString(remote['put_to_use_date']) ?? '',
+          'opening_wdv': _safeDouble(remote['opening_wdv']),
+          'additions_more_180': _safeDouble(remote['additions_more_180']),
+          'additions_less_180': _safeDouble(remote['additions_less_180']),
+          'deletions': _safeDouble(remote['deletions']),
+          'fy_label': remote['fy_label']?.toString() ?? FinancialYear.current,
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('fixed_assets', assetData, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('fixed_assets', assetData);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteTimeLog(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'time_logs',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('time_logs', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'time_logs', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'time_logs',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'time_logs',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'time_logs', syncId)) return;
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        int? localInvId;
+        final invSyncId = remote['invoice_sync_id']?.toString().trim() ?? '';
+        if (invSyncId.isNotEmpty) {
+          final invRows = await txn.query(
+            'invoices',
+            columns: ['id'],
+            where: 'sync_id = ?',
+            whereArgs: [invSyncId],
+            limit: 1,
+          );
+          if (invRows.isNotEmpty) localInvId = _safeInt(invRows.first['id']);
+        }
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'staff_name': remote['staff_name']?.toString() ?? 'Admin / Proprietor',
+          'task_title': remote['task_title']?.toString() ?? 'Work Log',
+          'work_date': _safeIsoString(remote['work_date']) ?? '',
+          'duration_minutes': _safeInt(remote['duration_minutes'], 0),
+          'hourly_rate': _safeDouble(remote['hourly_rate']),
+          'billable_amount': _safeDouble(remote['billable_amount']),
+          'is_billed': _safeInt(remote['is_billed'], 0),
+          'invoice_id': localInvId,
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('time_logs', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('time_logs', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteTdsReturn(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'tds_returns',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('tds_returns', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'tds_returns', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'tds_returns',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'tds_returns',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'tds_returns', syncId)) return;
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'fy_label': remote['fy_label']?.toString() ?? FinancialYear.current,
+          'quarter': remote['quarter']?.toString() ?? 'Q1',
+          'form_type': remote['form_type']?.toString() ?? '26Q',
+          'bsr_code': remote['bsr_code']?.toString(),
+          'challan_serial_no': remote['challan_serial_no']?.toString(),
+          'challan_date': _safeIsoString(remote['challan_date']),
+          'challan_amount': _safeDouble(remote['challan_amount']),
+          'deductee_pan': remote['deductee_pan']?.toString(),
+          'deductee_name': remote['deductee_name']?.toString(),
+          'section_code': remote['section_code']?.toString() ?? '194J',
+          'gross_paid': _safeDouble(remote['gross_paid']),
+          'tds_deducted': _safeDouble(remote['tds_deducted']),
+          'status': remote['status']?.toString() ?? 'DRAFT',
+          'ack_token_no': remote['ack_token_no']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('tds_returns', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('tds_returns', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteAuditChecklist(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'audit_checklists',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('audit_checklists', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'audit_checklists', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'audit_checklists',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'audit_checklists',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'audit_checklists', syncId)) return;
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'fy_label': remote['fy_label']?.toString() ?? FinancialYear.current,
+          'engagement_type': remote['engagement_type']?.toString() ?? 'ITR',
+          'item_title': remote['item_title']?.toString() ?? 'Document',
+          'status': remote['status']?.toString() ?? 'PENDING',
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('audit_checklists', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('audit_checklists', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteContraTransfer(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'contra_transfers',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('contra_transfers', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'contra_transfers', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'contra_transfers',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'contra_transfers',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'contra_transfers', syncId)) return;
+        }
+
+        final data = <String, dynamic>{
+          'transfer_date': _safeIsoString(remote['transfer_date']) ?? '',
+          'from_account': remote['from_account']?.toString() ?? 'Cash',
+          'to_account': remote['to_account']?.toString() ?? 'Bank',
+          'amount': _safeDouble(remote['amount']),
+          'reference_no': remote['reference_no']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('contra_transfers', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('contra_transfers', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteServiceJob(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'service_jobs',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('service_jobs', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'service_jobs', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'service_jobs',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'service_jobs',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'service_jobs', syncId)) return;
+        }
+
+        int? localCustomerId;
+        final custSyncId = remote['customer_sync_id']?.toString().trim() ?? '';
+        if (custSyncId.isNotEmpty) {
+          localCustomerId =
+              await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        }
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'client_name': remote['client_name']?.toString() ?? '',
+          'client_mobile': remote['client_mobile']?.toString(),
+          'job_type': remote['job_type']?.toString() ?? 'GST_REG',
+          'job_title': remote['job_title']?.toString() ?? 'Service Job',
+          'status': remote['status']?.toString() ?? 'DOCS_PENDING',
+          'arn_reference': remote['arn_reference']?.toString(),
+          'applied_date': _safeIsoString(remote['applied_date']),
+          'target_date': _safeIsoString(remote['target_date']),
+          'completed_date': _safeIsoString(remote['completed_date']),
+          'fee_quoted': _safeDouble(remote['fee_quoted']),
+          'govt_fee': _safeDouble(remote['govt_fee']),
+          'invoice_id': (remote['invoice_id'] as num?)?.toInt(),
+          'assigned_staff': remote['assigned_staff']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('service_jobs', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('service_jobs', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteClientEnquiry(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'client_enquiries',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('client_enquiries', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'client_enquiries', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'client_enquiries',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'client_enquiries',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'client_enquiries', syncId)) return;
+        }
+
+        int? convCustId = (remote['converted_customer_id'] as num?)?.toInt();
+        final convSync = remote['converted_customer_sync_id']?.toString().trim() ?? '';
+        if (convSync.isNotEmpty) {
+          final rows = await txn.query(
+            'customers',
+            columns: ['id'],
+            where: 'sync_id = ?',
+            whereArgs: [convSync],
+            limit: 1,
+          );
+          if (rows.isNotEmpty) convCustId = _safeInt(rows.first['id']);
+        }
+
+        final data = <String, dynamic>{
+          'prospect_name': remote['prospect_name']?.toString() ?? 'Prospect',
+          'business_name': remote['business_name']?.toString(),
+          'mobile': remote['mobile']?.toString() ?? '',
+          'email': remote['email']?.toString(),
+          'service_needed': remote['service_needed']?.toString() ?? 'GST Registration',
+          'quoted_fee': _safeDouble(remote['quoted_fee']),
+          'follow_up_date': _safeIsoString(remote['follow_up_date']),
+          'status': remote['status']?.toString() ?? 'NEW',
+          'converted_customer_id': convCustId,
+          'source': remote['source']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('client_enquiries', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('client_enquiries', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteClientLicense(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'client_licenses',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('client_licenses', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'client_licenses', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'client_licenses',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'client_licenses',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'client_licenses', syncId)) return;
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'license_type': remote['license_type']?.toString() ?? 'FSSAI',
+          'license_number': remote['license_number']?.toString(),
+          'issuing_authority': remote['issuing_authority']?.toString(),
+          'issue_date': _safeIsoString(remote['issue_date']),
+          'expiry_date': _safeIsoString(remote['expiry_date']) ?? '',
+          'renewal_fee': _safeDouble(remote['renewal_fee']),
+          'status': remote['status']?.toString() ?? 'ACTIVE',
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('client_licenses', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('client_licenses', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteGovtFeeEntry(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'govt_fee_entries',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('govt_fee_entries', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'govt_fee_entries', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'govt_fee_entries',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'govt_fee_entries',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'govt_fee_entries', syncId)) return;
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'fee_date': _safeIsoString(remote['fee_date']) ?? '',
+          'fee_type': remote['fee_type']?.toString() ?? 'GST_CHALLAN',
+          'description': remote['description']?.toString() ?? 'Govt Fee',
+          'challan_ref': remote['challan_ref']?.toString(),
+          'paid_by_office': _safeDouble(remote['paid_by_office']),
+          'recovered_from_client': _safeDouble(remote['recovered_from_client']),
+          'payment_mode': remote['payment_mode']?.toString() ?? 'UPI',
+          'invoice_id': (remote['invoice_id'] as num?)?.toInt(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('govt_fee_entries', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('govt_fee_entries', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemotePhysicalDocument(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'physical_documents',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('physical_documents', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'physical_documents', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'physical_documents',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'physical_documents',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'physical_documents', syncId)) return;
+        }
+
+        final localCustomerId =
+            await _resolveOrCreateCustomerForRemoteTxn(txn, remote, nowIso);
+        if (localCustomerId == null) return;
+
+        final data = <String, dynamic>{
+          'customer_id': localCustomerId,
+          'doc_item': remote['doc_item']?.toString() ?? 'Document',
+          'doc_category': remote['doc_category']?.toString() ?? 'ORIGINAL_DOCS',
+          'rack_location': remote['rack_location']?.toString(),
+          'received_date': _safeIsoString(remote['received_date']) ?? '',
+          'returned_date': _safeIsoString(remote['returned_date']),
+          'status': remote['status']?.toString() ?? 'IN_OFFICE',
+          'handed_by': remote['handed_by']?.toString(),
+          'received_by_staff': remote['received_by_staff']?.toString(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('physical_documents', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('physical_documents', data);
         }
       });
     });
@@ -2725,7 +5542,7 @@ class DatabaseHelper {
       dbPath,
 
       // Existing database version retained.
-      version: 13,
+      version: 17,
 
       // ==========================================================
       // CREATE DATABASE
@@ -3105,10 +5922,16 @@ class DatabaseHelper {
     return await db.insert('customers', customer);
   }
 
-  Future<List<Map<String, dynamic>>> getCustomers() async {
+  Future<List<Map<String, dynamic>>> getCustomers({
+    bool includePlaceholders = false,
+  }) async {
     final db = await database;
 
-    return await db.query('customers', orderBy: 'id DESC');
+    return await db.query(
+      'customers',
+      where: includePlaceholders ? null : 'COALESCE(is_placeholder, 0) = 0',
+      orderBy: 'id DESC',
+    );
   }
 
   Future<Map<String, dynamic>?> getCustomerById(int customerId) async {
@@ -3135,7 +5958,7 @@ class DatabaseHelper {
     try {
       final rows = await db.query(
         'customers',
-        where: "dob IS NOT NULL AND TRIM(dob) != ''",
+        where: "COALESCE(is_placeholder, 0) = 0 AND dob IS NOT NULL AND TRIM(dob) != ''",
         orderBy: 'name ASC',
       );
       return rows.where((row) {
@@ -3153,7 +5976,7 @@ class DatabaseHelper {
     try {
       final all = await db.query(
         'customers',
-        where: "dob IS NOT NULL AND dob != ''",
+        where: "COALESCE(is_placeholder, 0) = 0 AND dob IS NOT NULL AND dob != ''",
       );
       final now = DateTime.now();
       final todayDate = DateTime(now.year, now.month, now.day);
@@ -3263,6 +6086,96 @@ class DatabaseHelper {
     );
 
     await db.delete(
+      'client_documents',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'cheque_pdc_entries',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'advance_tax_challans',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'staff_tasks',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'client_credentials',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'tax_notices',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'purchase_bills',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'fixed_assets',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'time_logs',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'tds_returns',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'audit_checklists',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'service_jobs',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'client_licenses',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'govt_fee_entries',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
+      'physical_documents',
+      where: 'customer_id = ?',
+      whereArgs: [customerId],
+    );
+
+    await db.delete(
       'invoices',
       where: 'customer_id = ?',
       whereArgs: [customerId],
@@ -3307,6 +6220,12 @@ class DatabaseHelper {
 
     await db.delete(
       'payments',
+      where: 'invoice_id = ?',
+      whereArgs: [invoiceId],
+    );
+
+    await db.delete(
+      'cheque_pdc_entries',
       where: 'invoice_id = ?',
       whereArgs: [invoiceId],
     );
@@ -3492,7 +6411,12 @@ class DatabaseHelper {
       }
     }
 
-    final custCount = await countTable('customers');
+    final custCount = Sqflite.firstIntValue(
+          await db.rawQuery(
+            'SELECT COUNT(*) FROM customers WHERE COALESCE(is_placeholder, 0) = 0',
+          ),
+        ) ??
+        0;
     final invCount = await countTable('invoices');
     final payCount = await countTable('payments');
     final expCount = await countTable('expenses');
@@ -4504,7 +7428,7 @@ class DatabaseHelper {
     );
     final payRows = await db.query(
       'payments',
-      columns: ['customer_id', 'invoice_id', 'payment_date', 'amount'],
+      columns: ['customer_id', 'invoice_id', 'payment_date', 'amount', 'tds_amount'],
     );
 
     double billing = 0.0;
@@ -4545,11 +7469,13 @@ class DatabaseHelper {
     for (final row in payRows) {
       if (FinancialYear.matches(row['payment_date'], fyLabel)) {
         final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
+        final tds = (row['tds_amount'] as num?)?.toDouble() ?? 0.0;
         paid += amt;
         final invId = (row['invoice_id'] as num?)?.toInt() ?? 0;
         final custId = (row['customer_id'] as num?)?.toInt() ?? 0;
         if (invId <= 0 && custId > 0) {
-          perCustUnalloc[custId] = (perCustUnalloc[custId] ?? 0.0) + amt;
+          perCustUnalloc[custId] =
+              (perCustUnalloc[custId] ?? 0.0) + amt + tds;
         }
       }
     }
@@ -5384,11 +8310,18 @@ class DatabaseHelper {
 
   Future<void> syncInvoiceSequence(String invoiceNumber) async {
     final clean = invoiceNumber.trim();
+    if (clean.isEmpty) return;
+    final db = await database;
+    final activePrefix = await _resolveInvoicePrefix();
+    await _advanceSequenceForNumberTxn(
+      db,
+      clean,
+      activePrefix: activePrefix,
+    );
     final m = RegExp(r'(\d+)$').firstMatch(clean);
-    if (m != null) {
+    if (m != null && !clean.contains('/')) {
       final numVal = int.tryParse(m.group(1) ?? '');
       if (numVal != null && numVal >= 1 && numVal < 999999) {
-        final db = await database;
         final rows =
             await db.query('invoice_sequence', where: 'id = 1', limit: 1);
         if (rows.isEmpty) {
@@ -5673,6 +8606,7 @@ class DatabaseHelper {
       'discount_percent': source['discount_percent'] ?? 0.0,
       'round_off': source['round_off'] ?? 0.0,
       'tax_inclusive': source['tax_inclusive'] ?? 0,
+      'govt_fee_reimbursement': source['govt_fee_reimbursement'] ?? 0.0,
       'total': source['total'] ?? 0.0,
       'payment_status': 'PENDING',
       'paid_amount': 0.0,
@@ -5989,6 +8923,38 @@ class DatabaseHelper {
       });
     }
 
+    final contras = await getContraTransfers(fyLabel: fyLabel);
+    for (final ct in contras) {
+      final fromAcc = (ct['from_account'] ?? 'Cash').toString();
+      final toAcc = (ct['to_account'] ?? 'Bank').toString();
+      final amt = (ct['amount'] as num?)?.toDouble() ?? 0.0;
+      if (amt <= 0) continue;
+
+      if (modeFilter != 'All') {
+        final fLow = modeFilter.toLowerCase();
+        final matchesFrom = fromAcc.toLowerCase().contains(fLow);
+        final matchesTo = toAcc.toLowerCase().contains(fLow);
+        if (!matchesFrom && !matchesTo) continue;
+        if (matchesFrom) totalOut += amt;
+        if (matchesTo) totalIn += amt;
+      }
+
+      entries.add({
+        'type': 'CONTRA',
+        'id': ct['id'],
+        'title': 'Contra: $fromAcc → $toAcc',
+        'subtitle': (ct['notes']?.toString().trim().isNotEmpty == true)
+            ? ct['notes'].toString().trim()
+            : ((ct['reference_no'] ?? '').toString().isNotEmpty
+                ? 'Ref: ${ct['reference_no']}'
+                : 'Cash / Bank Internal Transfer'),
+        'mode': '$fromAcc -> $toAcc',
+        'date': ct['transfer_date']?.toString() ?? '',
+        'amount': amt,
+        'raw': ct,
+      });
+    }
+
     entries.sort((a, b) {
       final dtA = FinancialYear.parseDate(a['date']) ?? DateTime(1970);
       final dtB = FinancialYear.parseDate(b['date']) ?? DateTime(1970);
@@ -6113,6 +9079,7 @@ class DatabaseHelper {
       'discount_percent': source['discount_percent'] ?? 0.0,
       'round_off': source['round_off'] ?? 0.0,
       'tax_inclusive': source['tax_inclusive'] ?? 0,
+      'govt_fee_reimbursement': source['govt_fee_reimbursement'] ?? 0.0,
       'total': source['total'] ?? 0.0,
       'payment_status': 'PENDING',
       'paid_amount': 0.0,
@@ -6521,6 +9488,55 @@ class DatabaseHelper {
         }
       }
     }
+    double purchaseItcCgst = 0.0;
+    double purchaseItcSgst = 0.0;
+    double purchaseItcIgst = 0.0;
+    double rcmTaxable = 0.0;
+    double rcmPayableTotal = 0.0;
+    int purchaseBillsCount = 0;
+
+    final purchaseBills = await getPurchaseBills(fyLabel: fyLabel);
+    for (final pb in purchaseBills) {
+      if (!matchesFilter(pb['bill_date'])) continue;
+      purchaseBillsCount++;
+      final dt = (pb['doc_type'] ?? 'PURCHASE').toString().trim().toUpperCase();
+      final sign = dt == 'DEBIT_NOTE' ? -1.0 : 1.0;
+      final isRcm = ((pb['is_rcm'] as num?)?.toInt() ?? 0) == 1;
+      final itcEligible = ((pb['itc_eligible'] as num?)?.toInt() ?? 1) == 1;
+      final pbTaxable = _round2((pb['taxable_amount'] as num?)?.toDouble() ?? 0.0);
+      var pbCgst = _round2((pb['cgst'] as num?)?.toDouble() ?? 0.0);
+      var pbSgst = _round2((pb['sgst'] as num?)?.toDouble() ?? 0.0);
+      var pbIgst = _round2((pb['igst'] as num?)?.toDouble() ?? 0.0);
+      final pbGst = _round2((pb['gst_amount'] as num?)?.toDouble() ?? 0.0);
+      if (pbCgst == 0 && pbSgst == 0 && pbIgst == 0 && pbGst > 0) {
+        final gt = (pb['gst_type'] ?? 'LOCAL').toString().toUpperCase();
+        if (gt.contains('INTER')) {
+          pbIgst = pbGst;
+        } else {
+          pbCgst = _round2(pbGst / 2.0);
+          pbSgst = _round2(pbGst - pbCgst);
+        }
+      }
+      final taxSum = _round2(pbCgst + pbSgst + pbIgst);
+      if (isRcm && taxSum > 0) {
+        rcmTaxable += sign * pbTaxable;
+        rcmPayableTotal += sign * taxSum;
+      }
+      if (itcEligible && taxSum > 0) {
+        purchaseItcCgst += sign * pbCgst;
+        purchaseItcSgst += sign * pbSgst;
+        purchaseItcIgst += sign * pbIgst;
+      }
+    }
+
+    rcmTaxable = _round2(rcmTaxable.clamp(0.0, double.infinity));
+    rcmPayableTotal = _round2(rcmPayableTotal.clamp(0.0, double.infinity));
+    inputItcCgst = _round2((inputItcCgst + purchaseItcCgst).clamp(0.0, double.infinity));
+    inputItcSgst = _round2((inputItcSgst + purchaseItcSgst).clamp(0.0, double.infinity));
+    inputItcIgst = _round2((inputItcIgst + purchaseItcIgst).clamp(0.0, double.infinity));
+    final purchaseItcTotal = _round2(
+      (purchaseItcCgst + purchaseItcSgst + purchaseItcIgst).clamp(0.0, double.infinity),
+    );
     final inputItcTotal = _round2(inputItcCgst + inputItcSgst + inputItcIgst);
 
     final netTaxable = _round2((outTaxable - cnTaxable).clamp(0.0, double.infinity));
@@ -6596,6 +9612,11 @@ class DatabaseHelper {
       'cashPayableIgst': remOutIgst,
       'netGstPayable': netGstPayable,
       'itcCarryForward': itcCarryForward,
+      'purchaseItcTotal': purchaseItcTotal,
+      'rcmTaxable': rcmTaxable,
+      'rcmPayableTotal': rcmPayableTotal,
+      'totalCashWithRcm': _round2(netGstPayable + rcmPayableTotal),
+      'purchaseBillsCount': purchaseBillsCount,
       'invoiceCount': invCount,
       'creditNoteCount': cnCount,
       'expenseWithGstCount': expWithGstCount,
@@ -6822,11 +9843,13 @@ class DatabaseHelper {
     final db = await database;
     final actor = await getActiveStaffName();
     final nowIso = _nowUtcIso();
-    final data = Map<String, dynamic>.from(firm);
+    final data = Map<String, dynamic>.from(firm)
+      ..remove('updated_at')
+      ..remove('sync_status')
+      ..remove('version');
     final rawId = (data.remove('id') as num?)?.toInt();
     final makeDefault = (data['is_default'] == 1 || data['is_default'] == true);
     data['is_default'] = makeDefault ? 1 : 0;
-    data['updated_at'] = nowIso;
 
     final int savedId;
     if (rawId != null && rawId > 0) {
@@ -6834,6 +9857,7 @@ class DatabaseHelper {
       savedId = rawId;
     } else {
       data['created_at'] ??= nowIso;
+      data['sync_status'] = 'pending';
       savedId = await db.insert('firm_profiles', data);
     }
 
@@ -6856,7 +9880,7 @@ class DatabaseHelper {
       await txn.update('firm_profiles', {'is_default': 0});
       await txn.update(
         'firm_profiles',
-        {'is_default': 1, 'updated_at': _nowUtcIso()},
+        {'is_default': 1},
         where: 'id = ?',
         whereArgs: [firmId],
       );
@@ -6865,6 +9889,98 @@ class DatabaseHelper {
     if (firm != null) {
       await syncActiveFirmToPrefs(firm);
     }
+  }
+
+  /// Clears synced local database records when explicitly switching to a
+  /// different Cloud user UID on the same device so accounts never mix.
+  Future<void> clearLocalBusinessDataForAccountSwitch() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('bank_transactions');
+      await txn.delete('time_logs');
+      await txn.delete('tds_returns');
+      await txn.delete('audit_checklists');
+      await txn.delete('contra_transfers');
+      await txn.delete('service_jobs');
+      await txn.delete('client_enquiries');
+      await txn.delete('client_licenses');
+      await txn.delete('govt_fee_entries');
+      await txn.delete('physical_documents');
+      await txn.delete('client_credentials');
+      await txn.delete('tax_notices');
+      await txn.delete('purchase_bills');
+      await txn.delete('fixed_assets');
+      await txn.delete('client_documents');
+      await txn.delete('cheque_pdc_entries');
+      await txn.delete('advance_tax_challans');
+      await txn.delete('staff_tasks');
+      await txn.delete('payments');
+      await txn.delete('invoice_items');
+      await txn.delete('invoices');
+      await txn.delete('compliance_filings');
+      await txn.delete('recurring_retainers');
+      await txn.delete('expenses');
+      await txn.delete('customers');
+      await txn.delete('catalog_items');
+      await txn.delete('firm_profiles');
+      await txn.delete('sync_queue');
+      await txn.execute('''
+        CREATE TABLE IF NOT EXISTS invoice_fy_sequence (
+          prefix TEXT PRIMARY KEY,
+          next_number INTEGER NOT NULL
+        )
+      ''');
+      await txn.delete('invoice_fy_sequence');
+      await txn.execute('''
+        CREATE TABLE IF NOT EXISTS invoice_sequence (
+          id INTEGER PRIMARY KEY,
+          next_number INTEGER NOT NULL
+        )
+      ''');
+      await txn.delete('invoice_sequence');
+      await txn.insert('invoice_sequence', {'id': 1, 'next_number': 1});
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    const keysToReset = <String>[
+      'business_name',
+      'owner_name',
+      'business_mobile',
+      'business_phone',
+      'business_whatsapp',
+      'business_email',
+      'business_address',
+      'business_gstin',
+      'business_pan',
+      'business_website',
+      'invoice_prefix',
+      'business_profile_dirty',
+      'bank_name',
+      'bank_account_holder',
+      'bank_account_number',
+      'account_number',
+      'bank_account',
+      'bank_ifsc',
+      'ifsc_code',
+      'bank_branch',
+      'branch',
+      'bank_upi',
+      'upi_id',
+      'bank_details_dirty',
+      'app_settings_dirty',
+      'branding_assets_dirty',
+      'active_firm_id',
+      'pdf_custom_logo_b64',
+      'pdf_custom_signature_b64',
+      'pdf_custom_seal_b64',
+    ];
+    for (final k in keysToReset) {
+      await prefs.remove(k);
+    }
+
+    // Re-seed default catalog and placeholder firm as clean synced templates
+    await _ensureExtendedBusinessColumns(db);
+    await _ensureCloudSyncSchema(db);
   }
 
   Future<void> deleteFirmProfile(int firmId) async {
@@ -7318,5 +10434,2270 @@ class DatabaseHelper {
       await prefs.setStringList('consultancy_services', serialized);
     }
     return syncedCount;
+  }
+
+  // ============================================================
+  // ROLE-BASED STAFF PERMISSIONS
+  // ============================================================
+
+  Future<Map<String, bool>> getActiveOperatorPermissions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final activeName =
+          (prefs.getString('active_staff_name') ?? '').trim();
+      final activeRole =
+          (prefs.getString('active_staff_role') ?? '').trim().toUpperCase();
+      if (activeName.isEmpty || activeRole == 'OWNER') {
+        return const {
+          'canDelete': true,
+          'canViewProfit': true,
+          'canEditSettings': true,
+        };
+      }
+      final db = await database;
+      final rows = await db.query(
+        'staff_members',
+        where: 'LOWER(TRIM(name)) = LOWER(?)',
+        whereArgs: [activeName],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        return const {
+          'canDelete': true,
+          'canViewProfit': true,
+          'canEditSettings': true,
+        };
+      }
+      final row = rows.first;
+      final role = (row['role'] ?? 'STAFF').toString().trim().toUpperCase();
+      if (role == 'OWNER') {
+        return const {
+          'canDelete': true,
+          'canViewProfit': true,
+          'canEditSettings': true,
+        };
+      }
+      return {
+        'canDelete': ((row['can_delete'] as num?)?.toInt() ?? 1) == 1,
+        'canViewProfit': ((row['can_view_profit'] as num?)?.toInt() ?? 1) == 1,
+        'canEditSettings':
+            ((row['can_edit_settings'] as num?)?.toInt() ?? 1) == 1,
+      };
+    } catch (_) {
+      return const {
+        'canDelete': true,
+        'canViewProfit': true,
+        'canEditSettings': true,
+      };
+    }
+  }
+
+  Future<bool> canActiveStaffDelete() async =>
+      (await getActiveOperatorPermissions())['canDelete'] ?? true;
+
+  Future<bool> canActiveStaffViewProfit() async =>
+      (await getActiveOperatorPermissions())['canViewProfit'] ?? true;
+
+  Future<bool> canActiveStaffEditSettings() async =>
+      (await getActiveOperatorPermissions())['canEditSettings'] ?? true;
+
+  // ============================================================
+  // CLIENT DOCUMENT & FILING VAULT
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getClientDocuments({
+    int? customerId,
+    String? fyLabel,
+    String? docCategory,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('cd.customer_id = ?');
+      args.add(customerId);
+    }
+    if (fyLabel != null &&
+        fyLabel.isNotEmpty &&
+        fyLabel != FinancialYear.allTime) {
+      whereParts.add('cd.fy_label = ?');
+      args.add(fyLabel);
+    }
+    if (docCategory != null &&
+        docCategory.isNotEmpty &&
+        docCategory != 'ALL') {
+      whereParts.add('UPPER(cd.doc_category) = UPPER(?)');
+      args.add(docCategory);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT cd.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile,
+             c.gstin AS customer_gstin,
+             c.pan AS customer_pan
+      FROM client_documents cd
+      LEFT JOIN customers c ON c.id = cd.customer_id
+      $whereSql
+      ORDER BY cd.updated_at DESC, cd.id DESC
+    ''', args);
+  }
+
+  Future<int> saveClientDocument(Map<String, dynamic> doc) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(doc);
+    final rawId = (data.remove('id') as num?)?.toInt();
+    data['uploaded_by'] ??= actor;
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update(
+        'client_documents',
+        data,
+        where: 'id = ?',
+        whereArgs: [rawId],
+      );
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'client_document',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated vault document "${data['title'] ?? rawId}"',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('client_documents', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'client_document',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Added ${data['doc_category'] ?? 'Document'}: "${data['title'] ?? 'File'}"',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteClientDocument(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('client_documents', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'client_document',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted client vault document #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // CHEQUE & PDC TRACKER
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getChequePdcEntries({
+    int? customerId,
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('cp.customer_id = ?');
+      args.add(customerId);
+    }
+    if (statusFilter != null &&
+        statusFilter.isNotEmpty &&
+        statusFilter != 'ALL') {
+      whereParts.add('UPPER(cp.status) = UPPER(?)');
+      args.add(statusFilter);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT cp.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile,
+             i.invoice_number
+      FROM cheque_pdc_entries cp
+      LEFT JOIN customers c ON c.id = cp.customer_id
+      LEFT JOIN invoices i ON i.id = cp.invoice_id
+      $whereSql
+      ORDER BY
+        CASE UPPER(cp.status)
+          WHEN 'PENDING' THEN 0
+          WHEN 'DEPOSITED' THEN 1
+          WHEN 'BOUNCED' THEN 2
+          ELSE 3
+        END ASC,
+        cp.deposit_date ASC,
+        cp.id DESC
+    ''', args);
+  }
+
+  Future<int> saveChequePdcEntry(Map<String, dynamic> entry) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(entry);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update(
+        'cheque_pdc_entries',
+        data,
+        where: 'id = ?',
+        whereArgs: [rawId],
+      );
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'cheque',
+        entityId: rawId,
+        staffName: actor,
+        summary:
+            'Updated Cheque #${data['cheque_number'] ?? rawId} (${data['status'] ?? ''})',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('cheque_pdc_entries', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'cheque',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Added Cheque #${data['cheque_number'] ?? ''} for Rs ${data['amount'] ?? 0}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> markChequeClearedAndRecordPayment({
+    required int chequeId,
+    DateTime? clearDate,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'cheque_pdc_entries',
+      where: 'id = ?',
+      whereArgs: [chequeId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 0;
+    final cheque = rows.first;
+    final existingPid = (cheque['payment_id'] as num?)?.toInt() ?? 0;
+    if (existingPid > 0 &&
+        (cheque['status'] ?? '').toString().toUpperCase() == 'CLEARED') {
+      return existingPid;
+    }
+
+    final amount = (cheque['amount'] as num?)?.toDouble() ?? 0.0;
+    final customerId = (cheque['customer_id'] as num?)?.toInt() ?? 0;
+    final invoiceId = (cheque['invoice_id'] as num?)?.toInt();
+    final chequeNo = (cheque['cheque_number'] ?? '').toString();
+    final bankName = (cheque['bank_name'] ?? '').toString();
+    final payDate = clearDate ?? DateTime.now();
+    final note =
+        'Cheque #$chequeNo${bankName.isNotEmpty ? ' ($bankName)' : ''} cleared';
+
+    int paymentId = 0;
+    if (invoiceId != null && invoiceId > 0) {
+      paymentId = await recordInvoicePayment(
+        invoiceId: invoiceId,
+        amount: amount,
+        paymentMode: 'Cheque',
+        notes: note,
+        paymentDate: payDate,
+      );
+    } else if (customerId > 0 && amount > 0) {
+      final nowIso = _nowUtcIso();
+      paymentId = await db.insert('payments', {
+        'customer_id': customerId,
+        'invoice_id': null,
+        'amount': _round2(amount),
+        'tds_amount': 0.0,
+        'payment_date': payDate.toIso8601String(),
+        'payment_mode': 'Cheque',
+        'notes': note,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+        'sync_status': 'pending',
+      });
+      final actor = await getActiveStaffName();
+      await logAuditAction(
+        action: 'PAYMENT',
+        entityType: 'payment',
+        entityId: paymentId,
+        staffName: actor,
+        summary: 'Recorded cleared Cheque #$chequeNo (Rs ${_round2(amount)})',
+      );
+    }
+
+    await db.update(
+      'cheque_pdc_entries',
+      {
+        'status': 'CLEARED',
+        'payment_id': paymentId > 0 ? paymentId : null,
+      },
+      where: 'id = ?',
+      whereArgs: [chequeId],
+    );
+    return paymentId;
+  }
+
+  Future<int> deleteChequePdcEntry(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('cheque_pdc_entries', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'cheque',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted Cheque / PDC entry #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // ADVANCE TAX CHALLANS & INSTALLMENT ESTIMATOR
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getAdvanceTaxChallans({
+    int? customerId,
+    String? fyLabel,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('atx.customer_id = ?');
+      args.add(customerId);
+    }
+    if (fyLabel != null &&
+        fyLabel.isNotEmpty &&
+        fyLabel != FinancialYear.allTime) {
+      whereParts.add('atx.fy_label = ?');
+      args.add(fyLabel);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT atx.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.pan AS customer_pan,
+             c.mobile AS customer_mobile
+      FROM advance_tax_challans atx
+      LEFT JOIN customers c ON c.id = atx.customer_id
+      $whereSql
+      ORDER BY atx.fy_label DESC, atx.quarter ASC, atx.id DESC
+    ''', args);
+  }
+
+  Future<int> saveAdvanceTaxChallan(Map<String, dynamic> challan) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(challan);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update(
+        'advance_tax_challans',
+        data,
+        where: 'id = ?',
+        whereArgs: [rawId],
+      );
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'advance_tax',
+        entityId: rawId,
+        staffName: actor,
+        summary:
+            'Updated Advance Tax ${data['quarter'] ?? ''} (${data['status'] ?? ''})',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('advance_tax_challans', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'advance_tax',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Added Advance Tax ${data['quarter'] ?? ''} Rs ${data['challan_amount'] ?? 0}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteAdvanceTaxChallan(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count = await db.delete(
+      'advance_tax_challans',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'advance_tax',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted Advance Tax challan #$id',
+      );
+    }
+    return count;
+  }
+
+  /// Calculates standard Indian Advance Tax quarterly cumulative targets:
+  /// Jun 15 (15%), Sep 15 (45%), Dec 15 (75%), Mar 15 (100%).
+  static List<Map<String, dynamic>> buildAdvanceTaxSchedule(
+    double annualTaxLiability, {
+    double alreadyPaidCumulative = 0.0,
+  }) {
+    final safeTotal = annualTaxLiability < 0 ? 0.0 : annualTaxLiability;
+    const specs = [
+      (key: 'Q1_JUN15', label: '15 June (Q1)', cumPct: 0.15, incPct: 0.15),
+      (key: 'Q2_SEP15', label: '15 September (Q2)', cumPct: 0.45, incPct: 0.30),
+      (key: 'Q3_DEC15', label: '15 December (Q3)', cumPct: 0.75, incPct: 0.30),
+      (key: 'Q4_MAR15', label: '15 March (Q4)', cumPct: 1.00, incPct: 0.25),
+    ];
+    return specs.map((s) {
+      final cumTarget = _round2(safeTotal * s.cumPct);
+      final netRemaining =
+          _round2((cumTarget - alreadyPaidCumulative).clamp(0.0, double.infinity));
+      return {
+        'quarter': s.key,
+        'due_label': s.label,
+        'cumulative_percent': (s.cumPct * 100).round(),
+        'installment_amount': _round2(safeTotal * s.incPct),
+        'cumulative_target': cumTarget,
+        'balance_payable': netRemaining,
+      };
+    }).toList();
+  }
+
+  // ============================================================
+  // STAFF TASK WORKFLOW BOARD
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getStaffTasks({
+    String? statusFilter,
+    String? assignedTo,
+    int? customerId,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (statusFilter != null &&
+        statusFilter.isNotEmpty &&
+        statusFilter != 'ALL') {
+      whereParts.add('UPPER(st.status) = UPPER(?)');
+      args.add(statusFilter);
+    }
+    if (assignedTo != null &&
+        assignedTo.isNotEmpty &&
+        assignedTo != 'ALL') {
+      whereParts.add('LOWER(TRIM(st.assigned_to)) = LOWER(?)');
+      args.add(assignedTo.trim());
+    }
+    if (customerId != null && customerId > 0) {
+      whereParts.add('st.customer_id = ?');
+      args.add(customerId);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT st.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Office / General') AS customer_name,
+             c.mobile AS customer_mobile
+      FROM staff_tasks st
+      LEFT JOIN customers c ON c.id = st.customer_id
+      $whereSql
+      ORDER BY
+        CASE UPPER(st.status)
+          WHEN 'PENDING' THEN 0
+          WHEN 'WORKING' THEN 1
+          WHEN 'REVIEW' THEN 2
+          ELSE 3
+        END ASC,
+        st.due_date ASC,
+        st.id DESC
+    ''', args);
+  }
+
+  Future<int> saveStaffTask(Map<String, dynamic> task) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(task);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update(
+        'staff_tasks',
+        data,
+        where: 'id = ?',
+        whereArgs: [rawId],
+      );
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'staff_task',
+        entityId: rawId,
+        staffName: actor,
+        summary:
+            'Task "${data['title'] ?? rawId}" -> ${data['status'] ?? 'UPDATED'} (${data['assigned_to'] ?? ''})',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('staff_tasks', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'staff_task',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Assigned "${data['title'] ?? 'Task'}" to ${data['assigned_to'] ?? 'Staff'}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteStaffTask(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('staff_tasks', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'staff_task',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted staff task #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // BANK STATEMENT IMPORT & RECONCILIATION
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getBankTransactions({
+    String? matchStatus,
+  }) async {
+    final db = await database;
+    final hasFilter =
+        matchStatus != null && matchStatus.isNotEmpty && matchStatus != 'ALL';
+    return await db.query(
+      'bank_transactions',
+      where: hasFilter ? 'UPPER(match_status) = UPPER(?)' : null,
+      whereArgs: hasFilter ? [matchStatus] : null,
+      orderBy: 'id ASC',
+    );
+  }
+
+  Future<int> insertBankTransactionsBatch(
+    List<Map<String, dynamic>> txns,
+  ) async {
+    if (txns.isEmpty) return 0;
+    final db = await database;
+    final nowIso = _nowUtcIso();
+    int count = 0;
+    await db.transaction((txn) async {
+      for (final row in txns) {
+        final item = Map<String, dynamic>.from(row);
+        item['created_at'] ??= nowIso;
+        await txn.insert('bank_transactions', item);
+        count++;
+      }
+    });
+    return count;
+  }
+
+  Future<int> updateBankTransactionMatch({
+    required int id,
+    required String matchStatus,
+    String? matchedEntityType,
+    int? matchedEntityId,
+    String? matchedLabel,
+  }) async {
+    final db = await database;
+    return await db.update(
+      'bank_transactions',
+      {
+        'match_status': matchStatus,
+        'matched_entity_type': matchedEntityType,
+        'matched_entity_id': matchedEntityId,
+        'matched_label': matchedLabel,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<int> clearBankTransactions() async {
+    final db = await database;
+    return await db.delete('bank_transactions');
+  }
+
+  // ============================================================
+  // CLIENT GOVT PORTAL CREDENTIALS LOCKER (OBFUSCATED STORAGE)
+  // ============================================================
+
+  static const String _secretPrefix = 'enc1:';
+  static const List<int> _secretKeyBytes = [
+    80, 83, 84, 67, 50, 48, 50, 54, 86, 65, 85, 76, 84,
+  ];
+
+  static String protectSecret(String plain) {
+    if (plain.isEmpty) return '';
+    if (plain.startsWith(_secretPrefix)) return plain;
+    final src = utf8.encode(plain);
+    final out = Uint8List(src.length);
+    for (int i = 0; i < src.length; i++) {
+      out[i] = src[i] ^ _secretKeyBytes[i % _secretKeyBytes.length];
+    }
+    return '$_secretPrefix${base64Encode(out)}';
+  }
+
+  static String revealSecret(String stored) {
+    if (stored.isEmpty) return '';
+    if (!stored.startsWith(_secretPrefix)) return stored;
+    try {
+      final raw = base64Decode(stored.substring(_secretPrefix.length));
+      final out = Uint8List(raw.length);
+      for (int i = 0; i < raw.length; i++) {
+        out[i] = raw[i] ^ _secretKeyBytes[i % _secretKeyBytes.length];
+      }
+      return utf8.decode(out);
+    } catch (_) {
+      return stored;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getClientCredentials({
+    int? customerId,
+    String? portalName,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('cc.customer_id = ?');
+      args.add(customerId);
+    }
+    if (portalName != null && portalName.isNotEmpty && portalName != 'ALL') {
+      whereParts.add('UPPER(cc.portal_name) = UPPER(?)');
+      args.add(portalName);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT cc.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.pan AS customer_pan,
+             c.gstin AS customer_gstin
+      FROM client_credentials cc
+      LEFT JOIN customers c ON c.id = cc.customer_id
+      $whereSql
+      ORDER BY customer_name ASC, cc.portal_name ASC
+    ''', args);
+  }
+
+  Future<int> saveClientCredential(Map<String, dynamic> cred) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(cred);
+    final rawId = (data.remove('id') as num?)?.toInt();
+    if (data.containsKey('password_secret')) {
+      data['password_secret'] =
+          protectSecret((data['password_secret'] ?? '').toString());
+    }
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('client_credentials', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'credential',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated ${data['portal_name'] ?? 'Portal'} credentials',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('client_credentials', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'credential',
+        entityId: id,
+        staffName: actor,
+        summary: 'Saved ${data['portal_name'] ?? 'Portal'} login (${data['login_id'] ?? ''})',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteClientCredential(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('client_credentials', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'credential',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted portal credential #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // TAX NOTICE & SCRUTINY TRACKER
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getTaxNotices({
+    int? customerId,
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('tn.customer_id = ?');
+      args.add(customerId);
+    }
+    if (statusFilter != null &&
+        statusFilter.isNotEmpty &&
+        statusFilter != 'ALL') {
+      whereParts.add('UPPER(tn.status) = UPPER(?)');
+      args.add(statusFilter);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT tn.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile,
+             c.pan AS customer_pan,
+             c.gstin AS customer_gstin
+      FROM tax_notices tn
+      LEFT JOIN customers c ON c.id = tn.customer_id
+      $whereSql
+      ORDER BY
+        CASE UPPER(tn.status)
+          WHEN 'RECEIVED' THEN 0
+          WHEN 'DRAFTING' THEN 1
+          WHEN 'REPLIED' THEN 2
+          ELSE 3
+        END ASC,
+        tn.due_date ASC,
+        tn.id DESC
+    ''', args);
+  }
+
+  Future<int> saveTaxNotice(Map<String, dynamic> notice) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(notice);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('tax_notices', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'tax_notice',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated ${data['authority'] ?? 'Tax'} Notice (${data['status'] ?? ''})',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('tax_notices', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'tax_notice',
+        entityId: id,
+        staffName: actor,
+        summary: 'Logged ${data['authority'] ?? 'Tax'} notice ${data['section_code'] ?? ''}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteTaxNotice(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('tax_notices', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'tax_notice',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted tax notice #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // PURCHASE BILLS, DEBIT NOTES & RCM
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getPurchaseBills({
+    String? fyLabel,
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT pb.*,
+             COALESCE(NULLIF(pb.vendor_name, ''), NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Vendor') AS display_vendor
+      FROM purchase_bills pb
+      LEFT JOIN customers c ON c.id = pb.customer_id
+      ORDER BY pb.bill_date DESC, pb.id DESC
+    ''');
+    return rows.where((r) {
+      if (fyLabel != null &&
+          fyLabel.isNotEmpty &&
+          fyLabel != FinancialYear.allTime &&
+          !FinancialYear.matches(r['bill_date'], fyLabel)) {
+        return false;
+      }
+      if (statusFilter != null &&
+          statusFilter.isNotEmpty &&
+          statusFilter != 'ALL' &&
+          (r['payment_status'] ?? 'PENDING').toString().toUpperCase() !=
+              statusFilter.toUpperCase()) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<int> savePurchaseBill(Map<String, dynamic> bill) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(bill);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('purchase_bills', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'purchase_bill',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated ${data['doc_type'] ?? 'Purchase'} #${data['bill_number'] ?? rawId}',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('purchase_bills', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'purchase_bill',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Added ${data['doc_type'] ?? 'Purchase'} #${data['bill_number'] ?? ''} Rs ${data['total'] ?? 0}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deletePurchaseBill(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('purchase_bills', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'purchase_bill',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted purchase bill #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // FIXED ASSETS & INCOME TAX DEPRECIATION SCHEDULE
+  // ============================================================
+
+  static Map<String, double> computeAssetDepreciation(
+    Map<String, dynamic> asset,
+  ) {
+    final opening = ((asset['opening_wdv'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, double.infinity);
+    final addMore = ((asset['additions_more_180'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, double.infinity);
+    final addLess = ((asset['additions_less_180'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, double.infinity);
+    final deletions = ((asset['deletions'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, double.infinity);
+    final ratePct = ((asset['rate_percent'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, 100.0);
+
+    final grossBeforeDel = opening + addMore + addLess;
+    final netBlock = _round2((grossBeforeDel - deletions).clamp(0.0, double.infinity));
+
+    // Income Tax Act Sec 32 block WDV reduction order:
+    // Deletions reduce full-rate pool first; overflow reduces half-rate additions.
+    double fullPool = opening + addMore;
+    double halfPool = addLess;
+    double remDel = deletions;
+    if (remDel <= fullPool) {
+      fullPool -= remDel;
+      remDel = 0;
+    } else {
+      remDel -= fullPool;
+      fullPool = 0;
+      halfPool = (halfPool - remDel).clamp(0.0, double.infinity);
+    }
+
+    final depFull = _round2(fullPool * (ratePct / 100.0));
+    final depHalf = _round2(halfPool * (ratePct / 100.0) * 0.5);
+    final totalDep = _round2((depFull + depHalf).clamp(0.0, netBlock));
+    final closingWdv = _round2((netBlock - totalDep).clamp(0.0, double.infinity));
+
+    return {
+      'openingWdv': _round2(opening),
+      'totalAdditions': _round2(addMore + addLess),
+      'deletions': _round2(deletions),
+      'netBlock': netBlock,
+      'depreciation': totalDep,
+      'closingWdv': closingWdv,
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> getFixedAssets({
+    int? customerId,
+    String? fyLabel,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('fa.customer_id = ?');
+      args.add(customerId);
+    }
+    if (fyLabel != null &&
+        fyLabel.isNotEmpty &&
+        fyLabel != FinancialYear.allTime) {
+      whereParts.add('fa.fy_label = ?');
+      args.add(fyLabel);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT fa.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Office / Own Asset') AS customer_name
+      FROM fixed_assets fa
+      LEFT JOIN customers c ON c.id = fa.customer_id
+      $whereSql
+      ORDER BY fa.asset_block ASC, fa.asset_name ASC, fa.id DESC
+    ''', args);
+  }
+
+  Future<int> saveFixedAsset(Map<String, dynamic> asset) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(asset);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('fixed_assets', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'fixed_asset',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated fixed asset "${data['asset_name'] ?? rawId}"',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('fixed_assets', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'fixed_asset',
+        entityId: id,
+        staffName: actor,
+        summary: 'Added fixed asset "${data['asset_name'] ?? ''}"',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteFixedAsset(int id) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final count =
+        await db.delete('fixed_assets', where: 'id = ?', whereArgs: [id]);
+    if (count > 0) {
+      await logAuditAction(
+        action: 'DELETE',
+        entityType: 'fixed_asset',
+        entityId: id,
+        staffName: actor,
+        summary: 'Deleted fixed asset #$id',
+      );
+    }
+    return count;
+  }
+
+  // ============================================================
+  // CONTRA TRANSFERS (CASH <-> BANK)
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getContraTransfers({
+    String? fyLabel,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'contra_transfers',
+      orderBy: 'transfer_date DESC, id DESC',
+    );
+    return rows.where((r) {
+      if (fyLabel != null &&
+          fyLabel.isNotEmpty &&
+          fyLabel != FinancialYear.allTime &&
+          !FinancialYear.matches(r['transfer_date'], fyLabel)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<int> saveContraTransfer(Map<String, dynamic> ct) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(ct);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('contra_transfers', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'contra',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated Contra ${data['from_account']} -> ${data['to_account']}',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('contra_transfers', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'contra',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Contra Transfer ${data['from_account']} -> ${data['to_account']} Rs ${data['amount']}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteContraTransfer(int id) async {
+    final db = await database;
+    return await db.delete('contra_transfers', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ============================================================
+  // STAFF TIME-TRACKER & 1-TAP BILLABLE INVOICING
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getTimeLogs({
+    int? customerId,
+    bool? isBilled,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('tl.customer_id = ?');
+      args.add(customerId);
+    }
+    if (isBilled != null) {
+      whereParts.add('COALESCE(tl.is_billed, 0) = ?');
+      args.add(isBilled ? 1 : 0);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT tl.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile,
+             i.invoice_number
+      FROM time_logs tl
+      LEFT JOIN customers c ON c.id = tl.customer_id
+      LEFT JOIN invoices i ON i.id = tl.invoice_id
+      $whereSql
+      ORDER BY tl.work_date DESC, tl.id DESC
+    ''', args);
+  }
+
+  Future<int> saveTimeLog(Map<String, dynamic> log) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(log);
+    final rawId = (data.remove('id') as num?)?.toInt();
+    data['staff_name'] ??= actor;
+
+    final mins = (data['duration_minutes'] as num?)?.toInt() ?? 0;
+    final rate = (data['hourly_rate'] as num?)?.toDouble() ?? 0.0;
+    final explicitBill = (data['billable_amount'] as num?)?.toDouble();
+    if (explicitBill == null || explicitBill <= 0) {
+      data['billable_amount'] = _round2((mins / 60.0) * rate);
+    }
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('time_logs', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('time_logs', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'time_log',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Logged ${mins}m "${data['task_title'] ?? ''}" (Rs ${data['billable_amount'] ?? 0})',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteTimeLog(int id) async {
+    final db = await database;
+    return await db.delete('time_logs', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> convertUnbilledTimeLogsToInvoice({
+    required int customerId,
+    required List<int> timeLogIds,
+    double gstPercent = 18.0,
+  }) async {
+    if (timeLogIds.isEmpty) {
+      throw ArgumentError('Select at least one unbilled time log.');
+    }
+    final db = await database;
+    final placeholders = List.filled(timeLogIds.length, '?').join(', ');
+    final logs = await db.query(
+      'time_logs',
+      where:
+          'customer_id = ? AND COALESCE(is_billed, 0) = 0 AND id IN ($placeholders)',
+      whereArgs: [customerId, ...timeLogIds],
+    );
+    if (logs.isEmpty) {
+      throw StateError('No unbilled time logs found for the selected client.');
+    }
+
+    String gstType = 'LOCAL';
+    try {
+      final cust = await getCustomerById(customerId);
+      final custGstin = (cust?['gstin'] ?? '').toString().trim().toUpperCase();
+      if (custGstin.length >= 2 && RegExp(r'^\d{2}$').hasMatch(custGstin.substring(0, 2))) {
+        final prefs = await SharedPreferences.getInstance();
+        final bizGstin = (prefs.getString('business_gstin') ?? '').trim().toUpperCase();
+        if (bizGstin.length >= 2 && RegExp(r'^\d{2}$').hasMatch(bizGstin.substring(0, 2))) {
+          gstType = custGstin.substring(0, 2) == bizGstin.substring(0, 2)
+              ? 'LOCAL'
+              : 'INTERSTATE';
+        }
+      }
+    } catch (_) {}
+    if (gstPercent <= 0) gstType = 'WITHOUT_GST';
+
+    final isNoGst = gstPercent <= 0;
+    final isInter = gstType == 'INTERSTATE';
+    double subtotal = 0, cgst = 0, sgst = 0, igst = 0;
+    final items = <Map<String, dynamic>>[];
+
+    for (final tl in logs) {
+      final mins = (tl['duration_minutes'] as num?)?.toInt() ?? 0;
+      final hrs = mins / 60.0;
+      final amt = _round2((tl['billable_amount'] as num?)?.toDouble() ?? 0.0);
+      final gstAmt = isNoGst ? 0.0 : _round2(amt * (gstPercent / 100.0));
+      final c = (!isNoGst && !isInter) ? _round2(gstAmt / 2.0) : 0.0;
+      final s = (!isNoGst && !isInter) ? _round2(gstAmt - c) : 0.0;
+      final ig = (!isNoGst && isInter) ? gstAmt : 0.0;
+      subtotal = _round2(subtotal + amt);
+      cgst = _round2(cgst + c);
+      sgst = _round2(sgst + s);
+      igst = _round2(igst + ig);
+
+      items.add({
+        'service': '${tl['task_title']} (${hrs.toStringAsFixed(2)} hrs)',
+        'description':
+            'Time Log (${tl['work_date']}) • ${tl['staff_name'] ?? ''}',
+        'sac_code': '998233',
+        'quantity': 1.0,
+        'rate': amt,
+        'gst_percent': isNoGst ? 0.0 : gstPercent,
+        'gst_type': gstType,
+        'subtotal': amt,
+        'cgst': c,
+        'sgst': s,
+        'igst': ig,
+        'gst_amount': gstAmt,
+        'total': _round2(amt + gstAmt),
+      });
+    }
+
+    final totalGst = _round2(cgst + sgst + igst);
+    final grandTotal = _round2(subtotal + totalGst);
+    final invNo = await getNextInvoiceNumber();
+    final today = DateTime.now();
+
+    final invId = await insertInvoiceWithItems(
+      invoice: {
+        'invoice_number': invNo,
+        'invoice_date': today.toIso8601String().split('T').first,
+        'due_date':
+            today.add(const Duration(days: 15)).toIso8601String().split('T').first,
+        'customer_id': customerId,
+        'service': items.length == 1
+            ? items.first['service']
+            : 'Professional Consultancy (${items.length} Time Entries)',
+        'quantity': 1.0,
+        'rate': subtotal,
+        'gst_percent': isNoGst ? 0.0 : gstPercent,
+        'gst_type': gstType,
+        'subtotal': subtotal,
+        'cgst': cgst,
+        'sgst': sgst,
+        'igst': igst,
+        'gst_amount': totalGst,
+        'total': grandTotal,
+        'payment_status': 'PENDING',
+        'paid_amount': 0.0,
+        'doc_type': 'INVOICE',
+      },
+      items: items,
+    );
+
+    if (invId > 0) {
+      await db.update(
+        'time_logs',
+        {'is_billed': 1, 'invoice_id': invId},
+        where: 'id IN ($placeholders)',
+        whereArgs: timeLogIds,
+      );
+    }
+    return invId;
+  }
+
+  // ============================================================
+  // QUARTERLY TDS RETURN WORKBENCH (24Q / 26Q / 27Q)
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getTdsReturns({
+    int? customerId,
+    String? fyLabel,
+    String? formType,
+    String? quarter,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('tr.customer_id = ?');
+      args.add(customerId);
+    }
+    if (fyLabel != null &&
+        fyLabel.isNotEmpty &&
+        fyLabel != FinancialYear.allTime) {
+      whereParts.add('tr.fy_label = ?');
+      args.add(fyLabel);
+    }
+    if (formType != null && formType.isNotEmpty && formType != 'ALL') {
+      whereParts.add('UPPER(tr.form_type) = UPPER(?)');
+      args.add(formType);
+    }
+    if (quarter != null && quarter.isNotEmpty && quarter != 'ALL') {
+      whereParts.add('UPPER(tr.quarter) = UPPER(?)');
+      args.add(quarter);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT tr.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.pan AS customer_pan
+      FROM tds_returns tr
+      LEFT JOIN customers c ON c.id = tr.customer_id
+      $whereSql
+      ORDER BY tr.fy_label DESC, tr.quarter ASC, tr.id DESC
+    ''', args);
+  }
+
+  Future<int> saveTdsReturn(Map<String, dynamic> entry) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(entry);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('tds_returns', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('tds_returns', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'tds_return',
+        entityId: id,
+        staffName: actor,
+        summary:
+            'Added ${data['form_type'] ?? '26Q'} ${data['quarter'] ?? 'Q1'} TDS entry Rs ${data['tds_deducted'] ?? 0}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteTdsReturn(int id) async {
+    final db = await database;
+    return await db.delete('tds_returns', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ============================================================
+  // AUDIT / ITR / GST ONBOARDING DOCUMENT CHECKLISTS
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getAuditChecklists({
+    int? customerId,
+    String? fyLabel,
+    String? engagementType,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('ac.customer_id = ?');
+      args.add(customerId);
+    }
+    if (fyLabel != null &&
+        fyLabel.isNotEmpty &&
+        fyLabel != FinancialYear.allTime) {
+      whereParts.add('ac.fy_label = ?');
+      args.add(fyLabel);
+    }
+    if (engagementType != null &&
+        engagementType.isNotEmpty &&
+        engagementType != 'ALL') {
+      whereParts.add('UPPER(ac.engagement_type) = UPPER(?)');
+      args.add(engagementType);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT ac.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile
+      FROM audit_checklists ac
+      LEFT JOIN customers c ON c.id = ac.customer_id
+      $whereSql
+      ORDER BY ac.id ASC
+    ''', args);
+  }
+
+  Future<int> saveAuditChecklistItem(Map<String, dynamic> item) async {
+    final db = await database;
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(item);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('audit_checklists', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    return await db.insert('audit_checklists', data);
+  }
+
+  Future<int> deleteAuditChecklistItem(int id) async {
+    final db = await database;
+    return await db.delete('audit_checklists', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ============================================================
+  // GSTR-9 ANNUAL SUMMARY (APRIL TO MARCH 12-MONTH MATRIX)
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getGstr9AnnualSummary(
+    String fyLabel,
+  ) async {
+    final targetFy =
+        (fyLabel == FinancialYear.allTime) ? FinancialYear.current : fyLabel;
+    final range = FinancialYear.getRange(targetFy);
+    final int startYear = range?.start.year ?? DateTime.now().year;
+
+    final invoices = await getInvoices();
+    final expenses = await getExpenses(fyLabel: targetFy);
+    final purchases = await getPurchaseBills(fyLabel: targetFy);
+
+    const mShort = [
+      'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep',
+      'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar',
+    ];
+    final months = List<Map<String, dynamic>>.generate(12, (idx) {
+      final calMonth = ((3 + idx) % 12) + 1;
+      final calYear = calMonth >= 4 ? startYear : startYear + 1;
+      return {
+        'label': '${mShort[idx]} $calYear',
+        'year': calYear,
+        'month': calMonth,
+        'outTaxable': 0.0,
+        'outTax': 0.0,
+        'creditNotes': 0.0,
+        'itcClaimed': 0.0,
+        'rcmLiability': 0.0,
+      };
+    });
+
+    int indexForDate(dynamic rawDate) {
+      final dt = FinancialYear.parseDate(rawDate);
+      if (dt == null) return -1;
+      for (int i = 0; i < 12; i++) {
+        if (months[i]['year'] == dt.year && months[i]['month'] == dt.month) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    for (final inv in invoices) {
+      final idx = indexForDate(inv['invoice_date']);
+      if (idx < 0) continue;
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+      final sub = (((inv['subtotal'] as num?)?.toDouble() ?? 0.0) -
+              ((inv['discount_amount'] as num?)?.toDouble() ?? 0.0))
+          .clamp(0.0, double.infinity);
+      final tax = (inv['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      final tot = (inv['total'] as num?)?.toDouble() ?? 0.0;
+      if (dt == 'CREDIT_NOTE') {
+        months[idx]['creditNotes'] =
+            _round2((months[idx]['creditNotes'] as double) + tot);
+        months[idx]['outTaxable'] =
+            _round2(((months[idx]['outTaxable'] as double) - sub).clamp(0.0, double.infinity));
+        months[idx]['outTax'] =
+            _round2(((months[idx]['outTax'] as double) - tax).clamp(0.0, double.infinity));
+      } else if (dt.isEmpty || dt == 'INVOICE') {
+        months[idx]['outTaxable'] = _round2((months[idx]['outTaxable'] as double) + sub);
+        months[idx]['outTax'] = _round2((months[idx]['outTax'] as double) + tax);
+      }
+    }
+
+    for (final e in expenses) {
+      final idx = indexForDate(e['expense_date']);
+      if (idx < 0) continue;
+      final gst = (e['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      if (gst > 0) {
+        months[idx]['itcClaimed'] = _round2((months[idx]['itcClaimed'] as double) + gst);
+      }
+    }
+
+    for (final pb in purchases) {
+      final idx = indexForDate(pb['bill_date']);
+      if (idx < 0) continue;
+      final dt = (pb['doc_type'] ?? 'PURCHASE').toString().toUpperCase();
+      final sign = dt == 'DEBIT_NOTE' ? -1.0 : 1.0;
+      final gst = (pb['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      final isRcm = ((pb['is_rcm'] as num?)?.toInt() ?? 0) == 1;
+      final itcOk = ((pb['itc_eligible'] as num?)?.toInt() ?? 1) == 1;
+      if (itcOk && gst > 0) {
+        months[idx]['itcClaimed'] = _round2(
+          ((months[idx]['itcClaimed'] as double) + sign * gst).clamp(0.0, double.infinity),
+        );
+      }
+      if (isRcm && gst > 0) {
+        months[idx]['rcmLiability'] = _round2(
+          ((months[idx]['rcmLiability'] as double) + sign * gst).clamp(0.0, double.infinity),
+        );
+      }
+    }
+
+    return months;
+  }
+
+  // ============================================================
+  // DAILY OFFICE PRACTICE DIGEST SNAPSHOT
+  // ============================================================
+
+  Future<Map<String, dynamic>> getPracticeDigestSnapshot() async {
+    final todayStr = DateTime.now().toIso8601String().split('T').first;
+    final todaySales = await getTodaySales();
+    final todayCollected = await getTodayCollected();
+    final allExpenses = await getExpenses();
+    double todayExpenses = 0.0;
+    for (final e in allExpenses) {
+      final dt = FinancialYear.parseDate(e['expense_date']);
+      if (dt != null && dt.toIso8601String().split('T').first == todayStr) {
+        todayExpenses += (e['amount'] as num?)?.toDouble() ?? 0.0;
+      }
+    }
+    final overdue = await getOverdueInvoices(limit: 200);
+    final tasks = await getStaffTasks();
+    final openTasks = tasks.where((t) => t['status'] != 'FILED').length;
+    final notices = await getTaxNotices();
+    final openNotices = notices
+        .where((n) => n['status'] != 'CLOSED' && n['status'] != 'REPLIED')
+        .length;
+    final expiringDsc = await getExpiringDscCustomers(daysThreshold: 30);
+    final unbilledTime = await getTimeLogs(isBilled: false);
+    final unbilledMins = unbilledTime.fold<int>(
+      0,
+      (s, t) => s + ((t['duration_minutes'] as num?)?.toInt() ?? 0),
+    );
+    final pendingMsme = (await getPurchaseBills(statusFilter: 'PENDING'))
+        .where((pb) {
+          if (((pb['is_msme'] as num?)?.toInt() ?? 0) != 1) return false;
+          final bdt = FinancialYear.parseDate(pb['bill_date']);
+          if (bdt == null) return false;
+          return DateTime.now().difference(bdt).inDays >= 35;
+        })
+        .length;
+    final expLicenses = await getExpiringClientLicenses(daysThreshold: 60);
+    final openJobs = (await getServiceJobs())
+        .where((j) =>
+            j['status'] != 'APPROVED' && j['status'] != 'CANCELLED')
+        .length;
+    final openLeads = (await getClientEnquiries())
+        .where((e) => e['status'] != 'WON' && e['status'] != 'LOST')
+        .length;
+    final docsInOffice =
+        (await getPhysicalDocuments(statusFilter: 'IN_OFFICE')).length;
+
+    return {
+      'date': todayStr,
+      'todaySales': _round2(todaySales),
+      'todayCollected': _round2(todayCollected),
+      'todayExpenses': _round2(todayExpenses),
+      'overdueCount': overdue.length,
+      'openTasksCount': openTasks,
+      'openNoticesCount': openNotices,
+      'expiringDscCount': expiringDsc.length,
+      'unbilledMinutes': unbilledMins,
+      'msme43bAlertCount': pendingMsme,
+      'expiringLicensesCount': expLicenses.length,
+      'openServiceJobsCount': openJobs,
+      'pendingEnquiriesCount': openLeads,
+      'docsInOfficeCount': docsInOffice,
+    };
+  }
+
+  // ============================================================
+  // WALK-IN SERVICE & REGISTRATION JOB TRACKER
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getServiceJobs({
+    int? customerId,
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('sj.customer_id = ?');
+      args.add(customerId);
+    }
+    if (statusFilter != null &&
+        statusFilter.isNotEmpty &&
+        statusFilter != 'ALL') {
+      whereParts.add('UPPER(sj.status) = UPPER(?)');
+      args.add(statusFilter);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT sj.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), sj.client_name, 'Client') AS display_client,
+             COALESCE(NULLIF(c.mobile, ''), sj.client_mobile, '') AS display_mobile
+      FROM service_jobs sj
+      LEFT JOIN customers c ON c.id = sj.customer_id
+      $whereSql
+      ORDER BY CASE sj.status
+        WHEN 'CLARIFICATION' THEN 0
+        WHEN 'DOCS_PENDING' THEN 1
+        WHEN 'APPLIED' THEN 2
+        WHEN 'ARN_GENERATED' THEN 3
+        ELSE 4
+      END ASC, sj.id DESC
+    ''', args);
+  }
+
+  Future<int> saveServiceJob(Map<String, dynamic> job) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(job);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('service_jobs', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'service_job',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated job "${data['job_title'] ?? ''}" -> ${data['status'] ?? ''}',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    data['assigned_staff'] ??= actor;
+    final id = await db.insert('service_jobs', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'service_job',
+        entityId: id,
+        staffName: actor,
+        summary: 'Created Service Job "${data['job_title'] ?? ''}"',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteServiceJob(int id) async {
+    final db = await database;
+    return await db.delete('service_jobs', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> convertServiceJobToInvoice({
+    required int jobId,
+    double gstPercent = 18.0,
+  }) async {
+    final db = await database;
+    final jobs = await db.query(
+      'service_jobs',
+      where: 'id = ?',
+      whereArgs: [jobId],
+      limit: 1,
+    );
+    if (jobs.isEmpty) {
+      throw StateError('Service job #$jobId not found.');
+    }
+    final job = jobs.first;
+    int custId = (job['customer_id'] as num?)?.toInt() ?? 0;
+    if (custId <= 0) {
+      final cname = (job['client_name'] ?? '').toString().trim();
+      final cmob = (job['client_mobile'] ?? '').toString().trim();
+      custId = await insertCustomer({
+        'name': cname.isEmpty ? 'Walk-in Client' : cname,
+        'mobile': cmob.isEmpty ? '9999999999' : cmob,
+      });
+    }
+
+    final fee = _round2((job['fee_quoted'] as num?)?.toDouble() ?? 0.0);
+    final govtFee = _round2((job['govt_fee'] as num?)?.toDouble() ?? 0.0);
+    String gstType = gstPercent <= 0 ? 'WITHOUT_GST' : 'LOCAL';
+    try {
+      final cust = await getCustomerById(custId);
+      final custGstin = (cust?['gstin'] ?? '').toString().trim().toUpperCase();
+      if (custGstin.length >= 2 && RegExp(r'^\d{2}$').hasMatch(custGstin.substring(0, 2))) {
+        final prefs = await SharedPreferences.getInstance();
+        final bizGstin = (prefs.getString('business_gstin') ?? '').trim().toUpperCase();
+        if (bizGstin.length >= 2 && RegExp(r'^\d{2}$').hasMatch(bizGstin.substring(0, 2))) {
+          gstType = custGstin.substring(0, 2) == bizGstin.substring(0, 2)
+              ? 'LOCAL'
+              : 'INTERSTATE';
+        }
+      }
+    } catch (_) {}
+
+    final isNoGst = gstPercent <= 0 || fee <= 0;
+    final isInter = gstType == 'INTERSTATE';
+    final gstAmt = isNoGst ? 0.0 : _round2(fee * (gstPercent / 100.0));
+    final cgst = (!isNoGst && !isInter) ? _round2(gstAmt / 2.0) : 0.0;
+    final sgst = (!isNoGst && !isInter) ? _round2(gstAmt - cgst) : 0.0;
+    final igst = (!isNoGst && isInter) ? gstAmt : 0.0;
+    final grandTotal = _round2(fee + gstAmt + govtFee);
+    final invNo = await getNextInvoiceNumber();
+    final today = DateTime.now();
+    final todayStr = today.toIso8601String().split('T').first;
+    final dueStr = today.add(const Duration(days: 7)).toIso8601String().split('T').first;
+    final title = (job['job_title'] ?? 'Tax Registration / Filing').toString();
+
+    final invId = await insertInvoiceWithItems(
+      invoice: {
+        'invoice_number': invNo,
+        'invoice_date': todayStr,
+        'due_date': dueStr,
+        'customer_id': custId,
+        'service': title,
+        'quantity': 1.0,
+        'rate': fee,
+        'gst_percent': isNoGst ? 0.0 : gstPercent,
+        'gst_type': gstType,
+        'subtotal': fee,
+        'cgst': cgst,
+        'sgst': sgst,
+        'igst': igst,
+        'gst_amount': gstAmt,
+        'govt_fee_reimbursement': govtFee,
+        'total': grandTotal,
+        'payment_status': 'PENDING',
+        'paid_amount': 0.0,
+        'doc_type': 'INVOICE',
+        'notes': (job['arn_reference'] ?? '').toString().isNotEmpty
+            ? 'ARN/Ack: ${job['arn_reference']}'
+            : null,
+      },
+      items: [
+        {
+          'service': title,
+          'description': 'Consultancy Service (${job['job_type'] ?? ''})',
+          'sac_code': '998233',
+          'quantity': 1.0,
+          'rate': fee,
+          'gst_percent': isNoGst ? 0.0 : gstPercent,
+          'gst_type': gstType,
+          'subtotal': fee,
+          'cgst': cgst,
+          'sgst': sgst,
+          'igst': igst,
+          'gst_amount': gstAmt,
+          'total': _round2(fee + gstAmt),
+        },
+      ],
+    );
+
+    if (invId > 0) {
+      await db.update(
+        'service_jobs',
+        {
+          'customer_id': custId,
+          'invoice_id': invId,
+          'status': 'APPROVED',
+          'completed_date': todayStr,
+        },
+        where: 'id = ?',
+        whereArgs: [jobId],
+      );
+    }
+    return invId;
+  }
+
+  // ============================================================
+  // CLIENT ENQUIRIES & LEAD FOLLOW-UP CRM
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getClientEnquiries({
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final hasFilter =
+        statusFilter != null && statusFilter.isNotEmpty && statusFilter != 'ALL';
+    return await db.query(
+      'client_enquiries',
+      where: hasFilter ? 'UPPER(status) = UPPER(?)' : null,
+      whereArgs: hasFilter ? [statusFilter] : null,
+      orderBy: "CASE WHEN status IN ('NEW','QUOTED','FOLLOW_UP') THEN 0 ELSE 1 END ASC, id DESC",
+    );
+  }
+
+  Future<int> saveClientEnquiry(Map<String, dynamic> enq) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(enq);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('client_enquiries', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('client_enquiries', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'enquiry',
+        entityId: id,
+        staffName: actor,
+        summary: 'New Lead: "${data['prospect_name'] ?? ''}" (${data['service_needed'] ?? ''})',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteClientEnquiry(int id) async {
+    final db = await database;
+    return await db.delete('client_enquiries', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> convertEnquiryToCustomer(int enquiryId) async {
+    final db = await database;
+    final rows = await db.query(
+      'client_enquiries',
+      where: 'id = ?',
+      whereArgs: [enquiryId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Enquiry #$enquiryId not found.');
+    }
+    final enq = rows.first;
+    final existingCustId = (enq['converted_customer_id'] as num?)?.toInt();
+    if (existingCustId != null && existingCustId > 0) {
+      return existingCustId;
+    }
+    final custId = await insertCustomer({
+      'name': (enq['prospect_name'] ?? 'New Client').toString().trim(),
+      'business_name': (enq['business_name'] ?? '').toString().trim(),
+      'mobile': (enq['mobile'] ?? '').toString().trim(),
+      'email': (enq['email'] ?? '').toString().trim(),
+      'gst_scheme': 'REGULAR_MONTHLY',
+    });
+    if (custId > 0) {
+      await db.update(
+        'client_enquiries',
+        {'status': 'WON', 'converted_customer_id': custId},
+        where: 'id = ?',
+        whereArgs: [enquiryId],
+      );
+    }
+    return custId;
+  }
+
+  // ============================================================
+  // CLIENT LICENSES & RENEWALS TRACKER
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getClientLicenses({
+    int? customerId,
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('cl.customer_id = ?');
+      args.add(customerId);
+    }
+    if (statusFilter != null &&
+        statusFilter.isNotEmpty &&
+        statusFilter != 'ALL') {
+      whereParts.add('UPPER(cl.status) = UPPER(?)');
+      args.add(statusFilter);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT cl.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile
+      FROM client_licenses cl
+      LEFT JOIN customers c ON c.id = cl.customer_id
+      $whereSql
+      ORDER BY cl.expiry_date ASC, cl.id DESC
+    ''', args);
+  }
+
+  Future<int> saveClientLicense(Map<String, dynamic> lic) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(lic);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('client_licenses', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('client_licenses', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'license',
+        entityId: id,
+        staffName: actor,
+        summary: 'Saved ${data['license_type'] ?? 'License'} (Exp: ${data['expiry_date'] ?? ''})',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteClientLicense(int id) async {
+    final db = await database;
+    return await db.delete('client_licenses', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, dynamic>>> getExpiringClientLicenses({
+    int daysThreshold = 60,
+  }) async {
+    final all = await getClientLicenses();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final list = <Map<String, dynamic>>[];
+    for (final l in all) {
+      if ((l['status'] ?? '').toString().toUpperCase() == 'RENEWED') continue;
+      final dt = FinancialYear.parseDate(l['expiry_date']);
+      if (dt == null) continue;
+      final diff = dt.difference(today).inDays;
+      if (diff <= daysThreshold) {
+        final m = Map<String, dynamic>.from(l);
+        m['days_remaining'] = diff;
+        list.add(m);
+      }
+    }
+    list.sort((a, b) =>
+        ((a['days_remaining'] as num?) ?? 0)
+            .compareTo((b['days_remaining'] as num?) ?? 0));
+    return list;
+  }
+
+  // ============================================================
+  // PURE AGENT GOVT FEE & CHALLAN PASSBOOK (CGST RULE 33)
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getGovtFeeEntries({
+    int? customerId,
+  }) async {
+    final db = await database;
+    final hasCust = customerId != null && customerId > 0;
+    return await db.rawQuery('''
+      SELECT gf.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile
+      FROM govt_fee_entries gf
+      LEFT JOIN customers c ON c.id = gf.customer_id
+      ${hasCust ? 'WHERE gf.customer_id = ?' : ''}
+      ORDER BY gf.fee_date DESC, gf.id DESC
+    ''', hasCust ? [customerId] : const []);
+  }
+
+  Future<int> saveGovtFeeEntry(Map<String, dynamic> entry) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(entry);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('govt_fee_entries', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('govt_fee_entries', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'govt_fee',
+        entityId: id,
+        staffName: actor,
+        summary: 'Govt Fee (${data['fee_type'] ?? ''}): Paid Rs ${data['paid_by_office'] ?? 0} / Rec Rs ${data['recovered_from_client'] ?? 0}',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteGovtFeeEntry(int id) async {
+    final db = await database;
+    return await db.delete('govt_fee_entries', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<Map<String, dynamic>> getGovtFeeBalanceSummary({
+    int? customerId,
+  }) async {
+    final rows = await getGovtFeeEntries(customerId: customerId);
+    double paid = 0.0;
+    double recovered = 0.0;
+    final byCust = <int, double>{};
+    for (final r in rows) {
+      final p = (r['paid_by_office'] as num?)?.toDouble() ?? 0.0;
+      final rec = (r['recovered_from_client'] as num?)?.toDouble() ?? 0.0;
+      paid += p;
+      recovered += rec;
+      final cid = (r['customer_id'] as num?)?.toInt() ?? 0;
+      if (cid > 0) {
+        byCust[cid] = _round2((byCust[cid] ?? 0.0) + (p - rec));
+      }
+    }
+    return {
+      'totalPaid': _round2(paid),
+      'totalRecovered': _round2(recovered),
+      'netRecoverable': _round2(paid - recovered),
+      'byCustomer': byCust,
+    };
+  }
+
+  // ============================================================
+  // PHYSICAL FILE INWARD / OUTWARD & DSC TOKEN REGISTER
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getPhysicalDocuments({
+    int? customerId,
+    String? statusFilter,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (customerId != null && customerId > 0) {
+      whereParts.add('pd.customer_id = ?');
+      args.add(customerId);
+    }
+    if (statusFilter != null &&
+        statusFilter.isNotEmpty &&
+        statusFilter != 'ALL') {
+      whereParts.add('UPPER(pd.status) = UPPER(?)');
+      args.add(statusFilter);
+    }
+    final whereSql =
+        whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
+    return await db.rawQuery('''
+      SELECT pd.*,
+             COALESCE(NULLIF(c.business_name, ''), NULLIF(c.name, ''), 'Client') AS customer_name,
+             c.mobile AS customer_mobile
+      FROM physical_documents pd
+      LEFT JOIN customers c ON c.id = pd.customer_id
+      $whereSql
+      ORDER BY CASE WHEN pd.status = 'IN_OFFICE' THEN 0 ELSE 1 END ASC, pd.id DESC
+    ''', args);
+  }
+
+  Future<int> savePhysicalDocument(Map<String, dynamic> doc) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(doc);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('physical_documents', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    data['received_by_staff'] ??= actor;
+    return await db.insert('physical_documents', data);
+  }
+
+  Future<int> deletePhysicalDocument(int id) async {
+    final db = await database;
+    return await db.delete('physical_documents', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ============================================================
+  // STAFF FILING & COLLECTION SCORECARD
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getStaffPerformanceScorecard({
+    String? fyLabel,
+  }) async {
+    final staffRows = await getStaffMembers();
+    final invoices = await getInvoices();
+    final tasks = await getStaffTasks();
+    final jobs = await getServiceJobs();
+    final timeLogs = await getTimeLogs();
+
+    final map = <String, Map<String, dynamic>>{};
+    Map<String, dynamic> bucketFor(String rawName) {
+      final key = rawName.trim().isEmpty ? 'Admin / Proprietor' : rawName.trim();
+      return map.putIfAbsent(key, () => {
+            'staffName': key,
+            'role': 'STAFF',
+            'invoicesCount': 0,
+            'billedAmount': 0.0,
+            'tasksOpen': 0,
+            'tasksFiled': 0,
+            'jobsActive': 0,
+            'jobsCompleted': 0,
+            'loggedMinutes': 0,
+          });
+    }
+
+    for (final s in staffRows) {
+      final b = bucketFor((s['name'] ?? '').toString());
+      b['role'] = (s['role'] ?? 'STAFF').toString();
+    }
+
+    for (final inv in invoices) {
+      if (fyLabel != null &&
+          fyLabel != FinancialYear.allTime &&
+          !FinancialYear.matches(inv['invoice_date'], fyLabel)) {
+        continue;
+      }
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().toUpperCase();
+      if (dt == 'QUOTATION') continue;
+      final b = bucketFor((inv['prepared_by'] ?? '').toString());
+      if (dt == 'CREDIT_NOTE') {
+        b['billedAmount'] =
+            _round2((b['billedAmount'] as double) - ((inv['total'] as num?)?.toDouble() ?? 0.0));
+      } else {
+        b['invoicesCount'] = (b['invoicesCount'] as int) + 1;
+        b['billedAmount'] =
+            _round2((b['billedAmount'] as double) + ((inv['total'] as num?)?.toDouble() ?? 0.0));
+      }
+    }
+
+    for (final t in tasks) {
+      final b = bucketFor((t['assigned_to'] ?? '').toString());
+      if (t['status'] == 'FILED') {
+        b['tasksFiled'] = (b['tasksFiled'] as int) + 1;
+      } else {
+        b['tasksOpen'] = (b['tasksOpen'] as int) + 1;
+      }
+    }
+
+    for (final j in jobs) {
+      final b = bucketFor((j['assigned_staff'] ?? '').toString());
+      if (j['status'] == 'APPROVED') {
+        b['jobsCompleted'] = (b['jobsCompleted'] as int) + 1;
+      } else if (j['status'] != 'CANCELLED') {
+        b['jobsActive'] = (b['jobsActive'] as int) + 1;
+      }
+    }
+
+    for (final tl in timeLogs) {
+      if (fyLabel != null &&
+          fyLabel != FinancialYear.allTime &&
+          !FinancialYear.matches(tl['work_date'], fyLabel)) {
+        continue;
+      }
+      final b = bucketFor((tl['staff_name'] ?? '').toString());
+      b['loggedMinutes'] =
+          (b['loggedMinutes'] as int) + ((tl['duration_minutes'] as num?)?.toInt() ?? 0);
+    }
+
+    final list = map.values.toList();
+    list.sort((a, b) =>
+        ((b['billedAmount'] as num?) ?? 0.0)
+            .compareTo((a['billedAmount'] as num?) ?? 0.0));
+    return list;
   }
 }

@@ -339,7 +339,8 @@ class CsvExportService {
             ),
           );
         }
-        if (result.status == ShareResultStatus.unavailable) {
+        if (result.status == ShareResultStatus.unavailable &&
+            (kIsWeb || !Platform.isWindows)) {
           await saveViaPicker();
         }
       } on UnimplementedError {

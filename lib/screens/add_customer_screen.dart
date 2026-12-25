@@ -40,6 +40,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   final panController = TextEditingController();
   DateTime? _dscExpiryDate;
   DateTime? _dobDate;
+  String _gstScheme = 'REGULAR_MONTHLY';
 
   bool isSaving = false;
   bool _isFetchingGst = false;
@@ -87,6 +88,16 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       final dobStr = customer['dob']?.toString();
       if (dobStr != null && dobStr.isNotEmpty) {
         _dobDate = FinancialYear.parseDate(dobStr);
+      }
+
+      final schemeStr = (customer['gst_scheme'] ?? '').toString().trim();
+      if (const {
+        'REGULAR_MONTHLY',
+        'QRMP_QUARTERLY',
+        'COMPOSITION_CMP08',
+        'UNREGISTERED',
+      }.contains(schemeStr)) {
+        _gstScheme = schemeStr;
       }
     }
 
@@ -545,6 +556,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           _dscExpiryDate?.toIso8601String().split('T').first,
       'dob':
           _dobDate?.toIso8601String().split('T').first,
+      'gst_scheme': _gstScheme,
     };
 
     try {
@@ -1269,6 +1281,41 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   ),
                   const SizedBox(height: 14),
 
+                  DropdownButtonFormField<String>(
+                    initialValue: _gstScheme,
+                    decoration: InputDecoration(
+                      labelText: 'GST Return Filing Scheme',
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'REGULAR_MONTHLY',
+                        child: Text('Regular Monthly (GSTR-1 11th / 3B 20th)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'QRMP_QUARTERLY',
+                        child: Text('QRMP Quarterly (IFF 13th / 3B 22nd)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'COMPOSITION_CMP08',
+                        child: Text('Composition Dealer (CMP-08 / GSTR-4)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'UNREGISTERED',
+                        child: Text('Unregistered / Only ITR & Misc'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _gstScheme = v);
+                    },
+                  ),
+
+                  const SizedBox(height: 14),
+
                   // DSC Expiry Picker
                   Container(
                     decoration: BoxDecoration(
@@ -1307,11 +1354,17 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                             )
                           : const Icon(Icons.calendar_month_rounded, color: Color(0xFF64748B)),
                       onTap: () async {
+                        final rawInitial = _dscExpiryDate ?? DateTime.now();
+                        final dscMin = DateTime(2020);
+                        final dscMax = DateTime(2040);
+                        final clampedInitial = rawInitial.isBefore(dscMin)
+                            ? dscMin
+                            : (rawInitial.isAfter(dscMax) ? dscMax : rawInitial);
                         final picked = await showDatePicker(
                           context: context,
-                          initialDate: _dscExpiryDate ?? DateTime.now(),
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2040),
+                          initialDate: clampedInitial,
+                          firstDate: dscMin,
+                          lastDate: dscMax,
                           helpText: 'Select DSC Expiry Date',
                         );
                         if (!mounted) return;
@@ -1362,11 +1415,17 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                             )
                           : const Icon(Icons.calendar_month_rounded, color: Color(0xFF64748B)),
                       onTap: () async {
+                        final dobMin = DateTime(1940);
+                        final dobMax = DateTime.now();
+                        final rawInitial = _dobDate ?? DateTime(1990, 1, 1);
+                        final clampedInitial = rawInitial.isBefore(dobMin)
+                            ? dobMin
+                            : (rawInitial.isAfter(dobMax) ? dobMax : rawInitial);
                         final picked = await showDatePicker(
                           context: context,
-                          initialDate: _dobDate ?? DateTime(1990, 1, 1),
-                          firstDate: DateTime(1940),
-                          lastDate: DateTime.now(),
+                          initialDate: clampedInitial,
+                          firstDate: dobMin,
+                          lastDate: dobMax,
                           helpText: 'Select Date of Birth',
                         );
                         if (!mounted) return;

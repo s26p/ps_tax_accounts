@@ -267,6 +267,19 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   Future<void> deleteInvoice(
     Map<String, dynamic> invoice,
   ) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!canDel) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delete permission is restricted for this Staff role.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     final invoiceId = invoice['id'];
 
     if (invoiceId == null) {

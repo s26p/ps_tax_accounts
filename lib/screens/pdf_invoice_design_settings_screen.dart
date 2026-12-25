@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/firestore_sync_service.dart';
 import '../services/invoice_pdf_service.dart';
 import '../widgets/app_lock_gate.dart';
 import '../widgets/mnc_toggle_switch.dart';
@@ -54,10 +55,19 @@ class _PdfInvoiceDesignSettingsScreenState
   void initState() {
     super.initState();
     _loadSettings();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !isSaving) {
+      _loadSettings();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     footerController.dispose();
     super.dispose();
   }
@@ -212,6 +222,7 @@ class _PdfInvoiceDesignSettingsScreenState
         'invoice_pdf_footer_text',
         footerController.text.trim(),
       );
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
 
       if (!mounted) return;
 
@@ -340,6 +351,7 @@ class _PdfInvoiceDesignSettingsScreenState
         'invoice_pdf_footer_text',
         'Thank you for your business.',
       );
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
 
       if (!mounted) return;
 
@@ -984,6 +996,7 @@ class _PdfInvoiceDesignSettingsScreenState
       final b64 = base64Encode(bytes);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(prefKey, b64);
+      FirestoreSyncService.markBrandingAssetsDirtyAndSync();
       if (!mounted) return;
       setState(() => onUpdated(b64));
       _showMessage('Custom $label updated!');
@@ -999,6 +1012,7 @@ class _PdfInvoiceDesignSettingsScreenState
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(prefKey);
+    FirestoreSyncService.markBrandingAssetsDirtyAndSync();
     if (!mounted) return;
     setState(() => onUpdated(null));
     _showMessage('$label reset to default.');

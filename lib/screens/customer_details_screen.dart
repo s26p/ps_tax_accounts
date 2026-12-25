@@ -1,17 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../database/database_helper.dart';
+import '../services/balance_confirmation_pdf_service.dart';
 import '../services/customer_ledger_pdf_service.dart';
+import '../services/engagement_letter_pdf_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/payment_reminder_service.dart';
 import '../utils/financial_year.dart';
 import '../widgets/app_lock_gate.dart';
 import 'add_payment_screen.dart';
+import 'advance_tax_cheques_screen.dart';
+import 'audit_checklist_screen.dart';
+import 'client_vault_screen.dart';
 import 'payment_history_screen.dart';
 import 'invoice_details_screen.dart';
 import 'create_invoice_screen.dart';
 import 'greeting_studio_screen.dart';
+import 'portal_locker_notices_screen.dart';
+import 'practice_registers_screen.dart';
+import 'service_jobs_screen.dart';
+import 'time_tracker_screen.dart';
 
 class CustomerDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> customer;
@@ -455,7 +465,7 @@ class _CustomerDetailsScreenState
 
   Widget _buildDscExpiryTile() {
     final dscStr = _customerData['dsc_expiry_date']?.toString().trim() ?? '';
-    final dscDate = dscStr.isNotEmpty ? DateTime.tryParse(dscStr) : null;
+    final dscDate = dscStr.isNotEmpty ? FinancialYear.parseDate(dscStr) : null;
 
     final Color badgeColor;
     final String statusText;
@@ -1710,6 +1720,125 @@ class _CustomerDetailsScreenState
                     const SizedBox(height: 10),
 
                     paymentActionButton(
+                      icon: Icons.verified_outlined,
+                      title: 'Balance Confirmation Letter PDF',
+                      subtitle: 'Year-end formal account confirmation with seal & signature',
+                      onTap: () async {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        if (cid == null || cid <= 0) return;
+                        final data =
+                            await DatabaseHelper.instance.getCustomerLedgerData(cid);
+                        final bytes = await BalanceConfirmationPdfService
+                            .generateConfirmationPdf(
+                          ledgerData: data,
+                          fyLabel: FinancialYear.current,
+                        );
+                        if (!mounted) return;
+                        await AppLockGate.runWithoutLock(
+                          () => Printing.layoutPdf(onLayout: (_) async => bytes),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.vpn_key_rounded,
+                      title: 'Govt Portal Logins & Tax Notices',
+                      subtitle: 'IT/GST portal credentials, DSC PIN & scrutiny notice tracker',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PortalLockerNoticesScreen(
+                              initialCustomerId: cid,
+                              initialCustomerName:
+                                  (_customerData['business_name']
+                                              ?.toString()
+                                              .trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? _customerData['business_name']
+                                      : _customerData['name'])
+                                  ?.toString(),
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.folder_shared_rounded,
+                      title: 'Client Document Vault (PAN / ITR / GST)',
+                      subtitle: 'Store & share client certificates, ACKs & challans by FY',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ClientVaultScreen(
+                              initialCustomerId: cid,
+                              initialCustomerName:
+                                  (_customerData['business_name']
+                                              ?.toString()
+                                              .trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? _customerData['business_name']
+                                      : _customerData['name'])
+                                  ?.toString(),
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.payments_outlined,
+                      title: 'Cheques (PDC) & Advance Tax',
+                      subtitle: 'Track client post-dated cheques & quarterly tax challans',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AdvanceTaxChequesScreen(
+                              initialCustomerId: cid,
+                              initialCustomerName:
+                                  (_customerData['business_name']
+                                              ?.toString()
+                                              .trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? _customerData['business_name']
+                                      : _customerData['name'])
+                                  ?.toString(),
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
                       icon: Icons.celebration_rounded,
                       title: 'Festival & Birthday Greetings',
                       subtitle: 'Personalized greeting card with logo for WhatsApp',
@@ -1719,6 +1848,193 @@ class _CustomerDetailsScreenState
                           MaterialPageRoute(
                             builder: (_) => GreetingStudioScreen(
                               initialCustomer: _customerData,
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.description_outlined,
+                      title: 'Engagement & Authorization Letter PDF',
+                      subtitle: 'Client scope, quoted fee & seal/signature authorization',
+                      onTap: () async {
+                        String engType = 'ITR, GST & Tax Compliance';
+                        final scopeCtrl = TextEditingController(
+                          text:
+                              'Monthly GSTR-1/3B filings, Annual ITR & Tax Consultation',
+                        );
+                        final feeCtrl = TextEditingController(text: '12000');
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => StatefulBuilder(
+                            builder: (ctx, setDlg) => AlertDialog(
+                              title: const Text('Engagement Letter Details'),
+                              content: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    DropdownButtonFormField<String>(
+                                      initialValue: engType,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Engagement Type',
+                                      ),
+                                      items: const [
+                                        'ITR, GST & Tax Compliance',
+                                        'Tax Audit u/s 44AB',
+                                        'GST Registration & Returns',
+                                        'ROC & Company Annual Filing',
+                                      ]
+                                          .map((e) => DropdownMenuItem(
+                                                value: e,
+                                                child: Text(e),
+                                              ))
+                                          .toList(),
+                                      onChanged: (v) {
+                                        if (v != null) {
+                                          setDlg(() => engType = v);
+                                        }
+                                      },
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: scopeCtrl,
+                                      maxLines: 3,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Scope Summary',
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: feeCtrl,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Quoted Professional Fee (₹)',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Generate PDF'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                        if (ok != true || !mounted) return;
+                        final fee =
+                            double.tryParse(feeCtrl.text.trim()) ?? 0.0;
+                        await AppLockGate.runWithoutLock(
+                          () => Printing.layoutPdf(
+                            name: 'Engagement_Letter_${_customerData['name'] ?? 'Client'}.pdf',
+                            onLayout: (_) =>
+                                EngagementLetterPdfService.generateEngagementLetterPdf(
+                              customer: _customerData,
+                              engagementType: engType,
+                              fyLabel: FinancialYear.current,
+                              scopeSummary: scopeCtrl.text.trim(),
+                              quotedFee: fee,
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.fact_check_outlined,
+                      title: 'Audit & Filing Checklists',
+                      subtitle: 'ITR / 44AB / GST / ROC document readiness tracker',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AuditChecklistScreen(
+                              initialCustomerId: cid,
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.timer_outlined,
+                      title: 'Time Tracker & Billable Hours',
+                      subtitle: 'Log hours & convert directly into a client invoice',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => TimeTrackerScreen(
+                              initialCustomerId: cid,
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.assignment_turned_in_outlined,
+                      title: 'Service / Registration Jobs',
+                      subtitle: 'Track PAN, GST Reg, Udyam, FSSAI & bill directly',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ServiceJobsScreen(
+                              initialCustomerId: cid,
+                            ),
+                          ),
+                        );
+                      },
+                      primary: false,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    paymentActionButton(
+                      icon: Icons.folder_special_outlined,
+                      title: 'Licenses, Govt Fees & Physical Files',
+                      subtitle: 'Renewals, Rule 33 Challan passbook & Rack/DSC register',
+                      onTap: () {
+                        final cid = int.tryParse(
+                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                        );
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => PracticeRegistersScreen(
+                              initialCustomerId: cid,
                             ),
                           ),
                         );

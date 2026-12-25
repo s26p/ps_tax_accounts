@@ -974,7 +974,8 @@ class CustomerLedgerPdfService {
           ),
         );
       }
-      if (result.status == ShareResultStatus.unavailable) {
+      if (result.status == ShareResultStatus.unavailable &&
+          (kIsWeb || !Platform.isWindows)) {
         await AppLockGate.runWithoutLock(
           () => Printing.sharePdf(
             bytes: bytes,

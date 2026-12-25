@@ -536,6 +536,7 @@ class InvoicePdfService {
     final gstPercent = toDouble(invoice['gst_percent']);
     final discountAmount = toDouble(invoice['discount_amount']);
     final roundOff = toDouble(invoice['round_off']);
+    final govtFeeReimbursement = toDouble(invoice['govt_fee_reimbursement']);
     final taxableBase =
         (subtotal - discountAmount).clamp(0.0, double.infinity);
 
@@ -576,7 +577,7 @@ class InvoicePdfService {
 
     double total = toDouble(invoice['total']);
     if (total <= 0) {
-      total = taxableBase + cgst + sgst + igst + roundOff;
+      total = taxableBase + cgst + sgst + igst + govtFeeReimbursement + roundOff;
     }
 
     final paidAmount = toDouble(invoice['paid_amount']);
@@ -913,6 +914,7 @@ class InvoicePdfService {
                     theme: selectedTheme,
                     subtotal: subtotal,
                     discountAmount: discountAmount,
+                    govtFeeReimbursement: govtFeeReimbursement,
                     roundOff: roundOff,
                     cgst: cgst,
                     sgst: sgst,
@@ -2242,6 +2244,7 @@ class InvoicePdfService {
     required InvoicePdfTheme theme,
     required double subtotal,
     double discountAmount = 0.0,
+    double govtFeeReimbursement = 0.0,
     double roundOff = 0.0,
     required double cgst,
     required double sgst,
@@ -2304,6 +2307,13 @@ class InvoicePdfService {
           ),
           _calcRow('IGST (0.0%):', money(0.0), boldFont, regularFont),
         ],
+        if (govtFeeReimbursement > 0.001)
+          _calcRow(
+            'Govt Fee (Non-GST u/r 33):',
+            money(govtFeeReimbursement),
+            boldFont,
+            regularFont,
+          ),
         if (roundOff.abs() > 0.001)
           _calcRow(
             'Round Off:',
@@ -2922,6 +2932,7 @@ class InvoicePdfService {
     final discount = toDouble(invoice['discount_amount']);
     final gstPercent = toDouble(invoice['gst_percent']);
     final roundOff = toDouble(invoice['round_off']);
+    final govtFeeReimbursement = toDouble(invoice['govt_fee_reimbursement']);
     double subtotal = toDouble(invoice['subtotal']);
     if (subtotal <= 0) {
       subtotal = items.fold(0.0, (acc, it) {
@@ -2974,7 +2985,7 @@ class InvoicePdfService {
 
     double total = toDouble(invoice['total']);
     if (total <= 0) {
-      total = taxableBase + cgst + sgst + igst + roundOff;
+      total = taxableBase + cgst + sgst + igst + govtFeeReimbursement + roundOff;
     }
     final paid = toDouble(invoice['paid_amount']);
     final status = safeText(invoice['payment_status']).toUpperCase();
@@ -3137,6 +3148,8 @@ class InvoicePdfService {
               _thermalRow('SGST', sgst.toStringAsFixed(2), regularFont, baseSize),
             if (showGstDetails && igst > 0)
               _thermalRow('IGST', igst.toStringAsFixed(2), regularFont, baseSize),
+            if (govtFeeReimbursement > 0.001)
+              _thermalRow('Govt Fee (No GST)', govtFeeReimbursement.toStringAsFixed(2), regularFont, baseSize),
             if (roundOff.abs() > 0.001)
               _thermalRow(
                 'Round Off',

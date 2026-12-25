@@ -1,14 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:ps_tax_accounts/database/database_helper.dart';
 import 'package:ps_tax_accounts/models/invoice.dart';
 import 'package:ps_tax_accounts/screens/gstr3b_itc_screen.dart';
 import 'package:ps_tax_accounts/services/auto_backup_service.dart';
 import 'package:ps_tax_accounts/services/csv_export_service.dart';
 import 'package:ps_tax_accounts/services/customer_ledger_pdf_service.dart';
+import 'package:ps_tax_accounts/services/firestore_rest_client.dart';
+import 'package:ps_tax_accounts/services/firestore_sync_service.dart';
 import 'package:ps_tax_accounts/services/gst_lookup_service.dart';
 import 'package:ps_tax_accounts/services/invoice_pdf_service.dart';
 import 'package:ps_tax_accounts/services/payment_receipt_pdf_service.dart';
@@ -799,6 +805,475 @@ void main() {
       }
       final snaps = await AutoBackupService.listAutoBackups(overrideDir: backupDir);
       expect(snaps.length, lessThanOrEqualTo(5));
+    });
+  });
+
+  group('Multi-Device Cloud Sync & Accounting Regressions', () {
+    test('Remote payment keeps TDS, invoice PAID, and unallocated FY advance totals accurate', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      await useIsolatedDb();
+      final dbHelper = DatabaseHelper.instance;
+      final todayIso = DateTime.now().toIso8601String().split('T').first;
+      final currentFy = FinancialYear.current;
+
+      await dbHelper.applyRemoteCustomer({
+        'sync_id': 'cust-tds-sync-1',
+        'name': 'Raghavan Enterprises',
+        'mobile': '9876500001',
+        'version': 1,
+      });
+
+      await dbHelper.applyRemoteInvoice({
+        'sync_id': 'inv-tds-sync-1',
+        'customer_sync_id': 'cust-tds-sync-1',
+        'invoice_number': 'PSTC-INV-0101',
+        'invoice_date': todayIso,
+        'service': 'Tax Audit',
+        'quantity': 1.0,
+        'rate': 1000.0,
+        'gst_percent': 0.0,
+        'gst_type': 'LOCAL',
+        'subtotal': 1000.0,
+        'gst_amount': 0.0,
+        'total': 1000.0,
+        'doc_type': 'INVOICE',
+        'payment_status': 'PENDING',
+        'paid_amount': 0.0,
+        'version': 1,
+      });
+
+      await dbHelper.applyRemotePayment({
+        'sync_id': 'pay-tds-sync-1',
+        'customer_sync_id': 'cust-tds-sync-1',
+        'invoice_sync_id': 'inv-tds-sync-1',
+        'amount': 900.0,
+        'tds_amount': 100.0,
+        'payment_date': todayIso,
+        'payment_mode': 'NEFT',
+        'version': 1,
+      });
+
+      final invId = await dbHelper.getInvoiceIdBySyncId('inv-tds-sync-1');
+      expect(invId, isNotNull);
+      final inv = await dbHelper.getInvoiceById(invId!);
+      expect(inv?['payment_status'], 'PAID');
+      expect((inv?['paid_amount'] as num).toDouble(), closeTo(1000.0, 0.01));
+
+      final allPayments = await dbHelper.getAllPayments();
+      expect((allPayments.first['tds_amount'] as num).toDouble(), closeTo(100.0, 0.01));
+
+      // Second invoice of ₹500 with an unallocated advance of ₹200 + ₹50 TDS
+      await dbHelper.applyRemoteInvoice({
+        'sync_id': 'inv-tds-sync-2',
+        'customer_sync_id': 'cust-tds-sync-1',
+        'invoice_number': 'PSTC-INV-0102',
+        'invoice_date': todayIso,
+        'service': 'GST Advisory',
+        'quantity': 1.0,
+        'rate': 500.0,
+        'gst_percent': 0.0,
+        'gst_type': 'LOCAL',
+        'subtotal': 500.0,
+        'gst_amount': 0.0,
+        'total': 500.0,
+        'doc_type': 'INVOICE',
+        'payment_status': 'PENDING',
+        'paid_amount': 0.0,
+        'version': 1,
+      });
+      await dbHelper.applyRemotePayment({
+        'sync_id': 'pay-tds-unalloc-1',
+        'customer_sync_id': 'cust-tds-sync-1',
+        'amount': 200.0,
+        'tds_amount': 50.0,
+        'payment_date': todayIso,
+        'payment_mode': 'UPI',
+        'version': 1,
+      });
+
+      final fyTotals = await dbHelper.getDashboardTotals(fyLabel: currentFy);
+      // ₹500 pending minus (₹200 cash + ₹50 TDS unallocated advance) = ₹250
+      expect(fyTotals['outstanding'], closeTo(250.0, 0.01));
+
+      await dbHelper.forceQueueAllLocalRecordsForSync();
+      final payQueue = await dbHelper.getPendingSyncQueue(entityTypes: ['payments']);
+      expect(payQueue, isNotEmpty);
+      final payPayload = await dbHelper.buildSyncQueuePayload(payQueue.first);
+      expect(
+        (payPayload?['data']?['tds_amount'] as num?)?.toDouble(),
+        anyOf(50.0, 100.0),
+      );
+    });
+
+    test('Remote firms, expenses (GSTIN/bill), out-of-order converted links & FY sequences reconcile cleanly', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'invoice_fy_series_enabled': true,
+        'invoice_prefix': 'PSTC-INV-',
+      });
+      await useIsolatedDb();
+      final dbHelper = DatabaseHelper.instance;
+
+      await dbHelper.applyRemoteFirmProfile({
+        'sync_id': 'firm-branch-sync-2',
+        'firm_name': 'PS Tax Audit Wings',
+        'gstin': '33AABCU9603R1ZM',
+        'invoice_prefix': 'PSTA-INV-',
+        'is_default': 0,
+        'version': 1,
+      });
+
+      final localFirmId = await dbHelper.saveFirmProfile({
+        'firm_name': 'PS Advisory',
+        'invoice_prefix': 'PSAD-INV-',
+        'is_default': 0,
+      });
+      final queueFirms = await dbHelper.getPendingSyncQueue(entityTypes: ['firm_profiles']);
+      expect(queueFirms.any((q) => q['local_id'] == localFirmId), isTrue);
+
+      await dbHelper.applyRemoteExpense({
+        'sync_id': 'exp-gstr2b-1',
+        'title': 'Software Renewal',
+        'category': 'Software',
+        'vendor_name': 'Zoho Corp',
+        'vendor_gstin': '33AAACZ1234F1Z5',
+        'invoice_no': 'ZOH-2026-88',
+        'amount': 2000.0,
+        'gst_amount': 360.0,
+        'gst_type': 'LOCAL',
+        'payment_mode': 'Bank',
+        'expense_date': '2026-06-15',
+        'version': 1,
+      });
+      final expenses = await dbHelper.getExpenses();
+      expect(expenses.first['vendor_gstin'], '33AAACZ1234F1Z5');
+      expect(expenses.first['invoice_no'], 'ZOH-2026-88');
+
+      // Converted final invoice arrives BEFORE source quotation & without customer
+      await dbHelper.applyRemoteInvoice({
+        'sync_id': 'inv-child-final-1',
+        'customer_sync_id': 'placeholder-cust-1',
+        'firm_sync_id': 'firm-branch-sync-2',
+        'converted_from_sync_id': 'est-parent-1',
+        'invoice_number': 'PSTC-INV/26-27/0014',
+        'invoice_date': '2026-07-01',
+        'service': 'Annual Compliance',
+        'quantity': 1.0,
+        'rate': 1500.0,
+        'gst_percent': 0.0,
+        'gst_type': 'LOCAL',
+        'subtotal': 1500.0,
+        'gst_amount': 0.0,
+        'total': 1500.0,
+        'doc_type': 'INVOICE',
+        'version': 1,
+      });
+
+      // Placeholder customer must NOT pollute getCustomers()
+      expect(await dbHelper.getCustomers(), isEmpty);
+
+      // Now source quotation arrives
+      await dbHelper.applyRemoteInvoice({
+        'sync_id': 'est-parent-1',
+        'customer_sync_id': 'placeholder-cust-1',
+        'invoice_number': 'PSTC-EST-0009',
+        'invoice_date': '2026-06-28',
+        'service': 'Annual Compliance Estimate',
+        'quantity': 1.0,
+        'rate': 1500.0,
+        'gst_percent': 0.0,
+        'gst_type': 'LOCAL',
+        'subtotal': 1500.0,
+        'gst_amount': 0.0,
+        'total': 1500.0,
+        'doc_type': 'QUOTATION',
+        'version': 1,
+      });
+
+      await dbHelper.reconcileRemoteInvoiceLinksAndSequences();
+
+      final childId = await dbHelper.getInvoiceIdBySyncId('inv-child-final-1');
+      final parentId = await dbHelper.getInvoiceIdBySyncId('est-parent-1');
+      final childInv = await dbHelper.getInvoiceById(childId!);
+      expect(childInv?['converted_from_id'], parentId);
+
+      final firms = await dbHelper.getFirmProfiles();
+      final branchFirm = firms.firstWhere((f) => f['sync_id'] == 'firm-branch-sync-2');
+      expect(childInv?['firm_id'], branchFirm['id']);
+
+      // Verify FY sequence advanced past 0014 and syncInvoiceSequence advances FY too
+      final db = await dbHelper.database;
+      final fyRows = await db.query(
+        'invoice_fy_sequence',
+        where: 'prefix = ?',
+        whereArgs: ['PSTC-INV/26-27/'],
+      );
+      expect((fyRows.first['next_number'] as num).toInt(), 15);
+
+      await dbHelper.syncInvoiceSequence('PSTC-INV/26-27/0020');
+      final fyRowsAfter = await db.query(
+        'invoice_fy_sequence',
+        where: 'prefix = ?',
+        whereArgs: ['PSTC-INV/26-27/'],
+      );
+      expect((fyRowsAfter.first['next_number'] as num).toInt(), 21);
+
+      await dbHelper.forceQueueAllLocalRecordsForSync();
+      final expQueue = await dbHelper.getPendingSyncQueue(entityTypes: ['expenses']);
+      final expPayload = await dbHelper.buildSyncQueuePayload(expQueue.first);
+      expect(expPayload?['data']?['vendor_gstin'], '33AAACZ1234F1Z5');
+      expect(expPayload?['data']?['invoice_no'], 'ZOH-2026-88');
+
+      final invQueue = await dbHelper.getPendingSyncQueue(entityTypes: ['invoices']);
+      final childQueueItem = invQueue.firstWhere((q) => q['sync_id'] == 'inv-child-final-1');
+      final childPayload = await dbHelper.buildSyncQueuePayload(childQueueItem);
+      expect(childPayload?['data']?['firm_sync_id'], 'firm-branch-sync-2');
+      expect(childPayload?['data']?['converted_from_sync_id'], 'est-parent-1');
+    });
+
+    test('Account switch cleanup clears local business state and syncAll avoids deadlock', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({
+        'business_name': 'Old Firm',
+        'invoice_prefix': 'OLD-',
+        'business_profile_dirty': true,
+      });
+      await useIsolatedDb();
+      final dbHelper = DatabaseHelper.instance;
+
+      await dbHelper.insertCustomer({
+        'name': 'Account A Client',
+        'mobile': '9999988888',
+      });
+      expect(await dbHelper.getCustomers(), hasLength(1));
+
+      await dbHelper.clearLocalBusinessDataForAccountSwitch();
+
+      expect(await dbHelper.getCustomers(), isEmpty);
+      expect(await dbHelper.getPendingSyncQueue(), isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('business_name'), isNull);
+      expect(prefs.getString('invoice_prefix'), isNull);
+
+      await FirestoreSyncService.instance.syncAll();
+      expect(FirestoreSyncService.instance.isSyncing, isFalse);
+      expect(FirestoreSyncService.instance.stateNotifier.value, SyncState.error);
+    });
+
+    test('acknowledgeSyncQueueBatch & formatSyncError handle batch acks and Firebase errors cleanly', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      await useIsolatedDb();
+      final dbHelper = DatabaseHelper.instance;
+
+      await dbHelper.insertCustomer({'name': 'Client One', 'mobile': '9000000001'});
+      final cid2 = await dbHelper.insertCustomer({'name': 'Client Two', 'mobile': '9000000002'});
+
+      final queue = await dbHelper.getPendingSyncQueue(entityTypes: ['customers']);
+      expect(queue, hasLength(2));
+
+      // Simulate concurrent local edit on Client Two bumping record_version
+      final staleItem2 = Map<String, dynamic>.from(
+        queue.firstWhere((q) => q['local_id'] == cid2),
+      );
+      final item1 = Map<String, dynamic>.from(
+        queue.firstWhere((q) => q['local_id'] != cid2),
+      );
+      final db = await dbHelper.database;
+      await db.update(
+        'customers',
+        {'name': 'Client Two Edited', 'sync_status': 'pending'},
+        where: 'id = ?',
+        whereArgs: [cid2],
+      );
+
+      await dbHelper.acknowledgeSyncQueueBatch([item1, staleItem2]);
+
+      final remaining = await dbHelper.getPendingSyncQueue(entityTypes: ['customers']);
+      expect(remaining, hasLength(1));
+      expect(remaining.first['local_id'], cid2);
+
+      expect(
+        FirestoreSyncService.formatSyncError(TimeoutException('slow')),
+        'Connection timed out',
+      );
+      expect(
+        FirestoreSyncService.formatSyncError(
+          FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'permission-denied',
+            message: 'Missing permissions',
+          ),
+        ),
+        '[permission-denied] Missing permissions',
+      );
+      expect(
+        FirestoreSyncService.formatSyncError(
+          FirebaseException(
+            plugin: 'cloud_firestore',
+            code: 'unavailable',
+          ),
+        ),
+        '[unavailable]',
+      );
+    });
+
+    test('FirestoreRestClient handles merge batch commits, token refresh, pagination & types', () async {
+      int tokenCalls = 0;
+      int listCalls = 0;
+      Map<String, dynamic>? capturedCommitBody;
+      Map<String, String>? capturedCommitHeaders;
+
+      final mockHttp = MockClient((request) async {
+        final auth = request.headers['Authorization'] ?? '';
+        if (request.url.path.endsWith(':commit')) {
+          if (auth == 'Bearer stale-token') {
+            return http.Response(
+              jsonEncode({'error': {'code': 401, 'status': 'UNAUTHENTICATED', 'message': 'Expired'}}),
+              401,
+            );
+          }
+          capturedCommitBody = jsonDecode(request.body) as Map<String, dynamic>;
+          capturedCommitHeaders = request.headers;
+          return http.Response(jsonEncode({'writeResults': [{}]}), 200);
+        }
+
+        if (request.url.path.endsWith('/pstc_invoices')) {
+          listCalls++;
+          if (listCalls == 1) {
+            return http.Response(
+              jsonEncode({
+                'documents': [
+                  {
+                    'name': 'projects/demo-proj/databases/(default)/documents/pstc_invoices/inv-sync-1',
+                    'fields': FirestoreRestClient.encodeFields({
+                      'invoice_number': 'PSTC-INV-001',
+                      'total': 1180.5,
+                      'version': 2,
+                      'tax_inclusive': false,
+                      'deleted_at': null,
+                      'updated_at': DateTime.utc(2026, 12, 21, 10, 0),
+                      'items': [
+                        {'service': 'GST Filing', 'rate': 1000.0, 'quantity': 1},
+                      ],
+                    }),
+                  },
+                ],
+                'nextPageToken': 'page-2',
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'documents': [
+                {
+                  'name': 'projects/demo-proj/databases/(default)/documents/pstc_invoices/inv-sync-2',
+                  'fields': FirestoreRestClient.encodeFields({
+                    'invoice_number': 'PSTC-INV-002',
+                    'total': 500.0,
+                    'version': 1,
+                  }),
+                },
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path.endsWith('/pstc_company_profile/missing_doc')) {
+          return http.Response('{}', 404);
+        }
+
+        if (request.url.path.endsWith('/pstc_customers')) {
+          return http.Response(
+            jsonEncode({
+              'error': {
+                'code': 403,
+                'status': 'PERMISSION_DENIED',
+                'message': 'Permission denied on the service.',
+                'details': [
+                  {
+                    'reason': 'ACCESS_DENIED',
+                    'metadata': {'service': 'firestore.googleapis.com'},
+                  },
+                ],
+              },
+            }),
+            403,
+          );
+        }
+
+        return http.Response('{}', 200);
+      });
+
+      final client = FirestoreRestClient(
+        projectId: 'demo-proj',
+        apiKey: 'demo-api-key',
+        tokenProvider: ({bool forceRefresh = false}) async {
+          tokenCalls++;
+          return forceRefresh ? 'fresh-token' : 'stale-token';
+        },
+        httpClient: mockHttp,
+      );
+
+      await client.commitSetMergeBatch([
+        const FirestoreRestWrite(
+          collection: 'pstc_payments',
+          docId: 'pay-sync-1',
+          data: {
+            'amount': 900.0,
+            'tds_amount': 100.0,
+            'version': 1,
+            'deleted_at': null,
+          },
+        ),
+      ]);
+
+      expect(tokenCalls, greaterThanOrEqualTo(2));
+      expect(capturedCommitHeaders?['x-goog-api-key'], 'demo-api-key');
+      expect(
+        capturedCommitHeaders?['x-goog-request-params'],
+        'project_id=demo-proj&database_id=(default)',
+      );
+      final writes = capturedCommitBody?['writes'] as List?;
+      expect(writes, hasLength(1));
+      final firstWrite = writes!.first as Map<String, dynamic>;
+      expect(
+        firstWrite['update']['name'],
+        'projects/demo-proj/databases/(default)/documents/pstc_payments/pay-sync-1',
+      );
+      expect(
+        firstWrite['updateMask']['fieldPaths'],
+        containsAll(['amount', 'tds_amount', 'version', 'deleted_at']),
+      );
+
+      final docs = await client.listCollection('pstc_invoices');
+      expect(docs, hasLength(2));
+      expect(docs[0]['sync_id'], 'inv-sync-1');
+      expect((docs[0]['total'] as num).toDouble(), closeTo(1180.5, 0.01));
+      expect(docs[0]['version'], 2);
+      expect(docs[0]['tax_inclusive'], isFalse);
+      expect(docs[0]['deleted_at'], isNull);
+      expect(docs[0]['updated_at'], contains('2026-12-21T10:00:00'));
+      expect((docs[0]['items'] as List).first['service'], 'GST Filing');
+      expect(docs[1]['sync_id'], 'inv-sync-2');
+
+      expect(await client.getDocument('pstc_company_profile', 'missing_doc'), isNull);
+
+      await expectLater(
+        client.listCollection('pstc_customers'),
+        throwsA(
+          isA<FirebaseException>()
+              .having((e) => e.code, 'code', 'permission-denied')
+              .having(
+                (e) => e.message,
+                'message',
+                contains('ACCESS_DENIED: firestore.googleapis.com'),
+              ),
+        ),
+      );
     });
   });
 }

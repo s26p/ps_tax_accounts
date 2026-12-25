@@ -18,6 +18,8 @@ import 'security_settings_screen.dart';
 import 'service_settings_screen.dart';
 import 'staff_audit_screen.dart';
 import 'terms_conditions_settings_screen.dart';
+import '../database/database_helper.dart';
+import '../services/app_update_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../utils/app_strings.dart';
 import '../widgets/app_lock_gate.dart';
@@ -99,7 +101,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<bool> _ensureSettingsEditAllowed() async {
+    final ok = await DatabaseHelper.instance.canActiveStaffEditSettings();
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Settings editing is disabled for the current Staff role.'),
+          backgroundColor: AppColors.crimson,
+        ),
+      );
+    }
+    return ok;
+  }
+
   Future<void> _openAccountSettings() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const AccountSettingsScreen()),
@@ -109,6 +125,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openBusinessProfile() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const BusinessProfileScreen()),
@@ -118,6 +135,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openBankDetails() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const BankDetailsScreen()),
@@ -125,6 +143,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openServices() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const ServiceSettingsScreen()),
@@ -132,6 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openInvoiceSettings() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const InvoiceSettingsScreen()),
@@ -139,6 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openSecuritySettings() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const SecuritySettingsScreen()),
@@ -146,6 +167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openPaymentSettings() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const PaymentSettingsScreen()),
@@ -153,6 +175,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openPdfInvoiceDesignSettings() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const PdfInvoiceDesignSettingsScreen()),
@@ -160,6 +183,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openTermsConditionsSettings() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const TermsConditionsSettingsScreen()),
@@ -176,10 +200,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openDataManagement() async {
+    if (!await _ensureSettingsEditAllowed() || !mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const DataManagementScreen()),
     );
+  }
+
+  Future<void> _checkUpdatesManual() async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Checking for updates...')),
+    );
+    final info = await AppUpdateService.checkForUpdate(respectDismissed: false);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (info == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You are running the latest version (v${AppUpdateService.currentVersion}).'),
+          backgroundColor: AppColors.emerald,
+        ),
+      );
+      return;
+    }
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Update Available (${info.versionTag})'),
+        content: Text(
+          '${info.releaseTitle}\n\n${info.releaseNotes.isNotEmpty ? info.releaseNotes : 'Tap Download to install the latest release.'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Later'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.obsidian,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Download Update'),
+          ),
+        ],
+      ),
+    );
+    if (open == true && mounted) {
+      await AppUpdateService.openDownload(context, info);
+    }
   }
 
   Future<void> _openCloudSyncSettings() async {
@@ -238,9 +307,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       final firebaseReady = Firebase.apps.isNotEmpty;
       if (firebaseReady) {
-        try {
-          await FirebaseAuth.instance.signOut();
-        } catch (_) {}
+        await FirebaseAuth.instance.signOut();
       }
 
       final preferences = await SharedPreferences.getInstance();
@@ -1064,6 +1131,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                   _corporateTile(
+                    icon: Icons.dark_mode_outlined,
+                    iconColor: AppColors.obsidian,
+                    title: 'App Theme (Light / Dark / System)',
+                    subtitle: 'Switch between Light, Executive Dark, or System mode',
+                    trailingWidget: ValueListenableBuilder<ThemeMode>(
+                      valueListenable: AppTheme.themeModeNotifier,
+                      builder: (_, mode, _) => DropdownButtonHideUnderline(
+                        child: DropdownButton<ThemeMode>(
+                          value: mode,
+                          isDense: true,
+                          items: const [
+                            DropdownMenuItem(value: ThemeMode.light, child: Text('Light')),
+                            DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark')),
+                            DropdownMenuItem(value: ThemeMode.system, child: Text('System')),
+                          ],
+                          onChanged: (m) {
+                            if (m != null) AppTheme.setThemeMode(m);
+                          },
+                        ),
+                      ),
+                    ),
+                    onTap: () {
+                      final next = AppTheme.themeModeNotifier.value == ThemeMode.dark
+                          ? ThemeMode.light
+                          : ThemeMode.dark;
+                      AppTheme.setThemeMode(next);
+                    },
+                  ),
+                  _corporateTile(
                     icon: Icons.notifications_active_outlined,
                     iconColor: AppColors.amber,
                     title: 'Compliance Notifications & Alerts',
@@ -1083,6 +1179,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: 'Data Management & Records Maintenance',
                     subtitle: 'Customer database pruning, invoice archiving, and wipe',
                     onTap: _openDataManagement,
+                  ),
+                  _corporateTile(
+                    icon: Icons.system_update_rounded,
+                    iconColor: AppColors.emerald,
+                    title: 'Check for App Updates',
+                    subtitle: 'Verify if a newer Windows or Android release is published',
+                    onTap: _checkUpdatesManual,
                   ),
                   _corporateTile(
                     icon: Icons.info_outline_rounded,

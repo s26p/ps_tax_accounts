@@ -24,8 +24,12 @@ class AppLockGate extends StatefulWidget {
   static bool _skipNextSessionLock = false;
   static int _suppressionDepth = 0;
 
+  static void suppressNextSessionLock() {
+    _skipNextSessionLock = true;
+  }
+
   static void setSessionActive(bool active, {bool skipImmediateLock = false}) {
-    if (active && skipImmediateLock && !sessionActiveNotifier.value) {
+    if (active && skipImmediateLock) {
       _skipNextSessionLock = true;
     }
     if (!active) {
@@ -369,27 +373,32 @@ class _AppLockGateState extends State<AppLockGate>
                       if (Firebase.apps.isNotEmpty) {
                         await FirebaseAuth.instance.signOut();
                       }
-                    } catch (_) {}
-                    final preferences = await SharedPreferences.getInstance();
-                    await preferences.setBool('is_offline_mode', false);
-                    await preferences.setBool('is_logged_in', false);
-                    AppLockGate.setSessionActive(false);
-                    if (!mounted) return;
-                    setState(() {
-                      _isLocked = false;
-                      _isChecking = false;
-                      _errorMessage = null;
-                    });
-                    final navigator = widget.navigatorKey?.currentState ??
-                        (mounted ? Navigator.maybeOf(context) : null);
-                    navigator?.pushAndRemoveUntil(
-                      MaterialPageRoute(
-                        builder: (_) => LoginScreen(
-                          isFirebaseAvailable: Firebase.apps.isNotEmpty,
+                      final preferences = await SharedPreferences.getInstance();
+                      await preferences.setBool('is_offline_mode', false);
+                      await preferences.setBool('is_logged_in', false);
+                      AppLockGate.setSessionActive(false);
+                      if (!mounted) return;
+                      setState(() {
+                        _isLocked = false;
+                        _isChecking = false;
+                        _errorMessage = null;
+                      });
+                      final navigator = widget.navigatorKey?.currentState ??
+                          (mounted ? Navigator.maybeOf(context) : null);
+                      navigator?.pushAndRemoveUntil(
+                        MaterialPageRoute(
+                          builder: (_) => LoginScreen(
+                            isFirebaseAvailable: Firebase.apps.isNotEmpty,
+                          ),
                         ),
-                      ),
-                      (route) => false,
-                    );
+                        (route) => false,
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      setState(() {
+                        _errorMessage = 'Sign out failed: $e';
+                      });
+                    }
                   },
                   icon: const Icon(Icons.logout_rounded, size: 16),
                   label: const Text(

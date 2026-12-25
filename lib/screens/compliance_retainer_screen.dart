@@ -340,6 +340,134 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
     }
   }
 
+  Future<void> _openBulkComplianceReminderSheet() async {
+    final pendingList = _filings
+        .where((f) =>
+            (f['status'] ?? 'PENDING').toString().toUpperCase() == 'PENDING' &&
+            (f['client_mobile'] ?? '').toString().trim().isNotEmpty)
+        .toList();
+    if (pendingList.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No pending filings with client mobile numbers found.'),
+        ),
+      );
+      return;
+    }
+
+    final selectedIds = pendingList
+        .map((f) => (f['id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet();
+    final sentIds = <int>{};
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final remainingQueue = pendingList.where((f) {
+            final id = (f['id'] as num?)?.toInt() ?? 0;
+            return selectedIds.contains(id) && !sentIds.contains(id);
+          }).toList();
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Bulk Compliance Docs Reminder (${sentIds.length}/${selectedIds.length} sent)',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 300),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: pendingList.length,
+                      itemBuilder: (_, idx) {
+                        final f = pendingList[idx];
+                        final id = (f['id'] as num?)?.toInt() ?? 0;
+                        final isSent = sentIds.contains(id);
+                        return CheckboxListTile(
+                          dense: true,
+                          value: selectedIds.contains(id),
+                          onChanged: isSent
+                              ? null
+                              : (v) => setModal(() {
+                                    if (v == true) {
+                                      selectedIds.add(id);
+                                    } else {
+                                      selectedIds.remove(id);
+                                    }
+                                  }),
+                          title: Text(
+                            '${f['client_name']} • ${f['filing_type']}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              decoration: isSent
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${f['period_label']} • Due: ${_formatDate(f['due_date'])} • ${f['client_mobile']}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: remainingQueue.isEmpty
+                          ? null
+                          : () async {
+                              final nextFiling = remainingQueue.first;
+                              final nid =
+                                  (nextFiling['id'] as num?)?.toInt() ?? 0;
+                              await _sendComplianceWhatsApp(nextFiling);
+                              if (ctx.mounted) {
+                                setModal(() => sentIds.add(nid));
+                              }
+                            },
+                      icon: const Icon(Icons.chat_rounded, size: 18),
+                      label: Text(
+                        remainingQueue.isEmpty
+                            ? 'All Selected Reminders Sent!'
+                            : 'Send Next WhatsApp (${remainingQueue.first['client_name']})',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openAddOrEditFiling({Map<String, dynamic>? existing}) async {
     if (_customers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -467,11 +595,16 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                         label: Text(
                             'Due: ${_formatDate(dueDate.toIso8601String())}'),
                         onPressed: () async {
+                          final minD = DateTime(2020);
+                          final maxD = DateTime(2040);
+                          final clamped = dueDate.isBefore(minD)
+                              ? minD
+                              : (dueDate.isAfter(maxD) ? maxD : dueDate);
                           final picked = await showDatePicker(
                             context: ctx,
-                            initialDate: dueDate,
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime(2035),
+                            initialDate: clamped,
+                            firstDate: minD,
+                            lastDate: maxD,
                           );
                           if (picked != null && ctx.mounted) {
                             setModal(() => dueDate = picked);
@@ -729,6 +862,29 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                     ),
                   ],
                 ),
+                if (gstPct > 0) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: gstType == 'WITHOUT_GST' ? 'LOCAL' : gstType,
+                    decoration: const InputDecoration(
+                      labelText: 'GST Supply Type',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'LOCAL',
+                        child: Text('LOCAL (CGST + SGST)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'INTERSTATE',
+                        child: Text('INTERSTATE (IGST)'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModal(() => gstType = v);
+                    },
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -754,11 +910,16 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                         label: Text(
                             'Next: ${_formatDate(nextDue.toIso8601String())}'),
                         onPressed: () async {
+                          final minD = DateTime(2020);
+                          final maxD = DateTime(2040);
+                          final clamped = nextDue.isBefore(minD)
+                              ? minD
+                              : (nextDue.isAfter(maxD) ? maxD : nextDue);
                           final picked = await showDatePicker(
                             context: ctx,
-                            initialDate: nextDue,
-                            firstDate: DateTime(2020),
-                            lastDate: DateTime(2035),
+                            initialDate: clamped,
+                            firstDate: minD,
+                            lastDate: maxD,
                           );
                           if (picked != null && ctx.mounted) {
                             setModal(() => nextDue = picked);
@@ -1081,6 +1242,21 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
           ],
         ),
         const SizedBox(height: 12),
+        if (pending > 0) ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: _openBulkComplianceReminderSheet,
+              icon: const Icon(Icons.campaign_rounded, size: 18),
+              label: Text('Bulk Docs Reminder ($pending Pending)'),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(

@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
+import '../services/firestore_sync_service.dart';
 import '../utils/validators.dart';
 
 class BankDetailsScreen extends StatefulWidget {
@@ -36,10 +37,19 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
   void initState() {
     super.initState();
     _loadBankDetails();
+    FirestoreSyncService.instance.syncEventNotifier.addListener(_onRemoteSync);
+  }
+
+  void _onRemoteSync() {
+    if (mounted && !_isSaving && !_isClearing) {
+      _loadBankDetails();
+    }
   }
 
   @override
   void dispose() {
+    FirestoreSyncService.instance.syncEventNotifier
+        .removeListener(_onRemoteSync);
     _bankNameController.dispose();
     _accountHolderController.dispose();
     _accountNumberController.dispose();
@@ -78,7 +88,8 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       if (!isBankDirty &&
           accNumber.isEmpty &&
           bankName.isEmpty &&
-          Firebase.apps.isNotEmpty) {
+          Firebase.apps.isNotEmpty &&
+          FirebaseAuth.instance.currentUser != null) {
         try {
           final doc = await FirebaseFirestore.instance
               .collection('pstc_company_profile')

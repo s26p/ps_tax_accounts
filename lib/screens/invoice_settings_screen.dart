@@ -40,7 +40,7 @@ class _InvoiceSettingsScreenState
 
   void _onRemoteSync() {
     if (mounted && !isSaving) {
-      loadNextInvoiceNumber();
+      loadSettings();
     }
   }
 
@@ -200,6 +200,7 @@ class _InvoiceSettingsScreenState
         'invoice_fy_series_enabled',
         fySeriesEnabled,
       );
+      FirestoreSyncService.markAppSettingsDirtyAndSync();
       await loadNextInvoiceNumber();
 
       if (!mounted) return;
