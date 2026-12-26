@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../services/tax_calculator_service.dart';
 import '../utils/financial_year.dart';
 
 class DatabaseHelper {
@@ -190,6 +191,8 @@ class DatabaseHelper {
       'client_licenses',
       'govt_fee_entries',
       'physical_documents',
+      'staff_payroll',
+      'whatsapp_templates',
     ];
 
     const columnDefinitions = <String, String>{
@@ -428,6 +431,10 @@ class DatabaseHelper {
           'CREATE INDEX IF NOT EXISTS idx_audit_checklists_cust ON audit_checklists(customer_id, fy_label, engagement_type)');
       await txn.execute(
           'CREATE INDEX IF NOT EXISTS idx_contra_transfers_date ON contra_transfers(transfer_date)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_staff_payroll_month ON staff_payroll(salary_month, payment_status)');
+      await txn.execute(
+          'CREATE INDEX IF NOT EXISTS idx_wa_tpl_cat ON whatsapp_templates(category, lang)');
     });
   }
 
@@ -1246,6 +1253,116 @@ class DatabaseHelper {
       )
     ''');
 
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS staff_payroll (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        staff_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'STAFF',
+        salary_month TEXT NOT NULL DEFAULT '',
+        working_days REAL NOT NULL DEFAULT 26,
+        present_days REAL NOT NULL DEFAULT 26,
+        leave_days REAL NOT NULL DEFAULT 0,
+        basic_salary REAL NOT NULL DEFAULT 0,
+        filing_commission REAL NOT NULL DEFAULT 0,
+        bonus REAL NOT NULL DEFAULT 0,
+        deductions REAL NOT NULL DEFAULT 0,
+        net_payable REAL NOT NULL DEFAULT 0,
+        payment_status TEXT NOT NULL DEFAULT 'UNPAID',
+        paid_date TEXT,
+        payment_mode TEXT NOT NULL DEFAULT 'Bank',
+        expense_id INTEGER,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS whatsapp_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'GENERAL',
+        lang TEXT NOT NULL DEFAULT 'EN',
+        body TEXT NOT NULL,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        sync_id TEXT,
+        cloud_id INTEGER,
+        sync_status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT,
+        updated_at TEXT,
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    final existingWaTpl = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM whatsapp_templates'),
+        ) ??
+        0;
+    if (existingWaTpl == 0) {
+      final nowIso = _nowUtcIso();
+      const defaultTemplates = [
+        (
+          'GSTR-3B Monthly Reminder (EN)',
+          'REGULAR_MONTHLY',
+          'EN',
+          'Dear {name} ({business}), kindly share your purchase bills & sales invoices for this month before 15th for timely GSTR-1 / GSTR-3B filing. Ignore if already sent. Regards, {office}',
+        ),
+        (
+          'GSTR-3B மாதாந்திர நினைவூட்டல் (தமிழ்)',
+          'REGULAR_MONTHLY',
+          'TA',
+          'வணக்கம் {name} ({business}), இந்த மாத GSTR-1 / GSTR-3B வரி தாக்கல் செய்ய விற்பனை & கொள்முதல் பில்களை 15-ம் தேதிக்குள் அனுப்பி வைக்கவும். நன்றி — {office}',
+        ),
+        (
+          'QRMP Quarterly PMT-06 / IFF Reminder',
+          'QRMP_QUARTERLY',
+          'EN',
+          'Dear {name}, under GST QRMP scheme please forward B2B invoices for IFF & confirm monthly PMT-06 tax challan payment before 25th. Regards, {office}',
+        ),
+        (
+          'Composition CMP-08 Quarterly Tax Reminder',
+          'COMPOSITION_CMP08',
+          'EN',
+          'Dear {name}, your quarterly GST Composition (CMP-08) due date is approaching (18th). Please share quarterly total turnover details for tax challan preparation. — {office}',
+        ),
+        (
+          'ITR Filing & 26AS Docs Request',
+          'PENDING_ITR',
+          'EN',
+          'Dear {name}, kindly share Form 16, Bank Statements (Apr-Mar), LIC/Mediclaim/Home Loan proofs for your ITR computation & AIS/26AS verification. Regards, {office}',
+        ),
+        (
+          'License / DSC Renewal Alert (EN & தமிழ்)',
+          'EXPIRING_LICENSES',
+          'TA',
+          'வணக்கம் {name}, உங்கள் FSSAI / Trade License / DSC புதுப்பிக்கும் தேதி நெருங்குகிறது. அபராதம் தவிர்க்க உடனடியாக ஆவணங்களைப் பகிரவும். — {office}',
+        ),
+      ];
+      var idx = 0;
+      for (final t in defaultTemplates) {
+        idx++;
+        await db.insert('whatsapp_templates', {
+          'title': t.$1,
+          'category': t.$2,
+          'lang': t.$3,
+          'body': t.$4,
+          'is_default': 1,
+          'sync_id': 'default_wa_tpl_$idx',
+          'sync_status': 'synced',
+          'version': 1,
+          'created_at': nowIso,
+          'updated_at': nowIso,
+        });
+      }
+    }
+
     final existingStaff = Sqflite.firstIntValue(
           await db.rawQuery('SELECT COUNT(*) FROM staff_members'),
         ) ??
@@ -1303,6 +1420,8 @@ class DatabaseHelper {
     'client_licenses',
     'govt_fee_entries',
     'physical_documents',
+    'staff_payroll',
+    'whatsapp_templates',
   };
 
   // Build a server-ready snapshot for one local sync queue item.
@@ -1864,6 +1983,35 @@ class DatabaseHelper {
         );
         break;
 
+      case 'staff_payroll':
+        rows = await db.rawQuery(
+          '''
+          SELECT staff_name, role, salary_month, working_days, present_days,
+                 leave_days, basic_salary, filing_commission, bonus,
+                 deductions, net_payable, payment_status, paid_date,
+                 payment_mode, expense_id, notes,
+                 created_at, updated_at, version
+          FROM staff_payroll
+          WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
+      case 'whatsapp_templates':
+        rows = await db.rawQuery(
+          '''
+          SELECT title, category, lang, body, is_default, notes,
+                 created_at, updated_at, version
+          FROM whatsapp_templates
+          WHERE id = ? AND sync_id = ?
+          LIMIT 1
+          ''',
+          [localId, syncId],
+        );
+        break;
+
       default:
         throw StateError('Unsupported local sync entity.');
     }
@@ -1933,6 +2081,8 @@ class DatabaseHelper {
       'client_licenses',
       'govt_fee_entries',
       'physical_documents',
+      'staff_payroll',
+      'whatsapp_templates',
     ];
 
     for (final table in tables) {
@@ -2020,11 +2170,13 @@ class DatabaseHelper {
       'client_licenses': 0,
       'govt_fee_entries': 0,
       'physical_documents': 0,
+      'staff_payroll': 0,
+      'whatsapp_templates': 0,
       'failed': 0,
     };
 
     const activeTypesSql =
-        "('firm_profiles', 'customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers', 'client_documents', 'cheque_pdc_entries', 'advance_tax_challans', 'staff_tasks', 'client_credentials', 'tax_notices', 'purchase_bills', 'fixed_assets', 'time_logs', 'tds_returns', 'audit_checklists', 'contra_transfers', 'service_jobs', 'client_enquiries', 'client_licenses', 'govt_fee_entries', 'physical_documents')";
+        "('firm_profiles', 'customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers', 'client_documents', 'cheque_pdc_entries', 'advance_tax_challans', 'staff_tasks', 'client_credentials', 'tax_notices', 'purchase_bills', 'fixed_assets', 'time_logs', 'tds_returns', 'audit_checklists', 'contra_transfers', 'service_jobs', 'client_enquiries', 'client_licenses', 'govt_fee_entries', 'physical_documents', 'staff_payroll', 'whatsapp_templates')";
 
     final pendingRows = await db.rawQuery('''
       SELECT entity_type, COUNT(*) AS cnt
@@ -2098,6 +2250,8 @@ class DatabaseHelper {
                WHEN 'client_licenses' THEN COALESCE(cl.license_type, 'License') || ' #' || COALESCE(NULLIF(cl.license_number, ''), sq.local_id || '')
                WHEN 'govt_fee_entries' THEN COALESCE(NULLIF(gf.description, ''), 'Govt Fee #' || sq.local_id)
                WHEN 'physical_documents' THEN COALESCE(NULLIF(pd.doc_item, ''), 'Doc #' || sq.local_id)
+               WHEN 'staff_payroll' THEN COALESCE(NULLIF(sp.staff_name, ''), 'Payroll #' || sq.local_id)
+               WHEN 'whatsapp_templates' THEN COALESCE(NULLIF(wt.title, ''), 'Template #' || sq.local_id)
                ELSE sq.entity_type || ' #' || sq.local_id
              END AS display_label,
              CASE sq.entity_type
@@ -2126,6 +2280,8 @@ class DatabaseHelper {
                WHEN 'client_licenses' THEN COALESCE(cl.expiry_date, '')
                WHEN 'govt_fee_entries' THEN COALESCE(gf.fee_type, '')
                WHEN 'physical_documents' THEN COALESCE(pd.status, '')
+               WHEN 'staff_payroll' THEN COALESCE(sp.salary_month, '')
+               WHEN 'whatsapp_templates' THEN COALESCE(wt.category, '')
                ELSE ''
              END AS secondary_label
       FROM sync_queue sq
@@ -2158,7 +2314,9 @@ class DatabaseHelper {
       LEFT JOIN client_licenses cl ON sq.entity_type = 'client_licenses' AND cl.id = sq.local_id
       LEFT JOIN govt_fee_entries gf ON sq.entity_type = 'govt_fee_entries' AND gf.id = sq.local_id
       LEFT JOIN physical_documents pd ON sq.entity_type = 'physical_documents' AND pd.id = sq.local_id
-      WHERE sq.entity_type IN ('firm_profiles', 'customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers', 'client_documents', 'cheque_pdc_entries', 'advance_tax_challans', 'staff_tasks', 'client_credentials', 'tax_notices', 'purchase_bills', 'fixed_assets', 'time_logs', 'tds_returns', 'audit_checklists', 'contra_transfers', 'service_jobs', 'client_enquiries', 'client_licenses', 'govt_fee_entries', 'physical_documents')
+      LEFT JOIN staff_payroll sp ON sq.entity_type = 'staff_payroll' AND sp.id = sq.local_id
+      LEFT JOIN whatsapp_templates wt ON sq.entity_type = 'whatsapp_templates' AND wt.id = sq.local_id
+      WHERE sq.entity_type IN ('firm_profiles', 'customers', 'invoices', 'payments', 'expenses', 'catalog_items', 'compliance_filings', 'recurring_retainers', 'client_documents', 'cheque_pdc_entries', 'advance_tax_challans', 'staff_tasks', 'client_credentials', 'tax_notices', 'purchase_bills', 'fixed_assets', 'time_logs', 'tds_returns', 'audit_checklists', 'contra_transfers', 'service_jobs', 'client_enquiries', 'client_licenses', 'govt_fee_entries', 'physical_documents', 'staff_payroll', 'whatsapp_templates')
       ORDER BY sq.attempts DESC, sq.id ASC
       LIMIT ?
       ''',
@@ -2216,7 +2374,9 @@ class DatabaseHelper {
         WHEN 'client_licenses' THEN 22
         WHEN 'govt_fee_entries' THEN 23
         WHEN 'physical_documents' THEN 24
-        ELSE 25
+        WHEN 'staff_payroll' THEN 25
+        WHEN 'whatsapp_templates' THEN 26
+        ELSE 27
       END ASC, id ASC''',
       limit: safeLimit,
     );
@@ -5203,6 +5363,162 @@ class DatabaseHelper {
       });
     });
   }
+
+  Future<void> applyRemoteStaffPayroll(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'staff_payroll',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('staff_payroll', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'staff_payroll', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'staff_payroll',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'staff_payroll',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'staff_payroll', syncId)) return;
+        }
+
+        final data = <String, dynamic>{
+          'staff_name': remote['staff_name']?.toString() ?? 'Staff',
+          'role': remote['role']?.toString() ?? 'STAFF',
+          'salary_month': remote['salary_month']?.toString() ?? '',
+          'working_days': (remote['working_days'] as num?)?.toDouble() ?? 26.0,
+          'present_days': (remote['present_days'] as num?)?.toDouble() ?? 26.0,
+          'leave_days': (remote['leave_days'] as num?)?.toDouble() ?? 0.0,
+          'basic_salary': (remote['basic_salary'] as num?)?.toDouble() ?? 0.0,
+          'filing_commission': (remote['filing_commission'] as num?)?.toDouble() ?? 0.0,
+          'bonus': (remote['bonus'] as num?)?.toDouble() ?? 0.0,
+          'deductions': (remote['deductions'] as num?)?.toDouble() ?? 0.0,
+          'net_payable': (remote['net_payable'] as num?)?.toDouble() ?? 0.0,
+          'payment_status': remote['payment_status']?.toString() ?? 'UNPAID',
+          'paid_date': _safeIsoString(remote['paid_date']),
+          'payment_mode': remote['payment_mode']?.toString() ?? 'Bank',
+          'expense_id': (remote['expense_id'] as num?)?.toInt(),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('staff_payroll', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('staff_payroll', data);
+        }
+      });
+    });
+  }
+
+  Future<void> applyRemoteWhatsappTemplate(Map<String, dynamic> remote) {
+    return _runRemoteSyncSerialized(() async {
+      final db = await database;
+      final syncId = remote['sync_id']?.toString() ?? '';
+      if (syncId.isEmpty) return;
+
+      final deletedAt = _safeIsoString(remote['deleted_at']);
+      if (deletedAt != null && deletedAt.isNotEmpty) {
+        await db.transaction((txn) async {
+          final existing = await txn.query(
+            'whatsapp_templates',
+            columns: ['sync_status', 'version', 'updated_at'],
+            where: 'sync_id = ?',
+            whereArgs: [syncId],
+            limit: 1,
+          );
+          if (existing.isEmpty) return;
+          if (!_shouldApplyRemoteDelete(existing.first, remote, deletedAt)) return;
+          await txn.delete('whatsapp_templates', where: 'sync_id = ?', whereArgs: [syncId]);
+          await _clearTargetedSyncQueue(txn, 'whatsapp_templates', [syncId]);
+        });
+        return;
+      }
+
+      final remoteVersion = _safeInt(remote['version'], 1);
+      final nowIso = _nowUtcIso();
+
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'whatsapp_templates',
+          where: 'sync_id = ?',
+          whereArgs: [syncId],
+          limit: 1,
+        );
+        final baseUpdated = _safeIsoString(remote['updated_at']) ?? nowIso;
+        if (existing.isNotEmpty) {
+          if (!await _prepareRemoteUpdate(
+            txn,
+            entityType: 'whatsapp_templates',
+            syncId: syncId,
+            existingRow: existing.first,
+            incomingData: {'version': remoteVersion, 'updated_at': baseUpdated},
+          )) {
+            return;
+          }
+        } else {
+          if (await _hasPendingDeleteTombstone(txn, 'whatsapp_templates', syncId)) return;
+        }
+
+        final data = <String, dynamic>{
+          'title': remote['title']?.toString() ?? 'Template',
+          'category': remote['category']?.toString() ?? 'GENERAL',
+          'lang': remote['lang']?.toString() ?? 'EN',
+          'body': remote['body']?.toString() ?? '',
+          'is_default': _safeInt(remote['is_default'], 0),
+          'notes': remote['notes']?.toString(),
+          'sync_id': syncId,
+          'version': remoteVersion,
+          'sync_status': 'synced',
+          'created_at': _safeIsoString(remote['created_at']) ?? nowIso,
+          'updated_at': baseUpdated,
+          'deleted_at': null,
+        };
+
+        if (existing.isNotEmpty) {
+          await txn.update('whatsapp_templates', data, where: 'sync_id = ?', whereArgs: [syncId]);
+        } else {
+          await txn.insert('whatsapp_templates', data);
+        }
+      });
+    });
+  }
   // ============================================================
   // REPAIR INVOICE ITEMS TABLE
   // ============================================================
@@ -5542,7 +5858,7 @@ class DatabaseHelper {
       dbPath,
 
       // Existing database version retained.
-      version: 17,
+      version: 18,
 
       // ==========================================================
       // CREATE DATABASE
@@ -9635,6 +9951,11 @@ class DatabaseHelper {
         'catalog': [],
         'expenses': [],
         'filings': [],
+        'jobs': [],
+        'enquiries': [],
+        'licenses': [],
+        'notices': [],
+        'physical_docs': [],
       };
     }
 
@@ -9643,11 +9964,16 @@ class DatabaseHelper {
     final catalog = await getCatalogItems();
     final expenses = await getExpenses();
     final filings = await getComplianceFilings();
+    final jobs = await getServiceJobs();
+    final enquiries = await getClientEnquiries();
+    final licenses = await getClientLicenses();
+    final notices = await getTaxNotices();
+    final physicalDocs = await getPhysicalDocuments();
 
     return {
       'customers': customers
           .where((c) {
-            return '${c['name'] ?? ''} ${c['business_name'] ?? ''} ${c['mobile'] ?? ''} ${c['gstin'] ?? ''} ${c['pan'] ?? ''}'
+            return '${c['name'] ?? ''} ${c['business_name'] ?? ''} ${c['mobile'] ?? ''} ${c['gstin'] ?? ''} ${c['pan'] ?? ''} ${c['gst_scheme'] ?? ''}'
                 .toLowerCase()
                 .contains(q);
           })
@@ -9671,7 +9997,7 @@ class DatabaseHelper {
           .toList(),
       'expenses': expenses
           .where((e) {
-            return '${e['title'] ?? ''} ${e['category'] ?? ''} ${e['vendor_name'] ?? ''}'
+            return '${e['title'] ?? ''} ${e['category'] ?? ''} ${e['vendor_name'] ?? ''} ${e['invoice_no'] ?? ''}'
                 .toLowerCase()
                 .contains(q);
           })
@@ -9680,6 +10006,46 @@ class DatabaseHelper {
       'filings': filings
           .where((f) {
             return '${f['filing_type'] ?? ''} ${f['period_label'] ?? ''} ${f['client_name'] ?? ''} ${f['status'] ?? ''} ${f['arn_ack_no'] ?? ''}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'jobs': jobs
+          .where((j) {
+            return '${j['job_title'] ?? ''} ${j['job_type'] ?? ''} ${j['display_client'] ?? ''} ${j['client_name'] ?? ''} ${j['arn_reference'] ?? ''} ${j['status'] ?? ''}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'enquiries': enquiries
+          .where((e) {
+            return '${e['prospect_name'] ?? ''} ${e['business_name'] ?? ''} ${e['mobile'] ?? ''} ${e['service_needed'] ?? ''} ${e['status'] ?? ''}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'licenses': licenses
+          .where((l) {
+            return '${l['license_type'] ?? ''} ${l['license_number'] ?? ''} ${l['customer_name'] ?? ''} ${l['issuing_authority'] ?? ''}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'notices': notices
+          .where((n) {
+            return '${n['authority'] ?? ''} ${n['section_code'] ?? ''} ${n['din_number'] ?? ''} ${n['customer_name'] ?? ''} ${n['status'] ?? ''}'
+                .toLowerCase()
+                .contains(q);
+          })
+          .take(6)
+          .toList(),
+      'physical_docs': physicalDocs
+          .where((d) {
+            return '${d['doc_item'] ?? ''} ${d['doc_category'] ?? ''} ${d['rack_location'] ?? ''} ${d['customer_name'] ?? ''} ${d['status'] ?? ''}'
                 .toLowerCase()
                 .contains(q);
           })
@@ -9906,6 +10272,8 @@ class DatabaseHelper {
       await txn.delete('client_licenses');
       await txn.delete('govt_fee_entries');
       await txn.delete('physical_documents');
+      await txn.delete('staff_payroll');
+      await txn.delete('whatsapp_templates');
       await txn.delete('client_credentials');
       await txn.delete('tax_notices');
       await txn.delete('purchase_bills');
@@ -12699,5 +13067,539 @@ class DatabaseHelper {
         ((b['billedAmount'] as num?) ?? 0.0)
             .compareTo((a['billedAmount'] as num?) ?? 0.0));
     return list;
+  }
+
+  // ============================================================
+  // GSTR-2B MATCHABLE BOOKS (EXPENSES + PURCHASE BILLS)
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getGstr2bMatchableBooks({
+    String? fyLabel,
+    DateTime? month,
+  }) async {
+    bool matchesFilter(dynamic rawDate) {
+      final dt = FinancialYear.parseDate(rawDate);
+      if (month != null) {
+        return dt != null && dt.year == month.year && dt.month == month.month;
+      }
+      if (fyLabel != null && fyLabel != FinancialYear.allTime) {
+        return FinancialYear.matches(rawDate, fyLabel);
+      }
+      return true;
+    }
+
+    final expenses = await getExpenses(fyLabel: fyLabel);
+    final purchaseBills = await getPurchaseBills(fyLabel: fyLabel);
+    final combined = <Map<String, dynamic>>[];
+
+    for (final e in expenses) {
+      if (!matchesFilter(e['expense_date'])) continue;
+      final gst = (e['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      if (gst <= 0) continue;
+      combined.add({
+        'source_type': 'EXPENSE',
+        'id': (e['id'] as num?)?.toInt() ?? 0,
+        'vendor_gstin': (e['vendor_gstin'] ?? '').toString().trim().toUpperCase(),
+        'vendor_name': (e['vendor_name'] ?? e['title'] ?? 'Expense').toString().trim(),
+        'invoice_no': (e['invoice_no'] ?? e['receipt_ref'] ?? '').toString().trim(),
+        'bill_date': (e['expense_date'] ?? '').toString(),
+        'gst_amount': _round2(gst),
+      });
+    }
+
+    for (final pb in purchaseBills) {
+      if (!matchesFilter(pb['bill_date'])) continue;
+      final dt = (pb['doc_type'] ?? 'PURCHASE').toString().trim().toUpperCase();
+      if (dt == 'DEBIT_NOTE') continue;
+      final gst = (pb['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      if (gst <= 0) continue;
+      combined.add({
+        'source_type': 'PURCHASE_BILL',
+        'id': (pb['id'] as num?)?.toInt() ?? 0,
+        'vendor_gstin': (pb['vendor_gstin'] ?? '').toString().trim().toUpperCase(),
+        'vendor_name': (pb['vendor_name'] ?? 'Vendor').toString().trim(),
+        'invoice_no': (pb['bill_number'] ?? '').toString().trim(),
+        'bill_date': (pb['bill_date'] ?? '').toString(),
+        'gst_amount': _round2(gst),
+      });
+    }
+
+    return combined;
+  }
+
+  // ============================================================
+  // CLIENT COMPLIANCE DOSSIER & GST THRESHOLD SNAPSHOT
+  // ============================================================
+
+  Future<Map<String, dynamic>> getClientComplianceDossier(
+    int customerId, {
+    String? fyLabel,
+  }) async {
+    final cust = await getCustomerById(customerId) ?? <String, dynamic>{};
+    final effectiveFy = (fyLabel == null || fyLabel.isEmpty)
+        ? FinancialYear.current
+        : fyLabel;
+
+    final invs = await getCustomerInvoices(customerId);
+    double fyTaxableTurnover = 0.0;
+    double fyBilled = 0.0;
+    for (final inv in invs) {
+      if (effectiveFy != FinancialYear.allTime &&
+          !FinancialYear.matches(inv['invoice_date'], effectiveFy)) {
+        continue;
+      }
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().toUpperCase();
+      if (dt == 'QUOTATION') continue;
+      final sub = ((inv['subtotal'] as num?)?.toDouble() ?? 0.0) -
+          ((inv['discount_amount'] as num?)?.toDouble() ?? 0.0);
+      final tot = (inv['total'] as num?)?.toDouble() ?? 0.0;
+      if (dt == 'CREDIT_NOTE') {
+        fyTaxableTurnover -= sub;
+        fyBilled -= tot;
+      } else {
+        fyTaxableTurnover += sub;
+        fyBilled += tot;
+      }
+    }
+    fyTaxableTurnover = _round2(fyTaxableTurnover.clamp(0.0, double.infinity));
+    fyBilled = _round2(fyBilled.clamp(0.0, double.infinity));
+
+    final totalInvoiced = await getCustomerTotalInvoiced(customerId);
+    final totalPaid = await getCustomerTotalPaid(customerId);
+    final outstanding = await getCustomerOutstanding(customerId);
+
+    final filings = await getComplianceFilings(customerId: customerId);
+    final notices = await getTaxNotices(customerId: customerId);
+    final openNotices = notices
+        .where((n) => n['status'] != 'CLOSED' && n['status'] != 'REPLIED')
+        .toList();
+    final licenses = await getClientLicenses(customerId: customerId);
+    final feeSummary = await getGovtFeeBalanceSummary(customerId: customerId);
+    final govtFeeRec = (feeSummary['netRecoverable'] as num?)?.toDouble() ?? 0.0;
+    final physDocs = await getPhysicalDocuments(
+      customerId: customerId,
+      statusFilter: 'IN_OFFICE',
+    );
+
+    final scheme = (cust['gst_scheme'] ?? 'REGULAR_MONTHLY').toString();
+    final threshold = TaxCalculatorService.evaluateGstThreshold(
+      annualTurnover: fyTaxableTurnover,
+      currentScheme: scheme,
+    );
+
+    return {
+      'customer': cust,
+      'fyLabel': effectiveFy,
+      'fyTaxableTurnover': fyTaxableTurnover,
+      'fyBilled': fyBilled,
+      'totalInvoiced': _round2(totalInvoiced),
+      'totalPaid': _round2(totalPaid),
+      'outstanding': _round2(outstanding),
+      'govtFeeRecoverable': _round2(govtFeeRec),
+      'docsInOfficeCount': physDocs.length,
+      'filings': filings,
+      'pendingFilingsCount':
+          filings.where((f) => f['status'] == 'PENDING').length,
+      'filedFilingsCount':
+          filings.where((f) => f['status'] == 'FILED').length,
+      'notices': openNotices,
+      'licenses': licenses,
+      'threshold': threshold,
+    };
+  }
+
+  // ============================================================
+  // PRACTICE HR PAYROLL & SALARY EXPENSE INTEGRATION
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getStaffPayrollEntries({
+    String? salaryMonth,
+  }) async {
+    final db = await database;
+    final hasMonth = salaryMonth != null &&
+        salaryMonth.trim().isNotEmpty &&
+        salaryMonth != 'ALL';
+    return await db.query(
+      'staff_payroll',
+      where: hasMonth ? 'salary_month = ?' : null,
+      whereArgs: hasMonth ? [salaryMonth.trim()] : null,
+      orderBy: 'salary_month DESC, id DESC',
+    );
+  }
+
+  static double computePayrollNetPayable(Map<String, dynamic> entry) {
+    final workDays = (entry['working_days'] as num?)?.toDouble() ?? 26.0;
+    final presDays = (entry['present_days'] as num?)?.toDouble() ?? 26.0;
+    final basic = (entry['basic_salary'] as num?)?.toDouble() ?? 0.0;
+    final comm = (entry['filing_commission'] as num?)?.toDouble() ?? 0.0;
+    final bonus = (entry['bonus'] as num?)?.toDouble() ?? 0.0;
+    final ded = (entry['deductions'] as num?)?.toDouble() ?? 0.0;
+    final earnedBasic = workDays > 0 ? basic * (presDays / workDays) : basic;
+    return _round2((earnedBasic + comm + bonus - ded).clamp(0.0, double.infinity));
+  }
+
+  Future<int> saveStaffPayrollEntry(Map<String, dynamic> entry) async {
+    final db = await database;
+    final actor = await getActiveStaffName();
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(entry);
+    final rawId = (data.remove('id') as num?)?.toInt();
+
+    if (data['net_payable'] == null || ((data['net_payable'] as num?)?.toDouble() ?? 0.0) <= 0.0) {
+      data['net_payable'] = computePayrollNetPayable(data);
+    }
+
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('staff_payroll', data, where: 'id = ?', whereArgs: [rawId]);
+      await logAuditAction(
+        action: 'UPDATE',
+        entityType: 'staff_payroll',
+        entityId: rawId,
+        staffName: actor,
+        summary: 'Updated payroll for ${data['staff_name'] ?? ''} (${data['salary_month'] ?? ''})',
+      );
+      return rawId;
+    }
+
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    final id = await db.insert('staff_payroll', data);
+    if (id > 0) {
+      await logAuditAction(
+        action: 'CREATE',
+        entityType: 'staff_payroll',
+        entityId: id,
+        staffName: actor,
+        summary: 'Created payroll for ${data['staff_name'] ?? ''} (${data['salary_month'] ?? ''})',
+      );
+    }
+    return id;
+  }
+
+  Future<int> deleteStaffPayrollEntry(int id) async {
+    final db = await database;
+    return await db.delete('staff_payroll', where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// Marks payroll as PAID and posts an Office Expense ('Staff Salary') automatically (idempotent).
+  Future<int> markStaffPayrollPaidAsExpense({
+    required int payrollId,
+    String paymentMode = 'Bank',
+    String? paidDate,
+  }) async {
+    final db = await database;
+    final rows = await db.query(
+      'staff_payroll',
+      where: 'id = ?',
+      whereArgs: [payrollId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Payroll entry #$payrollId not found.');
+    }
+    final p = rows.first;
+    final existingExpId = (p['expense_id'] as num?)?.toInt();
+    if (p['payment_status'] == 'PAID' && existingExpId != null && existingExpId > 0) {
+      return existingExpId;
+    }
+
+    final effectiveDate = (paidDate != null && paidDate.trim().isNotEmpty)
+        ? paidDate.trim()
+        : DateTime.now().toIso8601String().split('T').first;
+    final staffName = (p['staff_name'] ?? 'Staff').toString();
+    final month = (p['salary_month'] ?? '').toString();
+    final netAmt = _round2((p['net_payable'] as num?)?.toDouble() ?? 0.0);
+
+    final expId = await insertExpense({
+      'title': 'Salary: $staffName ($month)',
+      'category': 'Staff Salary',
+      'vendor_name': staffName,
+      'amount': netAmt,
+      'gst_amount': 0.0,
+      'gst_type': 'LOCAL',
+      'payment_mode': paymentMode,
+      'expense_date': effectiveDate,
+      'receipt_ref': 'PAYROLL-$payrollId',
+      'notes': 'Auto-posted from Staff Payroll ($month)',
+    });
+
+    await db.update(
+      'staff_payroll',
+      {
+        'payment_status': 'PAID',
+        'paid_date': effectiveDate,
+        'payment_mode': paymentMode,
+        'expense_id': expId,
+      },
+      where: 'id = ?',
+      whereArgs: [payrollId],
+    );
+    return expId;
+  }
+
+  // ============================================================
+  // BILINGUAL WHATSAPP TEMPLATES & COHORT QUEUE
+  // ============================================================
+
+  Future<List<Map<String, dynamic>>> getWhatsappTemplates({
+    String? category,
+    String? lang,
+  }) async {
+    final db = await database;
+    final where = <String>[];
+    final args = <Object?>[];
+    if (category != null && category.isNotEmpty && category != 'ALL') {
+      where.add('UPPER(category) = UPPER(?)');
+      args.add(category);
+    }
+    if (lang != null && lang.isNotEmpty && lang != 'ALL') {
+      where.add('UPPER(lang) = UPPER(?)');
+      args.add(lang);
+    }
+    return await db.query(
+      'whatsapp_templates',
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'is_default DESC, id DESC',
+    );
+  }
+
+  Future<int> saveWhatsappTemplate(Map<String, dynamic> tpl) async {
+    final db = await database;
+    final nowIso = _nowUtcIso();
+    final data = Map<String, dynamic>.from(tpl);
+    final rawId = (data.remove('id') as num?)?.toInt();
+    if (rawId != null && rawId > 0) {
+      data.remove('updated_at');
+      data.remove('sync_status');
+      data.remove('version');
+      await db.update('whatsapp_templates', data, where: 'id = ?', whereArgs: [rawId]);
+      return rawId;
+    }
+    data['created_at'] ??= nowIso;
+    data['updated_at'] = nowIso;
+    return await db.insert('whatsapp_templates', data);
+  }
+
+  Future<int> deleteWhatsappTemplate(int id) async {
+    final db = await database;
+    return await db.delete('whatsapp_templates', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, dynamic>>> getBroadcastClientsForCohort(
+    String cohort,
+  ) async {
+    final customers = await getCustomers();
+    final cUpper = cohort.trim().toUpperCase();
+    if (cUpper == 'ALL' || cUpper == 'GENERAL') {
+      return customers
+          .where((c) => (c['mobile'] ?? '').toString().trim().isNotEmpty)
+          .toList();
+    }
+    if (cUpper == 'REGULAR_MONTHLY' ||
+        cUpper == 'QRMP_QUARTERLY' ||
+        cUpper == 'COMPOSITION_CMP08') {
+      return customers.where((c) {
+        final mob = (c['mobile'] ?? '').toString().trim();
+        final scheme = (c['gst_scheme'] ?? 'REGULAR_MONTHLY').toString().trim().toUpperCase();
+        return mob.isNotEmpty && scheme == cUpper;
+      }).toList();
+    }
+    if (cUpper == 'PENDING_ITR') {
+      final filings = await getComplianceFilings();
+      final pendingItrCustIds = filings
+          .where((f) =>
+              (f['filing_type'] ?? '').toString().toUpperCase().contains('ITR') &&
+              (f['status'] ?? '').toString().toUpperCase() != 'FILED')
+          .map((f) => (f['customer_id'] as num?)?.toInt() ?? 0)
+          .toSet();
+      return customers.where((c) {
+        final mob = (c['mobile'] ?? '').toString().trim();
+        final cid = (c['id'] as num?)?.toInt() ?? 0;
+        return mob.isNotEmpty && pendingItrCustIds.contains(cid);
+      }).toList();
+    }
+    if (cUpper == 'EXPIRING_LICENSES') {
+      final expLic = await getExpiringClientLicenses(daysThreshold: 60);
+      final expDsc = await getExpiringDscCustomers(daysThreshold: 30);
+      final targetIds = <int>{
+        ...expLic.map((l) => (l['customer_id'] as num?)?.toInt() ?? 0),
+        ...expDsc.map((d) => (d['id'] as num?)?.toInt() ?? 0),
+      };
+      return customers.where((c) {
+        final mob = (c['mobile'] ?? '').toString().trim();
+        final cid = (c['id'] as num?)?.toInt() ?? 0;
+        return mob.isNotEmpty && targetIds.contains(cid);
+      }).toList();
+    }
+    return customers
+        .where((c) => (c['mobile'] ?? '').toString().trim().isNotEmpty)
+        .toList();
+  }
+
+  // ============================================================
+  // FINAL ACCOUNTS LEDGER AGGREGATOR (TB / P&L / BALANCE SHEET)
+  // ============================================================
+
+  Future<Map<String, dynamic>> getFinalAccountsData({
+    String? fyLabel,
+    int? customerId,
+  }) async {
+    final effectiveFy = (fyLabel == null || fyLabel.isEmpty)
+        ? FinancialYear.current
+        : fyLabel;
+
+    final allInvoices = (customerId != null && customerId > 0)
+        ? await getCustomerInvoices(customerId)
+        : await getInvoices();
+    final allPayments = await getAllPayments();
+    final allExpenses =
+        customerId != null && customerId > 0 ? const <Map<String, dynamic>>[] : await getExpenses(fyLabel: effectiveFy);
+    final allPurchasesRaw = await getPurchaseBills(fyLabel: effectiveFy);
+    final allPurchases = (customerId != null && customerId > 0)
+        ? allPurchasesRaw
+            .where((pb) => (pb['customer_id'] as num?)?.toInt() == customerId)
+            .toList()
+        : allPurchasesRaw;
+    final allAssets = await getFixedAssets(
+      customerId: customerId,
+      fyLabel: effectiveFy == FinancialYear.allTime ? null : effectiveFy,
+    );
+    final contra =
+        customerId != null && customerId > 0 ? const <Map<String, dynamic>>[] : await getContraTransfers(fyLabel: effectiveFy);
+    final feeSummary = await getGovtFeeBalanceSummary(customerId: customerId);
+
+    bool inFy(dynamic rawDate) {
+      if (effectiveFy == FinancialYear.allTime) return true;
+      return FinancialYear.matches(rawDate, effectiveFy);
+    }
+
+    double salesTaxable = 0.0;
+    double outGst = 0.0;
+    double sundriesReceivable = 0.0;
+    for (final inv in allInvoices) {
+      if (!inFy(inv['invoice_date'])) continue;
+      final dt = (inv['doc_type'] ?? 'INVOICE').toString().toUpperCase();
+      if (dt == 'QUOTATION') continue;
+      final sub = ((inv['subtotal'] as num?)?.toDouble() ?? 0.0) -
+          ((inv['discount_amount'] as num?)?.toDouble() ?? 0.0);
+      final gst = (inv['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      final tot = (inv['total'] as num?)?.toDouble() ?? 0.0;
+      final paid = (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      if (dt == 'CREDIT_NOTE') {
+        salesTaxable -= sub;
+        outGst -= gst;
+      } else {
+        salesTaxable += sub;
+        outGst += gst;
+        if ((inv['payment_status'] ?? '').toString().toUpperCase() != 'PAID') {
+          sundriesReceivable += (tot - paid).clamp(0.0, double.infinity);
+        }
+      }
+    }
+
+    double purchaseTaxable = 0.0;
+    double inputGst = 0.0;
+    double sundriesPayable = 0.0;
+    for (final pb in allPurchases) {
+      if (!inFy(pb['bill_date'])) continue;
+      final dt = (pb['doc_type'] ?? 'PURCHASE').toString().toUpperCase();
+      final sign = dt == 'DEBIT_NOTE' ? -1.0 : 1.0;
+      final sub = (pb['taxable_amount'] as num?)?.toDouble() ?? 0.0;
+      final gst = (pb['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      final tot = (pb['total'] as num?)?.toDouble() ?? 0.0;
+      final paid = (pb['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      purchaseTaxable += sign * sub;
+      if (((pb['itc_eligible'] as num?)?.toInt() ?? 1) == 1) {
+        inputGst += sign * gst;
+      }
+      if (dt != 'DEBIT_NOTE' && (pb['payment_status'] ?? '').toString().toUpperCase() != 'PAID') {
+        sundriesPayable += (tot - paid).clamp(0.0, double.infinity);
+      }
+    }
+
+    final expByCat = <String, double>{};
+    double expCashPaid = 0.0;
+    double expBankPaid = 0.0;
+    for (final ex in allExpenses) {
+      if (!inFy(ex['expense_date'])) continue;
+      final cat = (ex['category'] ?? 'Office Expense').toString().trim();
+      final amt = (ex['amount'] as num?)?.toDouble() ?? 0.0;
+      final gst = (ex['gst_amount'] as num?)?.toDouble() ?? 0.0;
+      final netCost = (amt - gst).clamp(0.0, double.infinity);
+      expByCat[cat] = _round2((expByCat[cat] ?? 0.0) + netCost);
+      inputGst += gst;
+      final mode = (ex['payment_mode'] ?? 'Cash').toString().toLowerCase();
+      if (mode == 'cash') {
+        expCashPaid += amt;
+      } else {
+        expBankPaid += amt;
+      }
+    }
+
+    double cashColl = 0.0;
+    double bankColl = 0.0;
+    double tdsRec = 0.0;
+    for (final p in allPayments) {
+      if (customerId != null &&
+          customerId > 0 &&
+          (p['customer_id'] as num?)?.toInt() != customerId) {
+        continue;
+      }
+      if (!inFy(p['payment_date'])) continue;
+      final amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
+      final tds = (p['tds_amount'] as num?)?.toDouble() ?? 0.0;
+      tdsRec += tds;
+      final mode = (p['payment_mode'] ?? 'Cash').toString().toLowerCase();
+      if (mode == 'cash') {
+        cashColl += amt;
+      } else {
+        bankColl += amt;
+      }
+    }
+
+    for (final ct in contra) {
+      final amt = (ct['amount'] as num?)?.toDouble() ?? 0.0;
+      final fromAcc = (ct['from_account'] ?? '').toString().toLowerCase();
+      final toAcc = (ct['to_account'] ?? '').toString().toLowerCase();
+      if (fromAcc == 'cash' && toAcc != 'cash') {
+        expCashPaid += amt;
+        bankColl += amt;
+      } else if (fromAcc != 'cash' && toAcc == 'cash') {
+        expBankPaid += amt;
+        cashColl += amt;
+      }
+    }
+
+    double closingWdv = 0.0;
+    double depTotal = 0.0;
+    for (final a in allAssets) {
+      final calc = computeAssetDepreciation(a);
+      closingWdv += calc['closingWdv'] ?? 0.0;
+      depTotal += calc['depreciation'] ?? 0.0;
+    }
+
+    return {
+      'fyLabel': effectiveFy,
+      'totalSalesTaxable': _round2(salesTaxable.clamp(0.0, double.infinity)),
+      'outputGstCollected': _round2(outGst.clamp(0.0, double.infinity)),
+      'totalPurchasesTaxable': _round2(purchaseTaxable.clamp(0.0, double.infinity)),
+      'inputGstClaimed': _round2(inputGst.clamp(0.0, double.infinity)),
+      'expensesByCategory': expByCat,
+      'totalCashCollected': _round2(cashColl),
+      'totalBankCollected': _round2(bankColl),
+      'totalExpensesCashPaid': _round2(expCashPaid),
+      'totalExpensesBankPaid': _round2(expBankPaid),
+      'sundriesReceivable': _round2(sundriesReceivable),
+      'sundriesPayable': _round2(sundriesPayable),
+      'fixedAssetsClosingWdv': _round2(closingWdv),
+      'depreciationTotal': _round2(depTotal),
+      'tdsReceivableAsset': _round2(tdsRec),
+      'govtFeeNetRecoverable':
+          _round2((feeSummary['netRecoverable'] as num?)?.toDouble() ?? 0.0),
+    };
   }
 }

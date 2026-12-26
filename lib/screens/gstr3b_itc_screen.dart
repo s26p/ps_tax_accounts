@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 import '../database/database_helper.dart';
 import '../services/csv_export_service.dart';
 import '../services/firestore_sync_service.dart';
+import '../services/tax_calculator_service.dart';
 import '../services/tax_report_pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
@@ -115,8 +116,14 @@ class Gstr2bReconciler {
         .where((e) => ((e['gst_amount'] as num?)?.toDouble() ?? 0.0) > 0.0)
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
-    final matchedBookIds = <int>{};
+    final matchedBookKeys = <String>{};
     final out = <Map<String, dynamic>>[];
+
+    String bookKeyFor(Map<String, dynamic> b, int index) {
+      final src = (b['source_type'] ?? 'BOOK').toString();
+      final idPart = b['id']?.toString() ?? 'idx_$index';
+      return '${src}_$idPart';
+    }
 
     for (final p in portalDocs) {
       final pGstin = (p['gstin'] ?? '').toString().trim().toUpperCase();
@@ -125,9 +132,10 @@ class Gstr2bReconciler {
       final pTax = (p['tax'] as num?)?.toDouble() ?? 0.0;
 
       Map<String, dynamic>? match;
-      for (final b in unmatchedBooks) {
-        final bid = (b['id'] as num?)?.toInt() ?? b.hashCode;
-        if (matchedBookIds.contains(bid)) continue;
+      for (int i = 0; i < unmatchedBooks.length; i++) {
+        final b = unmatchedBooks[i];
+        final bKey = bookKeyFor(b, i);
+        if (matchedBookKeys.contains(bKey)) continue;
         final bGstin =
             (b['vendor_gstin'] ?? '').toString().trim().toUpperCase();
         final bInv =
@@ -144,7 +152,7 @@ class Gstr2bReconciler {
             (((b['gst_amount'] as num?)?.toDouble() ?? 0.0) - pTax).abs() <= 5.0;
         if (exactInvMatch || softMatch) {
           match = b;
-          matchedBookIds.add(bid);
+          matchedBookKeys.add(bKey);
           break;
         }
       }
@@ -174,9 +182,9 @@ class Gstr2bReconciler {
       }
     }
 
-    for (final b in unmatchedBooks) {
-      final bid = (b['id'] as num?)?.toInt() ?? b.hashCode;
-      if (matchedBookIds.contains(bid)) continue;
+    for (int i = 0; i < unmatchedBooks.length; i++) {
+      final b = unmatchedBooks[i];
+      if (matchedBookKeys.contains(bookKeyFor(b, i))) continue;
       final bTax = (b['gst_amount'] as num?)?.toDouble() ?? 0.0;
       out.add({
         'status': 'ONLY_IN_BOOKS',
@@ -208,6 +216,17 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
   Map<String, dynamic> _summary = {};
   List<Map<String, dynamic>> _reconRows = [];
   String _reconFilter = 'ALL';
+  final Set<String> _heldItcKeys = <String>{};
+
+  // Composition CMP-08 & QRMP PMT-06 Estimators
+  final _cmpTurnCtrl = TextEditingController(text: '1200000');
+  String _cmpBizType = 'TRADER_MANUFACTURER';
+  final _pmtPrevCashCtrl = TextEditingController(text: '60000');
+  final _pmtOutTaxCtrl = TextEditingController(text: '45000');
+  final _pmtItcCtrl = TextEditingController(text: '28000');
+  final _pmtCashLedgCtrl = TextEditingController(text: '0');
+  final _pmtCrLedgCtrl = TextEditingController(text: '0');
+  bool _pmtPrevQuarterly = true;
 
   static const _months = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -227,6 +246,12 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
 
   @override
   void dispose() {
+    _cmpTurnCtrl.dispose();
+    _pmtPrevCashCtrl.dispose();
+    _pmtOutTaxCtrl.dispose();
+    _pmtItcCtrl.dispose();
+    _pmtCashLedgCtrl.dispose();
+    _pmtCrLedgCtrl.dispose();
     FirestoreSyncService.instance.syncEventNotifier
         .removeListener(_onRemoteSync);
     super.dispose();
@@ -366,7 +391,7 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
     final carryForward = _d('itcCarryForward');
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -613,6 +638,8 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                 ]),
                 const SizedBox(height: 14),
                 _buildGstr2bCard(),
+                const SizedBox(height: 14),
+                _buildCmpAndPmt06Card(),
               ],
             ),
     );
@@ -631,19 +658,23 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
       final bytes = await picked.readAsBytes();
       final rawText = utf8.decode(bytes, allowMalformed: true);
       final portalDocs = Gstr2bReconciler.parsePortalFileContent(rawText);
-      final expenses = await DatabaseHelper.instance.getExpenses(
+      final booksDocs = await DatabaseHelper.instance.getGstr2bMatchableBooks(
         fyLabel: _byMonth ? null : _selectedFy,
+        month: _byMonth ? _selectedMonth : null,
       );
       final matched = Gstr2bReconciler.reconcile(
         portalDocs: portalDocs,
-        bookExpenses: expenses,
+        bookExpenses: booksDocs,
       );
       if (!mounted) return;
-      setState(() => _reconRows = matched);
+      setState(() {
+        _reconRows = matched;
+        _heldItcKeys.clear();
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Parsed ${portalDocs.length} GSTR-2B entries against ${expenses.length} book expenses.',
+            'Parsed ${portalDocs.length} GSTR-2B entries against ${booksDocs.length} book purchase bills & GST expenses.',
           ),
           backgroundColor: AppColors.obsidian,
         ),
@@ -654,6 +685,197 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
         SnackBar(content: Text('Failed to import GSTR-2B: $e')),
       );
     }
+  }
+
+  Widget _buildCmpAndPmt06Card() {
+    final cmp = TaxCalculatorService.computeCompositionTax(
+      quarterlyTurnover: double.tryParse(_cmpTurnCtrl.text.trim()) ?? 0.0,
+      businessType: _cmpBizType,
+    );
+    final pmt = TaxCalculatorService.computeQrmpPmt06(
+      previousPeriodNetCashTax:
+          double.tryParse(_pmtPrevCashCtrl.text.trim()) ?? 0.0,
+      currentMonthOutwardTax:
+          double.tryParse(_pmtOutTaxCtrl.text.trim()) ?? 0.0,
+      currentMonthItc: double.tryParse(_pmtItcCtrl.text.trim()) ?? 0.0,
+      existingCashLedgerBalance:
+          double.tryParse(_pmtCashLedgCtrl.text.trim()) ?? 0.0,
+      existingCreditLedgerBalance:
+          double.tryParse(_pmtCrLedgCtrl.text.trim()) ?? 0.0,
+      isPreviousQuarterly: _pmtPrevQuarterly,
+    );
+
+    return _sectionCard(
+      '5. CMP-08 (COMPOSITION) & QRMP PMT-06 CALCULATOR',
+      [
+        const Text(
+          'Composition Taxpayer CMP-08 / GSTR-4 Quarterly Tax',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _cmpBizType,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Business Type',
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'TRADER_MANUFACTURER',
+                    child: Text('Trader / Mfg (1%)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'RESTAURANT',
+                    child: Text('Restaurant (5%)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'SERVICE_SEC10_2A',
+                    child: Text('Service 10(2A) (6%)'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _cmpBizType = v);
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _cmpTurnCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Qtr Turnover (₹)',
+                  isDense: true,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _rowItem(
+          'CMP-08 Tax @ ${(cmp['ratePercent'] as num).toStringAsFixed(0)}% (CGST ₹${(cmp['cgst'] as num).toStringAsFixed(0)} + SGST ₹${(cmp['sgst'] as num).toStringAsFixed(0)})',
+          _rs(cmp['totalTax'] as num),
+          valueColor: AppColors.sapphire,
+          bold: true,
+        ),
+        const Divider(height: 22),
+        const Text(
+          'QRMP Monthly Challan PMT-06 (35% Fixed Sum vs Self-Assessment)',
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _pmtPrevCashCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Prev Qtr/Mo Cash Tax (₹)',
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _pmtOutTaxCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Cur Mo Output Tax (₹)',
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _pmtItcCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Cur Mo Eligible ITC (₹)',
+                  isDense: true,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _pmtCashLedgCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Cash Ledger Bal (₹)',
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _pmtCrLedgCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Credit Ledger Bal (₹)',
+                  isDense: true,
+                ),
+              ),
+            ),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text(
+            'Preceding period was Quarterly (35% Fixed Sum)',
+            style: TextStyle(fontSize: 12),
+          ),
+          value: _pmtPrevQuarterly,
+          onChanged: (v) => setState(() => _pmtPrevQuarterly = v),
+        ),
+        _rowItem(
+          'Fixed Sum Method (35% / 100%)',
+          _rs(pmt['fixedSumPayable'] as num),
+        ),
+        _rowItem(
+          'Self-Assessment Method (Net after ITC)',
+          _rs(pmt['selfAssessmentPayable'] as num),
+        ),
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppColors.emerald.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: AppColors.emerald.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Text(
+            'Optimal PMT-06: ${pmt['recommendedMethod'] == 'FIXED_SUM_35' ? 'Fixed Sum (35%)' : 'Self-Assessment'} -> Pay ${_rs(pmt['recommendedPayable'] as num)} (Cash Outflow Saved: ${_rs(pmt['potentialCashSaved'] as num)})',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: AppColors.emerald,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildGstr2bCard() {
@@ -738,34 +960,74 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
           const SizedBox(height: 8),
           ...filtered.take(25).map((r) {
             final st = (r['status'] ?? '').toString();
-            final stColor = st == 'MATCHED'
-                ? AppColors.emerald
-                : (st == 'MISMATCH' ? AppColors.amber : AppColors.crimson);
+            final rowKey = '${r['gstin']}_${r['invoice_no']}_$st';
+            final isHeld = _heldItcKeys.contains(rowKey);
+            final stColor = isHeld
+                ? AppColors.amber
+                : (st == 'MATCHED'
+                    ? AppColors.emerald
+                    : (st == 'MISMATCH'
+                        ? AppColors.amber
+                        : AppColors.crimson));
             return ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: Text(
                 '${r['supplier_name']} • ${r['invoice_no']}',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
               ),
               subtitle: Text(
-                '${r['gstin'] ?? 'No GSTIN'} • 2B: ₹${((r['portal_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)} | Books: ₹${((r['books_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}',
+                '${r['gstin'] ?? 'No GSTIN'} • 2B: ₹${((r['portal_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)} | Books: ₹${((r['books_tax'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}'
+                '${isHeld ? ' • Held per Sec 16(2)(aa)' : (st == 'ONLY_IN_BOOKS' ? ' • Hold ITC (Not in 2B)' : '')}',
                 style: const TextStyle(fontSize: 11.5),
               ),
-              trailing: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: stColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  st.replaceAll('_', ' '),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: stColor,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (st == 'ONLY_IN_BOOKS' || st == 'MISMATCH')
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          if (isHeld) {
+                            _heldItcKeys.remove(rowKey);
+                          } else {
+                            _heldItcKeys.add(rowKey);
+                          }
+                        });
+                      },
+                      child: Text(
+                        isHeld ? 'UNHOLD' : 'HOLD ITC',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: isHeld ? AppColors.emerald : AppColors.amber,
+                        ),
+                      ),
+                    ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: stColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isHeld ? 'HOLD ITC' : st.replaceAll('_', ' '),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: stColor,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             );
           }),
@@ -775,22 +1037,23 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
   }
 
   Widget _sectionCard(String title, List<Widget> children) {
+    final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
-              color: AppColors.textMuted,
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
               letterSpacing: 0.7,
             ),
           ),
@@ -807,6 +1070,7 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
     Color? valueColor,
     bool bold = false,
   }) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
@@ -818,7 +1082,7 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
-                color: AppColors.textPrimary,
+                color: onSurface,
               ),
             ),
           ),
@@ -827,7 +1091,7 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-              color: valueColor ?? AppColors.obsidian,
+              color: valueColor ?? onSurface,
             ),
           ),
         ],

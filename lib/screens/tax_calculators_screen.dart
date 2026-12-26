@@ -31,13 +31,18 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
   bool _isSalaried = true;
   String _ageCat = 'BELOW_60';
 
-  // Tab 1: GST & Reverse GST
+  // Tab 1: GST & Reverse GST + CMP-08 / PMT-06
   final _gstDaysCtrl = TextEditingController(text: '10');
   final _gstCashTaxCtrl = TextEditingController(text: '25000');
   bool _gstNilReturn = false;
   final _revTotalCtrl = TextEditingController(text: '11800');
   double _revRate = 18.0;
   bool _revInterstate = false;
+  final _cmpTurnCtrl = TextEditingController(text: '1000000');
+  String _cmpBizType = 'TRADER_MANUFACTURER';
+  final _pmtPrevCashCtrl = TextEditingController(text: '50000');
+  final _pmtOutCtrl = TextEditingController(text: '36000');
+  final _pmtItcCtrl = TextEditingController(text: '22000');
 
   // Tab 2: ITR 234 & TDS Lookup
   final _itrTaxCtrl = TextEditingController(text: '120000');
@@ -99,6 +104,10 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
     _gstDaysCtrl.dispose();
     _gstCashTaxCtrl.dispose();
     _revTotalCtrl.dispose();
+    _cmpTurnCtrl.dispose();
+    _pmtPrevCashCtrl.dispose();
+    _pmtOutCtrl.dispose();
+    _pmtItcCtrl.dispose();
     _itrTaxCtrl.dispose();
     _itrTdsCtrl.dispose();
     _itrAdvCtrl.dispose();
@@ -135,7 +144,7 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -404,6 +413,15 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
       gstPercent: _revRate,
       isInterstate: _revInterstate,
     );
+    final cmpRes = TaxCalculatorService.computeCompositionTax(
+      quarterlyTurnover: _val(_cmpTurnCtrl),
+      businessType: _cmpBizType,
+    );
+    final pmtRes = TaxCalculatorService.computeQrmpPmt06(
+      previousPeriodNetCashTax: _val(_pmtPrevCashCtrl),
+      currentMonthOutwardTax: _val(_pmtOutCtrl),
+      currentMonthItc: _val(_pmtItcCtrl),
+    );
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -511,6 +529,122 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
                   _revInterstate
                       ? 'IGST: ₹${revRes['igst']!.toStringAsFixed(2)}'
                       : 'CGST: ₹${revRes['cgst']!.toStringAsFixed(2)} • SGST: ₹${revRes['sgst']!.toStringAsFixed(2)}',
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Composition Scheme (CMP-08 / GSTR-4)',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _cmpBizType,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Category'),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'TRADER_MANUFACTURER',
+                              child: Text('Trader / Mfg (1%)')),
+                          DropdownMenuItem(
+                              value: 'RESTAURANT', child: Text('Restaurant (5%)')),
+                          DropdownMenuItem(
+                              value: 'SERVICE_SEC10_2A',
+                              child: Text('Service 10(2A) (6%)')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => _cmpBizType = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _cmpTurnCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration:
+                            const InputDecoration(labelText: 'Quarterly Turnover (₹)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                Text(
+                  'CMP-08 Liability (${(cmpRes['ratePercent'] as num).toStringAsFixed(0)}%): ₹${(cmpRes['totalTax'] as num).toStringAsFixed(2)} (CGST ₹${(cmpRes['cgst'] as num).toStringAsFixed(2)} + SGST ₹${(cmpRes['sgst'] as num).toStringAsFixed(2)})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.sapphire,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'QRMP Monthly PMT-06 (35% FSM vs Self-Assessment)',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _pmtPrevCashCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration:
+                            const InputDecoration(labelText: 'Prev Qtr Cash Tax'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _pmtOutCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(labelText: 'Month Out Tax'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _pmtItcCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(labelText: 'Month ITC'),
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                Text(
+                  '35% Fixed Sum: ₹${(pmtRes['fixedSumPayable'] as num).toStringAsFixed(0)}  •  Self-Assessment: ₹${(pmtRes['selfAssessmentPayable'] as num).toStringAsFixed(0)}',
+                ),
+                Text(
+                  'Best Option: ${pmtRes['recommendedMethod'] == 'FIXED_SUM_35' ? '35% Fixed Sum' : 'Self-Assessment'} -> Pay ₹${(pmtRes['recommendedPayable'] as num).toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.emerald,
+                  ),
                 ),
               ],
             ),

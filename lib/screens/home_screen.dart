@@ -26,6 +26,12 @@ import 'item_catalog_screen.dart';
 import 'expenses_cashbook_screen.dart';
 import 'compliance_retainer_screen.dart';
 import 'pdf_invoice_design_settings_screen.dart';
+import 'portal_locker_notices_screen.dart';
+import 'practice_registers_screen.dart';
+import 'purchase_bills_screen.dart';
+import 'service_jobs_screen.dart';
+import 'staff_audit_screen.dart';
+import 'time_tracker_screen.dart';
 import '../data/daily_calendar_events.dart';
 import '../services/app_update_service.dart';
 import '../services/firestore_sync_service.dart';
@@ -68,8 +74,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const Color primaryRed = Color(0xFF0F172A); // Obsidian Midnight
   static const Color darkBlack = Color(0xFF0F172A); // Executive Midnight Slate
-  static const Color background = Color(0xFFF8FAFC); // Clean Corporate Canvas
-  static const Color cardBorder = Color(0xFFE2E8F0); // Subtle Slate Stroke
 
   // ============================================================
   // DASHBOARD DATA
@@ -1830,7 +1834,7 @@ class _HomeScreenState extends State<HomeScreen> {
         focusNode: widget.focusNode,
         autofocus: !widget.embeddedInShell,
         child: Scaffold(
-      backgroundColor: background,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
 
       // ========================================================
       // APP BAR
@@ -2448,18 +2452,18 @@ class _HomeScreenState extends State<HomeScreen> {
                         width: 5,
                         height: 24,
                         decoration: BoxDecoration(
-                          color: primaryRed,
+                          color: AppColors.sapphire,
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ),
                       const SizedBox(width: 10),
-                      const Text(
+                      Text(
                         'Recent Invoices',
                         style: TextStyle(
                           fontSize: 19,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.4,
-                          color: darkBlack,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                     ],
@@ -2468,7 +2472,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: _openInvoiceList,
                     child: const Text('View All',
                         style: TextStyle(
-                            color: primaryRed, fontWeight: FontWeight.bold)),
+                            color: AppColors.sapphire, fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -2497,9 +2501,11 @@ class _HomeScreenState extends State<HomeScreen> {
                             'PENDING';
                     final isPaid = status == 'PAID';
                     final isPartial = status == 'PARTIAL';
+                    final theme = Theme.of(context);
+                    final onSurface = theme.colorScheme.onSurface;
 
                     return Material(
-                      color: Colors.white,
+                      color: theme.cardColor,
                       borderRadius: BorderRadius.circular(14),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(14),
@@ -2518,7 +2524,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.grey.shade200),
+                            border: Border.all(color: theme.dividerColor),
                           ),
                           child: Row(
                             children: [
@@ -2568,7 +2574,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                             style: TextStyle(
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.w600,
-                                                color: Colors.grey.shade800),
+                                                color: onSurface.withValues(alpha: 0.78)),
                                           ),
                                         ),
                                         if (dateText.isNotEmpty &&
@@ -2580,7 +2586,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
                                                   fontSize: 11.5,
-                                                  color: Colors.grey.shade500),
+                                                  color: onSurface.withValues(alpha: 0.55)),
                                             ),
                                           ),
                                         ],
@@ -2596,10 +2602,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 children: [
                                   Text(
                                     _money(total),
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 14,
-                                        color: darkBlack),
+                                        color: onSurface),
                                   ),
                                   const SizedBox(height: 3),
                                   AppStatusPill(
@@ -2628,27 +2634,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(
                       vertical: 24, horizontal: 16),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).cardColor,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.grey.shade200),
+                    border: Border.all(color: Theme.of(context).dividerColor),
                   ),
                   child: Column(
                     children: [
                       Icon(Icons.receipt_long_outlined,
-                          size: 38, color: Colors.grey.shade400),
+                          size: 38, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4)),
                       const SizedBox(height: 8),
-                      const Text(
+                      Text(
                         'No invoices created yet',
                         style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
-                            color: darkBlack),
+                            color: Theme.of(context).colorScheme.onSurface),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         'Generate your first tax invoice to track billing feed',
                         style: TextStyle(
-                            fontSize: 12, color: Colors.grey.shade600),
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65)),
                       ),
                       const SizedBox(height: 12),
                       ElevatedButton.icon(
@@ -2680,18 +2687,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     width: 5,
                     height: 25,
                     decoration: BoxDecoration(
-                      color: primaryRed,
+                      color: AppColors.sapphire,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
                   const SizedBox(width: 10),
-                  const Text(
+                  Text(
                     'Practice Areas & Advisory',
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.4,
-                      color: darkBlack,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ],
@@ -2756,11 +2763,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.all(20),
 
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).cardColor,
                   borderRadius: BorderRadius.circular(18),
 
                   border: Border.all(
-                    color: Colors.grey.shade200,
+                    color: Theme.of(context).dividerColor,
                   ),
 
                   boxShadow: [
@@ -2812,12 +2819,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
                     const SizedBox(height: 12),
 
-                    const Text(
+                    Text(
                       'PS Tax Consultancy',
                       style: TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.bold,
-                        color: darkBlack,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
 
@@ -2828,7 +2835,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.grey.shade600,
+                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
                       ),
                     ),
                   ],
@@ -3609,14 +3616,16 @@ class _HomeScreenState extends State<HomeScreen> {
     required String title,
     required String subtitle,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(17),
         border: Border.all(
-          color: cardBorder,
+          color: theme.dividerColor,
         ),
         boxShadow: [
           BoxShadow(
@@ -3633,12 +3642,12 @@ class _HomeScreenState extends State<HomeScreen> {
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: primaryRed.withValues(alpha: 0.09),
+              color: onSurface.withValues(alpha: 0.09),
               borderRadius: BorderRadius.circular(13),
             ),
             child: Icon(
               icon,
-              color: primaryRed,
+              color: onSurface,
               size: 22,
             ),
           ),
@@ -3649,10 +3658,10 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
-                    color: darkBlack,
+                    color: onSurface,
                   ),
                 ),
                 const SizedBox(height: 5),
@@ -3661,7 +3670,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: TextStyle(
                     fontSize: 10,
                     height: 1.4,
-                    color: Colors.grey.shade600,
+                    color: onSurface.withValues(alpha: 0.65),
                   ),
                 ),
               ],
@@ -3985,6 +3994,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _pushAndRefresh(Widget screen) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    if (mounted) _loadDashboardData();
+  }
+
   Widget _buildPracticeDigestCard() {
     final snap = _practiceDigest;
     final todayBilled = (snap['todaySales'] as num?)?.toDouble() ?? todaySales;
@@ -4002,13 +4016,17 @@ class _HomeScreenState extends State<HomeScreen> {
     final openLeads = (snap['pendingEnquiriesCount'] as num?)?.toInt() ?? 0;
     final docsInOffice = (snap['docsInOfficeCount'] as num?)?.toInt() ?? 0;
 
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cardBorder),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.03),
@@ -4035,7 +4053,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -4044,14 +4062,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
+                        color: onSurface,
                       ),
                     ),
                     Text(
-                      'Today collections, unbilled time & compliance alerts',
+                      'Tap any badge to jump directly to its register & alerts',
                       style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.textSecondary,
+                        color: muted,
                       ),
                     ),
                   ],
@@ -4064,29 +4082,71 @@ class _HomeScreenState extends State<HomeScreen> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              _digestChip('Billed: ${_money(todayBilled)}', AppColors.sapphire),
-              _digestChip('Collected: ${_money(todayColl)}', AppColors.emerald),
-              _digestChip('Exp: ${_money(todayExp)}', AppColors.crimson),
-              _digestChip('Overdue: $overdueCnt',
-                  overdueCnt > 0 ? AppColors.crimson : AppColors.textSecondary),
-              _digestChip('Tasks: $openTasks', AppColors.textSecondary),
-              _digestChip('Notices: $openNotices',
-                  openNotices > 0 ? AppColors.amber : AppColors.textSecondary),
-              _digestChip('DSC ≤30d: $dscCnt',
-                  dscCnt > 0 ? AppColors.amber : AppColors.textSecondary),
+              _digestChip(
+                'Billed: ${_money(todayBilled)}',
+                AppColors.sapphire,
+                onTap: _openInvoiceList,
+              ),
+              _digestChip(
+                'Collected: ${_money(todayColl)}',
+                AppColors.emerald,
+                onTap: _openPaymentManagement,
+              ),
+              _digestChip(
+                'Exp: ${_money(todayExp)}',
+                AppColors.crimson,
+                onTap: _openExpensesCashbook,
+              ),
+              _digestChip(
+                'Overdue: $overdueCnt',
+                overdueCnt > 0 ? AppColors.crimson : muted,
+                onTap: _openPaymentManagement,
+              ),
+              _digestChip(
+                'Tasks: $openTasks',
+                openTasks > 0 ? AppColors.sapphire : muted,
+                onTap: () => _pushAndRefresh(const StaffAuditScreen(initialTab: 1)),
+              ),
+              _digestChip(
+                'Notices: $openNotices',
+                openNotices > 0 ? AppColors.amber : muted,
+                onTap: () => _pushAndRefresh(const PortalLockerNoticesScreen(initialTab: 1)),
+              ),
+              _digestChip(
+                'DSC ≤30d: $dscCnt',
+                dscCnt > 0 ? AppColors.amber : muted,
+                onTap: _openCustomerList,
+              ),
               _digestChip(
                 'Unbilled: ${PracticeDigestService.formatHoursMinutes(unbilledMins)}',
                 AppColors.sapphire,
+                onTap: () => _pushAndRefresh(const TimeTrackerScreen()),
               ),
               _digestChip(
                 'MSME 43B(h): $msmeCnt',
                 msmeCnt > 0 ? AppColors.crimson : AppColors.emerald,
+                onTap: () => _pushAndRefresh(const PurchaseBillsScreen()),
               ),
-              _digestChip('Jobs Open: $openJobs', AppColors.sapphire),
-              _digestChip('Licenses ≤60d: $expLic',
-                  expLic > 0 ? AppColors.amber : AppColors.textSecondary),
-              _digestChip('Leads: $openLeads', AppColors.textSecondary),
-              _digestChip('Files In: $docsInOffice', AppColors.textSecondary),
+              _digestChip(
+                'Jobs Open: $openJobs',
+                AppColors.sapphire,
+                onTap: () => _pushAndRefresh(const ServiceJobsScreen(initialTab: 0)),
+              ),
+              _digestChip(
+                'Licenses ≤60d: $expLic',
+                expLic > 0 ? AppColors.amber : muted,
+                onTap: () => _pushAndRefresh(const PracticeRegistersScreen(initialTab: 0)),
+              ),
+              _digestChip(
+                'Leads: $openLeads',
+                openLeads > 0 ? AppColors.amber : muted,
+                onTap: () => _pushAndRefresh(const ServiceJobsScreen(initialTab: 1)),
+              ),
+              _digestChip(
+                'Files In: $docsInOffice',
+                docsInOffice > 0 ? AppColors.sapphire : muted,
+                onTap: () => _pushAndRefresh(const PracticeRegistersScreen(initialTab: 2)),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -4179,33 +4239,41 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _digestChip(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.09),
+  Widget _digestChip(String label, Color color, {VoidCallback? onTap}) {
+    return Material(
+      color: color.withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: color,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.28)),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildHybridBillingBar() {
+    final theme = Theme.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cardBorder),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.035),
@@ -4555,13 +4623,15 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ];
 
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cardBorder),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.03),
@@ -4579,18 +4649,18 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: Row(
                   children: [
-                    const Icon(Icons.bolt_rounded,
-                        size: 18, color: AppColors.obsidian),
+                    Icon(Icons.bolt_rounded,
+                        size: 18, color: onSurface),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         AppStrings.quickBillingTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
+                          color: onSurface,
                         ),
                       ),
                     ),
@@ -4602,7 +4672,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 'Ctrl+N Bill • Ctrl+P Pay',
                 style: TextStyle(
                   fontSize: 10.5,
-                  color: Colors.grey.shade500,
+                  color: onSurface.withValues(alpha: 0.55),
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -4628,10 +4698,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(
                       horizontal: 6, vertical: 8),
                   decoration: BoxDecoration(
-                    color: act.color.withValues(alpha: 0.06),
+                    color: act.color.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: act.color.withValues(alpha: 0.14),
+                      color: act.color.withValues(alpha: 0.18),
                     ),
                   ),
                   child: Column(
@@ -4640,7 +4710,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: theme.scaffoldBackgroundColor,
                           borderRadius: BorderRadius.circular(10),
                           boxShadow: [
                             BoxShadow(
@@ -4658,10 +4728,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         textAlign: TextAlign.center,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
+                          color: onSurface,
                         ),
                       ),
                     ],
@@ -4685,13 +4755,15 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (maxVal <= 0) maxVal = 1.0;
 
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cardBorder),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.03),
@@ -4709,18 +4781,18 @@ class _HomeScreenState extends State<HomeScreen> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              const Row(
+              Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.bar_chart_rounded,
+                  const Icon(Icons.bar_chart_rounded,
                       size: 19, color: AppColors.sapphire),
-                  SizedBox(width: 6),
+                  const SizedBox(width: 6),
                   Text(
                     '6-Month Billing vs Expenses',
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
+                      color: onSurface,
                     ),
                   ),
                 ],

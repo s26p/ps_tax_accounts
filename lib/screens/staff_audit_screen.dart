@@ -6,6 +6,7 @@ import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
 import '../utils/financial_year.dart';
+import 'staff_payroll_screen.dart';
 
 class StaffAuditScreen extends StatefulWidget {
   final int initialTab;
@@ -328,11 +329,13 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: AppColors.obsidian,
+        backgroundColor: theme.cardColor,
+        foregroundColor: onSurface,
         elevation: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -346,15 +349,30 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                 'Active Operator: $_activeStaff',
                 'தற்போதைய பணியாளர்: $_activeStaff',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: AppColors.textMuted,
+                color: onSurface.withValues(alpha: 0.65),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: AppStrings.t(
+              'Attendance, Commission & Payslips',
+              'வருகை, கமிஷன் & சம்பள ரசீது',
+            ),
+            icon: const Icon(Icons.payments_outlined),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const StaffPayrollScreen()),
+              ).then((_) {
+                if (mounted) _loadData();
+              });
+            },
+          ),
           IconButton(
             tooltip: AppStrings.t('Export Audit CSV', 'CSV ஏற்றுமதி'),
             icon: const Icon(Icons.download_rounded),
@@ -368,9 +386,9 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
         ],
         bottom: TabBar(
           controller: _tabController,
-          labelColor: AppColors.obsidian,
-          unselectedLabelColor: AppColors.textMuted,
-          indicatorColor: AppColors.obsidian,
+          labelColor: onSurface,
+          unselectedLabelColor: onSurface.withValues(alpha: 0.55),
+          indicatorColor: AppColors.sapphire,
           isScrollable: true,
           tabs: [
             Tab(text: AppStrings.t('Operators (${_staff.length})', 'பணியாளர்கள் (${_staff.length})')),
@@ -805,7 +823,43 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
+        Card(
+          elevation: 0,
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: AppColors.emerald.withValues(alpha: 0.14),
+              child: const Icon(
+                Icons.payments_rounded,
+                color: AppColors.emerald,
+              ),
+            ),
+            title: Text(
+              AppStrings.t(
+                'Staff Payroll, Commission & Salary Slip PDF',
+                'பணியாளர் சம்பளம், கமிஷன் & Payslip PDF',
+              ),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+            ),
+            subtitle: Text(
+              AppStrings.t(
+                'Track monthly attendance, filing bonus & post to Expenses Cashbook in 1 tap',
+                'மாதாந்திர வருகை, போனஸ் & செலவுப் பதிவில் ஒரு தட்டலில் இணைக்க',
+              ),
+              style: const TextStyle(fontSize: 11.5),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const StaffPayrollScreen()),
+              ).then((_) {
+                if (mounted) _loadData();
+              });
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
         ..._staff.map((m) {
           final id = (m['id'] as num?)?.toInt() ?? 0;
           final name = (m['name'] ?? '').toString();

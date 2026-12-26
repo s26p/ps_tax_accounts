@@ -484,6 +484,193 @@ class TaxCalculatorService {
     };
   }
 
+  /// Computes Composition Scheme quarterly tax liability (CMP-08 / GSTR-4):
+  /// - TRADER_MANUFACTURER: 1% (0.5% CGST + 0.5% SGST)
+  /// - RESTAURANT: 5% (2.5% CGST + 2.5% SGST)
+  /// - SERVICE_SEC10_2A: 6% (3.0% CGST + 3.0% SGST)
+  static Map<String, dynamic> computeCompositionTax({
+    required double quarterlyTurnover,
+    required String businessType,
+  }) {
+    final turnover = quarterlyTurnover < 0 ? 0.0 : quarterlyTurnover;
+    final ratePercent = switch (businessType.trim().toUpperCase()) {
+      'RESTAURANT' => 5.0,
+      'SERVICE_SEC10_2A' || 'SERVICE' => 6.0,
+      _ => 1.0,
+    };
+    final totalTax = _round2(turnover * (ratePercent / 100.0));
+    final cgst = _round2(totalTax / 2.0);
+    final sgst = _round2(totalTax - cgst);
+    return {
+      'businessType': businessType,
+      'turnover': _round2(turnover),
+      'ratePercent': ratePercent,
+      'cgst': cgst,
+      'sgst': sgst,
+      'totalTax': totalTax,
+    };
+  }
+
+  /// Computes QRMP Monthly Challan PMT-06 comparison between:
+  /// 1. Fixed Sum Method (FSM): 35% of preceding quarter net cash tax (or 100% if monthly prior)
+  /// 2. Self-Assessment Method (SAM): current month outward tax - ITC - credit/cash ledger
+  static Map<String, dynamic> computeQrmpPmt06({
+    required double previousPeriodNetCashTax,
+    required double currentMonthOutwardTax,
+    required double currentMonthItc,
+    double existingCashLedgerBalance = 0.0,
+    double existingCreditLedgerBalance = 0.0,
+    bool isPreviousQuarterly = true,
+  }) {
+    final prevCash = previousPeriodNetCashTax < 0 ? 0.0 : previousPeriodNetCashTax;
+    final outTax = currentMonthOutwardTax < 0 ? 0.0 : currentMonthOutwardTax;
+    final curItc = currentMonthItc < 0 ? 0.0 : currentMonthItc;
+    final cashLedg = existingCashLedgerBalance < 0 ? 0.0 : existingCashLedgerBalance;
+    final crLedg = existingCreditLedgerBalance < 0 ? 0.0 : existingCreditLedgerBalance;
+
+    final fixedSumGross = _round2(isPreviousQuarterly ? prevCash * 0.35 : prevCash);
+    final fixedSumPayable =
+        _round2((fixedSumGross - cashLedg).clamp(0.0, double.infinity));
+
+    final netAfterItc =
+        (outTax - curItc - crLedg).clamp(0.0, double.infinity);
+    final selfAssessmentPayable =
+        _round2((netAfterItc - cashLedg).clamp(0.0, double.infinity));
+
+    final useFixed = fixedSumPayable <= selfAssessmentPayable;
+    final recommended = useFixed ? 'FIXED_SUM_35' : 'SELF_ASSESSMENT';
+    final potentialSaved = _round2((fixedSumPayable - selfAssessmentPayable).abs());
+
+    return {
+      'fixedSumGross': fixedSumGross,
+      'fixedSumPayable': fixedSumPayable,
+      'selfAssessmentPayable': selfAssessmentPayable,
+      'recommendedMethod': recommended,
+      'recommendedPayable':
+          useFixed ? fixedSumPayable : selfAssessmentPayable,
+      'potentialCashSaved': potentialSaved,
+    };
+  }
+
+  /// Evaluates client turnover against Indian GST statutory thresholds:
+  /// - Rs 20L: Services registration mandatory
+  /// - Rs 40L: Goods registration mandatory
+  /// - Rs 50L / Rs 1.5Cr: Composition eligibility ceiling
+  /// - Rs 5Cr: e-Invoicing / QRMP eligibility / GSTR-9C turnover ceiling
+  static Map<String, dynamic> evaluateGstThreshold({
+    required double annualTurnover,
+    String supplyType = 'GOODS_AND_SERVICES', // SERVICES | GOODS | GOODS_AND_SERVICES
+    String currentScheme = 'REGULAR_MONTHLY',
+  }) {
+    final t = annualTurnover < 0 ? 0.0 : annualTurnover;
+    final scheme = currentScheme.trim().toUpperCase();
+    final isServiceOnly = supplyType.trim().toUpperCase() == 'SERVICES';
+
+    if (scheme == 'UNREGISTERED' || scheme == 'EXEMPT') {
+      final limit = isServiceOnly ? 2000000.0 : 4000000.0;
+      final limitLabel = isServiceOnly ? '₹20 Lakhs' : '₹40 Lakhs';
+      if (t >= limit) {
+        return {
+          'level': 'EXCEEDED',
+          'thresholdAmount': limit,
+          'thresholdLabel': limitLabel,
+          'progress': 1.0,
+          'headline': 'Mandatory GST Registration Required (> $limitLabel)',
+          'recommendation':
+              'Turnover exceeds $limitLabel. Apply for GSTIN immediately (Sec 22) to avoid penalties.',
+        };
+      }
+      if (t >= limit * 0.80) {
+        return {
+          'level': 'APPROACHING',
+          'thresholdAmount': limit,
+          'thresholdLabel': limitLabel,
+          'progress': (t / limit).clamp(0.0, 1.0),
+          'headline': 'Approaching $limitLabel GST Registration Limit',
+          'recommendation':
+              'At ${((t / limit) * 100).toStringAsFixed(0)}% of $limitLabel threshold. Prepare KYC & place of business proofs.',
+        };
+      }
+      return {
+        'level': 'SAFE',
+        'thresholdAmount': limit,
+        'thresholdLabel': limitLabel,
+        'progress': (t / limit).clamp(0.0, 1.0),
+        'headline': 'Within Unregistered Exemption ($limitLabel)',
+        'recommendation': 'No immediate GST registration trigger.',
+      };
+    }
+
+    if (scheme == 'COMPOSITION_CMP08') {
+      final limit = isServiceOnly ? 5000000.0 : 15000000.0;
+      final limitLabel = isServiceOnly ? '₹50 Lakhs' : '₹1.5 Crore';
+      if (t > limit) {
+        return {
+          'level': 'EXCEEDED',
+          'thresholdAmount': limit,
+          'thresholdLabel': limitLabel,
+          'progress': 1.0,
+          'headline': 'Composition Limit Exceeded (> $limitLabel)',
+          'recommendation':
+              'File Form GST CMP-04 within 7 days and switch to Regular Taxpayer.',
+        };
+      }
+      if (t >= limit * 0.80) {
+        return {
+          'level': 'APPROACHING',
+          'thresholdAmount': limit,
+          'thresholdLabel': limitLabel,
+          'progress': (t / limit).clamp(0.0, 1.0),
+          'headline': 'Approaching $limitLabel Composition Ceiling',
+          'recommendation':
+              'At ${((t / limit) * 100).toStringAsFixed(0)}% of $limitLabel ceiling. Plan ITC stock credit transition.',
+        };
+      }
+      return {
+        'level': 'SAFE',
+        'thresholdAmount': limit,
+        'thresholdLabel': limitLabel,
+        'progress': (t / limit).clamp(0.0, 1.0),
+        'headline': 'Within Composition Ceiling ($limitLabel)',
+        'recommendation': 'Continue quarterly CMP-08 & annual GSTR-4.',
+      };
+    }
+
+    // REGULAR / QRMP: check 5 Crore e-Invoicing / QRMP / Audit threshold
+    const limit5Cr = 50000000.0;
+    if (t > limit5Cr) {
+      return {
+        'level': 'EXCEEDED',
+        'thresholdAmount': limit5Cr,
+        'thresholdLabel': '₹5 Crore',
+        'progress': 1.0,
+        'headline': 'Exceeds ₹5 Cr — Mandatory e-Invoice & Monthly GSTR-1/3B',
+        'recommendation':
+            'Ensure IRP e-Invoicing, 6-digit HSN, GSTR-9 + 9C reconciliation & monthly filing (not eligible for QRMP).',
+      };
+    }
+    if (t >= limit5Cr * 0.80) {
+      return {
+        'level': 'APPROACHING',
+        'thresholdAmount': limit5Cr,
+        'thresholdLabel': '₹5 Crore',
+        'progress': (t / limit5Cr).clamp(0.0, 1.0),
+        'headline': 'Approaching ₹5 Crore e-Invoice / 9C Threshold',
+        'recommendation':
+            'Enable e-Invoice readiness & review 6-digit HSN compliance.',
+      };
+    }
+    return {
+      'level': 'SAFE',
+      'thresholdAmount': limit5Cr,
+      'thresholdLabel': '₹5 Crore',
+      'progress': (t / limit5Cr).clamp(0.0, 1.0),
+      'headline':
+          scheme == 'QRMP_QUARTERLY' ? 'Eligible for QRMP (< ₹5 Cr)' : 'Regular GST (< ₹5 Cr)',
+      'recommendation': 'Monitor monthly turnover against ₹5 Cr threshold.',
+    };
+  }
+
   static Future<Uint8List> buildTaxComparisonPdf({
     required String clientName,
     required String financialYear,

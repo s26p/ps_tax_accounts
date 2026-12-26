@@ -201,7 +201,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -436,7 +436,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -858,8 +858,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         ? '$_selectedFy • $_modeFilter'
         : _selectedFy;
 
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -1046,9 +1047,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.cardColor,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.border),
+                border: Border.all(color: theme.dividerColor),
               ),
               child: Row(
                 children: [
@@ -1122,6 +1123,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
 
   Widget _tabBtn(int idx, String label, IconData icon) {
     final sel = _activeTab == idx;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
     return Expanded(
       child: InkWell(
         onTap: () => setState(() => _activeTab = idx),
@@ -1135,14 +1137,16 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 15, color: sel ? Colors.white : AppColors.textSecondary),
+              Icon(icon,
+                  size: 15,
+                  color: sel ? Colors.white : onSurface.withValues(alpha: 0.7)),
               const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 11.8,
                   fontWeight: FontWeight.w700,
-                  color: sel ? Colors.white : AppColors.obsidian,
+                  color: sel ? Colors.white : onSurface,
                 ),
               ),
             ],
@@ -1153,6 +1157,8 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   Widget _buildDaybookTab() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1169,12 +1175,12 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: _modeFilter == m ? Colors.white : AppColors.obsidian,
+                        color: _modeFilter == m ? Colors.white : onSurface,
                       ),
                     ),
                     selected: _modeFilter == m,
                     selectedColor: AppColors.obsidian,
-                    backgroundColor: Colors.white,
+                    backgroundColor: theme.cardColor,
                     showCheckmark: false,
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) {
@@ -1197,13 +1203,13 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         ),
         const SizedBox(height: 8),
         if (_cashbookEntries.isEmpty)
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(24),
+              padding: const EdgeInsets.all(24),
               child: Center(
                 child: Text(
                   'No cashbook transactions recorded for this filter yet.',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  style: TextStyle(color: onSurface.withValues(alpha: 0.65)),
                 ),
               ),
             ),
@@ -1221,7 +1227,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: theme.cardColor,
                   borderRadius: BorderRadius.circular(13),
                   border: Border.all(
                     color: AppColors.sapphire.withValues(alpha: 0.3),
@@ -1250,19 +1256,19 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                           children: [
                             Text(
                               (entry['title'] ?? 'Contra Transfer').toString(),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13,
-                                color: AppColors.textPrimary,
+                                color: onSurface,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               '${_formatDate((entry['date'] ?? '').toString())}'
                               '${(entry['subtitle'] ?? '').toString().trim().isNotEmpty ? ' • ${entry['subtitle']}' : ''}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
-                                color: AppColors.textSecondary,
+                                color: onSurface.withValues(alpha: 0.65),
                               ),
                             ),
                           ],
@@ -1296,9 +1302,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.cardColor,
                 borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: AppColors.border),
+                border: Border.all(color: theme.dividerColor),
               ),
               child: Row(
                 children: [
@@ -1321,19 +1327,19 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                       children: [
                         Text(
                           (entry['title'] ?? '').toString(),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.obsidian,
+                            color: onSurface,
                           ),
                         ),
                         Text(
                           '${entry['subtitle']} • ${entry['mode']} • ${_formatDate((entry['date'] ?? '').toString())}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: AppColors.textMuted,
+                            color: onSurface.withValues(alpha: 0.6),
                           ),
                         ),
                       ],
@@ -1357,6 +1363,8 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   Widget _buildExpensesTab() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1375,12 +1383,12 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                         fontWeight: FontWeight.w700,
                         color: _expenseCategoryFilter == cat
                             ? Colors.white
-                            : AppColors.obsidian,
+                            : onSurface,
                       ),
                     ),
                     selected: _expenseCategoryFilter == cat,
                     selectedColor: AppColors.obsidian,
-                    backgroundColor: Colors.white,
+                    backgroundColor: theme.cardColor,
                     showCheckmark: false,
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) {
@@ -1399,11 +1407,11 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: [
-                  const Text(
+                  Text(
                     'No business expenses recorded yet.',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: AppColors.textSecondary,
+                      color: onSurface.withValues(alpha: 0.7),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1430,9 +1438,9 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.cardColor,
                 borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: AppColors.border),
+                border: Border.all(color: theme.dividerColor),
               ),
               child: ListTile(
                 onTap: () => _openExpenseModal(existing: exp),
@@ -1567,10 +1575,10 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   Widget _buildProfitLossTab() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     if (!_canViewProfit) {
       return Card(
-        color: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: const Padding(
           padding: EdgeInsets.all(24),
           child: Column(
@@ -1585,7 +1593,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
               Text(
                 'Current Staff operator does not have permission to view P&L figures. Switch to Owner in Staff Roles to unlock.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                style: TextStyle(fontSize: 12),
               ),
             ],
           ),
@@ -1601,24 +1609,24 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: theme.cardColor,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
+            border: Border.all(color: theme.dividerColor),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'PROFIT & LOSS SUMMARY',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textMuted,
+                  color: onSurface.withValues(alpha: 0.6),
                   letterSpacing: 0.8,
                 ),
               ),
               const SizedBox(height: 12),
-              _plRow('Gross Tax Invoice Billing', _rs(_totalBilling), AppColors.obsidian),
+              _plRow('Gross Tax Invoice Billing', _rs(_totalBilling), onSurface),
               _plRow('Realized Receipts (Payments In)', _rs(_fyTotalIn), AppColors.emerald),
               _plRow('Pending Receivables', _rs(_totalOutstanding), AppColors.amber),
               const Divider(height: 18),
@@ -1643,27 +1651,30 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: theme.cardColor,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.border),
+            border: Border.all(color: theme.dividerColor),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'EXPENSE BREAKDOWN BY CATEGORY',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textMuted,
+                  color: onSurface.withValues(alpha: 0.6),
                   letterSpacing: 0.8,
                 ),
               ),
               const SizedBox(height: 10),
               if (_categoryBreakdown.isEmpty)
-                const Text(
+                Text(
                   'No expenses logged yet.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: onSurface.withValues(alpha: 0.6),
+                  ),
                 )
               else
                 ..._categoryBreakdown.entries.map((e) {
@@ -1700,7 +1711,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                           value: ratio,
                           minHeight: 6,
                           borderRadius: BorderRadius.circular(4),
-                          backgroundColor: AppColors.divider,
+                          backgroundColor: theme.dividerColor,
                           color: AppColors.crimson,
                         ),
                       ],
@@ -1715,6 +1726,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   }
 
   Widget _plRow(String label, String value, Color valColor, {bool bold = false}) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -1726,7 +1738,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
               style: TextStyle(
                 fontSize: bold ? 13 : 12.2,
                 fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-                color: AppColors.obsidian,
+                color: onSurface,
               ),
             ),
           ),

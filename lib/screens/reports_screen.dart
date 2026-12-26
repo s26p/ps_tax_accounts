@@ -22,7 +22,6 @@ import '../widgets/app_lock_gate.dart';
 
 const Color _primaryRed = Color(0xFF0F172A);
 const Color _darkBlack = Color(0xFF0F172A);
-const Color _background = Color(0xFFF8FAFC);
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -3042,8 +3041,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Scaffold(
-      backgroundColor: _background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: _darkBlack,
         foregroundColor: Colors.white,
@@ -3108,9 +3109,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: theme.cardColor,
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: theme.dividerColor),
                       boxShadow: [
                         BoxShadow(
                           color: const Color(0xFF0F172A).withValues(alpha: 0.04),
@@ -3127,24 +3128,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             Container(
                               padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
+                                color: onSurface.withValues(alpha: 0.08),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.analytics_rounded,
-                                color: Color(0xFF0F172A),
+                                color: onSurface,
                                 size: 18,
                               ),
                             ),
                             const SizedBox(width: 10),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     'STATUTORY & TAX FILINGS',
                                     style: TextStyle(
-                                      color: Color(0xFF475569),
+                                      color: onSurface.withValues(alpha: 0.65),
                                       fontSize: 10,
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: 0.8,
@@ -3155,7 +3156,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 14,
-                                      color: Color(0xFF0F172A),
+                                      color: onSurface,
                                     ),
                                   ),
                                 ],
@@ -3521,12 +3522,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   const SizedBox(height: 12),
                   _buildSelectedReport(),
                   const SizedBox(height: 24),
-                  const Text(
+                  Text(
                     'Note: Reports use the current invoice and '
                     'payment records. Payment Collection uses the '
                     'selected date range.',
                     style: TextStyle(
-                      color: Colors.black54,
+                      color: onSurface.withValues(alpha: 0.6),
                       fontSize: 12,
                     ),
                   ),
@@ -3544,16 +3545,17 @@ class _EmptyReport extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Card(
-      color: Colors.white,
+      color: theme.cardColor,
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Center(
           child: Text(
             message,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.black54,
+            style: TextStyle(
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
             ),
           ),
         ),

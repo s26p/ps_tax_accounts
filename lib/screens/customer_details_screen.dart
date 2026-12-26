@@ -5,19 +5,24 @@ import 'package:url_launcher/url_launcher.dart';
 import '../database/database_helper.dart';
 import '../services/balance_confirmation_pdf_service.dart';
 import '../services/customer_ledger_pdf_service.dart';
+import '../services/dossier_and_payslip_pdf_service.dart';
 import '../services/engagement_letter_pdf_service.dart';
 import '../services/firestore_sync_service.dart';
 import '../services/payment_reminder_service.dart';
+import '../theme/app_theme.dart';
 import '../utils/financial_year.dart';
 import '../widgets/app_lock_gate.dart';
+import 'add_customer_screen.dart';
 import 'add_payment_screen.dart';
 import 'advance_tax_cheques_screen.dart';
+import 'ais_reconciliation_screen.dart';
 import 'audit_checklist_screen.dart';
 import 'client_vault_screen.dart';
-import 'payment_history_screen.dart';
-import 'invoice_details_screen.dart';
 import 'create_invoice_screen.dart';
+import 'final_accounts_screen.dart';
 import 'greeting_studio_screen.dart';
+import 'invoice_details_screen.dart';
+import 'payment_history_screen.dart';
 import 'portal_locker_notices_screen.dart';
 import 'practice_registers_screen.dart';
 import 'service_jobs_screen.dart';
@@ -45,6 +50,7 @@ class _CustomerDetailsScreenState
   double totalPaid = 0.0;
   double outstanding = 0.0;
   List<Map<String, dynamic>> _customerInvoices = [];
+  Map<String, dynamic>? _dossier;
 
   @override
   void initState() {
@@ -101,12 +107,19 @@ class _CustomerDetailsScreenState
             await DatabaseHelper.instance.getCustomerOutstanding(customerId);
         _customerInvoices =
             await DatabaseHelper.instance.getCustomerInvoices(customerId);
+        try {
+          _dossier = await DatabaseHelper.instance
+              .getClientComplianceDossier(customerId);
+        } catch (_) {
+          _dossier = null;
+        }
       }
     } catch (e) {
       totalInvoiced = 0.0;
       totalPaid = 0.0;
       outstanding = 0.0;
       _customerInvoices = [];
+      _dossier = null;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Unable to load payment summary: $e')),
@@ -220,7 +233,7 @@ class _CustomerDetailsScreenState
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -579,6 +592,8 @@ class _CustomerDetailsScreenState
       return const SizedBox.shrink();
     }
 
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     final hasValue = clean.isNotEmpty;
     final displayValue = hasValue ? clean : 'Not provided';
 
@@ -593,12 +608,12 @@ class _CustomerDetailsScreenState
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
+              color: onSurface.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(11),
             ),
             child: Icon(
               icon,
-              color: const Color(0xFF0F172A),
+              color: onSurface,
               size: 20,
             ),
           ),
@@ -611,7 +626,7 @@ class _CustomerDetailsScreenState
                   title,
                   style: TextStyle(
                     fontSize: 11,
-                    color: Colors.grey.shade600,
+                    color: onSurface.withValues(alpha: 0.6),
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -623,8 +638,8 @@ class _CustomerDetailsScreenState
                     fontWeight: hasValue ? FontWeight.w600 : FontWeight.normal,
                     fontStyle: hasValue ? FontStyle.normal : FontStyle.italic,
                     color: hasValue
-                        ? const Color(0xFF0F172A)
-                        : Colors.grey.shade500,
+                        ? onSurface
+                        : onSurface.withValues(alpha: 0.45),
                   ),
                 ),
               ],
@@ -650,16 +665,18 @@ class _CustomerDetailsScreenState
     required Color iconBackground,
     required Color iconColor,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Expanded(
       child: Container(
         padding:
             const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: theme.cardColor,
           borderRadius:
               BorderRadius.circular(16),
           border: Border.all(
-            color: Colors.grey.shade200,
+            color: theme.dividerColor,
           ),
         ),
         child: Column(
@@ -685,8 +702,7 @@ class _CustomerDetailsScreenState
               title,
               style: TextStyle(
                 fontSize: 11,
-                color:
-                    Colors.grey.shade600,
+                color: onSurface.withValues(alpha: 0.65),
               ),
             ),
             const SizedBox(height: 3),
@@ -695,11 +711,11 @@ class _CustomerDetailsScreenState
               maxLines: 1,
               overflow:
                   TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight:
                     FontWeight.bold,
-                color: Color(0xFF0F172A),
+                color: onSurface,
               ),
             ),
           ],
@@ -719,6 +735,8 @@ class _CustomerDetailsScreenState
     required VoidCallback onTap,
     required bool primary,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return InkWell(
       borderRadius: BorderRadius.circular(15),
       onTap: onTap,
@@ -730,14 +748,13 @@ class _CustomerDetailsScreenState
           decoration: BoxDecoration(
             color: primary
                 ? const Color(0xFF0F172A)
-                : const Color(0xFFF8FAFC),
+                : theme.scaffoldBackgroundColor,
             borderRadius:
                 BorderRadius.circular(15),
             border: primary
                 ? null
                 : Border.all(
-                    color:
-                        Colors.grey.shade300,
+                    color: theme.dividerColor,
                   ),
           ),
           child: Row(
@@ -748,13 +765,13 @@ class _CustomerDetailsScreenState
                 decoration: BoxDecoration(
                   color: primary
                       ? Colors.white
-                      : const Color(0xFFF1F5F9),
+                      : theme.cardColor,
                   borderRadius:
                       BorderRadius.circular(12),
                 ),
                 child: Icon(
                   icon,
-                  color: const Color(0xFF0F172A),
+                  color: primary ? const Color(0xFF0F172A) : onSurface,
                   size: 21,
                 ),
               ),
@@ -775,9 +792,7 @@ class _CustomerDetailsScreenState
                             FontWeight.bold,
                         color: primary
                             ? Colors.white
-                            : const Color(
-                                0xFF0F172A,
-                              ),
+                            : onSurface,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -790,7 +805,7 @@ class _CustomerDetailsScreenState
                         fontSize: 10,
                         color: primary
                             ? Colors.white70
-                            : Colors.grey.shade600,
+                            : onSurface.withValues(alpha: 0.65),
                       ),
                     ),
                   ],
@@ -807,13 +822,15 @@ class _CustomerDetailsScreenState
   // ============================================================
 
   Widget _buildInvoicesSection() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -828,12 +845,12 @@ class _CustomerDetailsScreenState
                       width: 44,
                       height: 44,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
+                        color: onSurface.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(13),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.receipt_long_rounded,
-                        color: Color(0xFF0F172A),
+                        color: onSurface,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -849,11 +866,14 @@ class _CustomerDetailsScreenState
                             ),
                           ),
                           const SizedBox(height: 3),
-                          const Text(
+                          Text(
                             'Billing history for this client',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: onSurface.withValues(alpha: 0.6),
+                            ),
                           ),
                         ],
                       ),
@@ -895,21 +915,28 @@ class _CustomerDetailsScreenState
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
               decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
+                color: theme.scaffoldBackgroundColor,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Column(
                 children: [
-                  Icon(Icons.receipt_outlined, size: 36, color: Colors.grey.shade400),
+                  Icon(Icons.receipt_outlined,
+                      size: 36, color: onSurface.withValues(alpha: 0.35)),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'No invoices created yet',
-                    style: TextStyle(fontWeight: FontWeight.w600, color: Colors.black54),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: onSurface.withValues(alpha: 0.7),
+                    ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Tap "+ New" above to generate a tax invoice.',
-                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: onSurface.withValues(alpha: 0.55),
+                    ),
                   ),
                 ],
               ),
@@ -1081,9 +1108,22 @@ class _CustomerDetailsScreenState
             ? displayName[0].toUpperCase()
             : 'C';
 
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final schemeRaw =
+        (_customerData['gst_scheme'] ?? 'REGULAR_MONTHLY').toString().trim();
+    final schemeLabel = switch (schemeRaw.toUpperCase()) {
+      'QRMP_QUARTERLY' => 'QRMP Quarterly',
+      'COMPOSITION_CMP08' => 'Composition CMP-08',
+      'UNREGISTERED' => 'Unregistered',
+      _ => 'Regular Monthly',
+    };
+    final govtFeeRec =
+        (_dossier?['govtFeeRecoverable'] as num?)?.toDouble() ?? 0.0;
+    final docsInCount = (_dossier?['docsInOfficeCount'] as num?)?.toInt() ?? 0;
+
     return Scaffold(
-      backgroundColor:
-          const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       // ========================================================
       // APP BAR
@@ -1101,9 +1141,9 @@ class _CustomerDetailsScreenState
               CrossAxisAlignment.start,
           children: [
             Text(
-              'Customer Details',
+              'Customer 360° Profile',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: 19,
                 fontWeight:
                     FontWeight.bold,
               ),
@@ -1119,6 +1159,41 @@ class _CustomerDetailsScreenState
         ),
 
         actions: [
+          IconButton(
+            tooltip: 'Edit Client / GST Scheme',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      AddCustomerScreen(customer: _customerData),
+                ),
+              ).then((updated) {
+                if (updated == true && mounted) {
+                  loadPaymentSummary();
+                }
+              });
+            },
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(
+            tooltip: 'Annual Tax Health Dossier PDF',
+            onPressed: _dossier == null
+                ? null
+                : () async {
+                    final bytes = await DossierAndPayslipPdfService
+                        .generateClientAnnualDossierPdf(dossier: _dossier!);
+                    if (!mounted) return;
+                    await AppLockGate.runWithoutLock(
+                      () => Printing.layoutPdf(
+                        name:
+                            'Tax_Health_Dossier_${name.isEmpty ? 'Client' : name}.pdf',
+                        onLayout: (_) async => bytes,
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.health_and_safety_outlined),
+          ),
           IconButton(
             tooltip: 'Statement / Ledger PDF',
             onPressed: _openLedgerOptions,
@@ -1166,7 +1241,7 @@ class _CustomerDetailsScreenState
             children: [
 
               // ==================================================
-              // CUSTOMER HEADER
+              // CUSTOMER 360 HEADER
               // ==================================================
 
               Container(
@@ -1179,7 +1254,7 @@ class _CustomerDetailsScreenState
                       const LinearGradient(
                     colors: [
                       Color(0xFF0F172A),
-                      Color(0xFF292929),
+                      Color(0xFF1E293B),
                     ],
                     begin:
                         Alignment.topLeft,
@@ -1190,85 +1265,102 @@ class _CustomerDetailsScreenState
                       BorderRadius.circular(20),
                 ),
 
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 62,
-                      height: 62,
-                      decoration:
-                          BoxDecoration(
-                        gradient:
-                            const LinearGradient(
-                          colors: [
-                            Color(0xFF1E293B),
-                            Color(0xFF334155),
-                          ],
-                          begin:
-                              Alignment.topLeft,
-                          end:
-                              Alignment.bottomRight,
-                        ),
-                        borderRadius:
-                            BorderRadius.circular(
-                          18,
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          firstLetter,
-                          style:
-                              const TextStyle(
-                            color: Colors.white,
-                            fontSize: 25,
-                            fontWeight:
-                                FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(width: 15),
-
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            displayName,
-                            maxLines: 2,
-                            overflow:
-                                TextOverflow.ellipsis,
-                            style:
-                                const TextStyle(
-                              color: Colors.white,
-                              fontSize: 19,
-                              fontWeight:
-                                  FontWeight.bold,
+                    Row(
+                      children: [
+                        Container(
+                          width: 62,
+                          height: 62,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [
+                                Color(0xFF1E293B),
+                                Color(0xFF334155),
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
+                            borderRadius: BorderRadius.circular(18),
                           ),
-
-                          if (business.isNotEmpty) ...[
-                            const SizedBox(height: 5),
-                            Text(
-                              business,
-                              maxLines: 2,
-                              overflow:
-                                  TextOverflow.ellipsis,
-                              style:
-                                  const TextStyle(
-                                color:
-                                    Colors.white70,
-                                fontSize: 13,
+                          child: Center(
+                            child: Text(
+                              firstLetter,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 25,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                          ],
-                        ],
-                      ),
+                          ),
+                        ),
+                        const SizedBox(width: 15),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                displayName,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              if (business.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  business,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        _headerPill(
+                          schemeLabel,
+                          AppColors.sapphireBright,
+                          Icons.verified_outlined,
+                        ),
+                        _headerPill(
+                          'Govt Fee Due: ₹${govtFeeRec.toStringAsFixed(0)}',
+                          govtFeeRec > 0
+                              ? AppColors.champagneGold
+                              : AppColors.emeraldBright,
+                          Icons.account_balance_outlined,
+                        ),
+                        _headerPill(
+                          'Files In Office: $docsInCount',
+                          docsInCount > 0
+                              ? AppColors.champagneGold
+                              : Colors.white70,
+                          Icons.folder_copy_outlined,
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
+
+              if (_dossier != null) ...[
+                const SizedBox(height: 14),
+                _buildDossierAndThresholdCard(),
+              ],
 
               const SizedBox(height: 20),
 
@@ -1276,14 +1368,13 @@ class _CustomerDetailsScreenState
               // CUSTOMER INFORMATION
               // ==================================================
 
-              const Text(
+              Text(
                 'Customer Information',
                 style: TextStyle(
                   fontSize: 19,
                   fontWeight:
                       FontWeight.bold,
-                  color:
-                      Color(0xFF0F172A),
+                  color: onSurface,
                 ),
               ),
 
@@ -1295,12 +1386,11 @@ class _CustomerDetailsScreenState
                     const EdgeInsets.all(18),
 
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: theme.cardColor,
                   borderRadius:
                       BorderRadius.circular(18),
                   border: Border.all(
-                    color:
-                        Colors.grey.shade200,
+                    color: theme.dividerColor,
                   ),
                 ),
 
@@ -1408,14 +1498,13 @@ class _CustomerDetailsScreenState
               // BILLING & PAYMENT
               // ==================================================
 
-              const Text(
+              Text(
                 'Billing & Payment',
                 style: TextStyle(
                   fontSize: 19,
                   fontWeight:
                       FontWeight.bold,
-                  color:
-                      Color(0xFF0F172A),
+                  color: onSurface,
                 ),
               ),
 
@@ -1427,10 +1516,7 @@ class _CustomerDetailsScreenState
                     padding:
                         EdgeInsets.all(20),
                     child:
-                        CircularProgressIndicator(
-                      color:
-                          Color(0xFF0F172A),
-                    ),
+                        CircularProgressIndicator(),
                   ),
                 )
               else ...[
@@ -1444,13 +1530,9 @@ class _CustomerDetailsScreenState
                       value:
                           money(totalInvoiced),
                       iconBackground:
-                          const Color(
-                        0xFFF1F5F9,
-                      ),
+                          AppColors.sapphire.withValues(alpha: 0.12),
                       iconColor:
-                          const Color(
-                        0xFF0F172A,
-                      ),
+                          AppColors.sapphire,
                     ),
 
                     const SizedBox(width: 10),
@@ -1463,11 +1545,9 @@ class _CustomerDetailsScreenState
                       value:
                           money(totalPaid),
                       iconBackground:
-                          const Color(
-                        0xFFF1F5F9,
-                      ),
+                          AppColors.emerald.withValues(alpha: 0.12),
                       iconColor:
-                          const Color(0xFF334155),
+                          AppColors.emerald,
                     ),
                   ],
                 ),
@@ -1482,12 +1562,11 @@ class _CustomerDetailsScreenState
 
                   decoration:
                       BoxDecoration(
-                    color: Colors.white,
+                    color: theme.cardColor,
                     borderRadius:
                         BorderRadius.circular(16),
                     border: Border.all(
-                      color:
-                          Colors.grey.shade200,
+                      color: theme.dividerColor,
                     ),
                   ),
 
@@ -1500,7 +1579,7 @@ class _CustomerDetailsScreenState
                             BoxDecoration(
                           color:
                               statusColor.withValues(
-                            alpha: 0.10,
+                            alpha: 0.12,
                           ),
                           borderRadius:
                               BorderRadius.circular(
@@ -1522,12 +1601,11 @@ class _CustomerDetailsScreenState
                           crossAxisAlignment:
                               CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'Outstanding Amount',
                               style: TextStyle(
                                 fontSize: 11,
-                                color:
-                                    Colors.grey,
+                                color: onSurface.withValues(alpha: 0.6),
                               ),
                             ),
 
@@ -1557,7 +1635,7 @@ class _CustomerDetailsScreenState
                             BoxDecoration(
                           color:
                               statusColor.withValues(
-                            alpha: 0.10,
+                            alpha: 0.12,
                           ),
                           borderRadius:
                               BorderRadius.circular(
@@ -1591,525 +1669,482 @@ class _CustomerDetailsScreenState
               const SizedBox(height: 22),
 
               // ==================================================
-              // PAYMENT MANAGEMENT
+              // 1. BILLING & ACCOUNT STATEMENTS
               // ==================================================
 
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.all(18),
-
-                decoration:
-                    BoxDecoration(
-                  color: Colors.white,
-                  borderRadius:
-                      BorderRadius.circular(18),
-                  border: Border.all(
-                    color:
-                        Colors.grey.shade200,
+              _actionCategoryCard(
+                theme: theme,
+                onSurface: onSurface,
+                icon: Icons.payments_outlined,
+                title: '1. Billing & Account Statements',
+                subtitle: 'Payments, statements, balance confirmations & reminders',
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: paymentActionButton(
+                          icon: Icons.add_card_rounded,
+                          title: 'Add Payment',
+                          subtitle: 'Record a customer payment',
+                          onTap: openAddPayment,
+                          primary: true,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: paymentActionButton(
+                          icon: Icons.history_rounded,
+                          title: 'Payment History',
+                          subtitle: 'View all payment records',
+                          onTap: openPaymentHistory,
+                          primary: false,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-
-                child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-
-                  children: [
-                    // HEADER
-                    Row(
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration:
-                              BoxDecoration(
-                            color:
-                                const Color(
-                              0xFFF1F5F9,
-                            ),
-                            borderRadius:
-                                BorderRadius.circular(
-                              13,
-                            ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.picture_as_pdf_rounded,
+                    title: 'Statement of Account (Ledger PDF)',
+                    subtitle: 'Formal client statement, print or share on WhatsApp',
+                    onTap: _openLedgerOptions,
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.verified_outlined,
+                    title: 'Balance Confirmation Letter PDF',
+                    subtitle: 'Year-end formal account confirmation with seal & signature',
+                    onTap: () async {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      if (cid == null || cid <= 0) return;
+                      final data =
+                          await DatabaseHelper.instance.getCustomerLedgerData(cid);
+                      final bytes = await BalanceConfirmationPdfService
+                          .generateConfirmationPdf(
+                        ledgerData: data,
+                        fyLabel: FinancialYear.current,
+                      );
+                      if (!mounted) return;
+                      await AppLockGate.runWithoutLock(
+                        () => Printing.layoutPdf(onLayout: (_) async => bytes),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  if (outstanding > 0) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: sendPaymentReminder,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF25D366),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(
-                            Icons.payments_outlined,
-                            color:
-                                Color(0xFF0F172A),
+                          elevation: 0,
+                        ),
+                        icon: const Icon(
+                          Icons.notifications_active_rounded,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'Send Reminder (WhatsApp / SMS)',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
 
-                        const SizedBox(width: 12),
+              const SizedBox(height: 16),
 
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Payment Management',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight:
-                                      FontWeight.bold,
-                                ),
+              // ==================================================
+              // 2. TAX, FINAL ACCOUNTS & COMPLIANCE
+              // ==================================================
+
+              _actionCategoryCard(
+                theme: theme,
+                onSurface: onSurface,
+                icon: Icons.account_balance_wallet_outlined,
+                title: '2. Tax, Final Accounts & Compliance',
+                subtitle: 'Final A/c, AIS/26AS, checklists, PDC & engagement letter',
+                children: [
+                  paymentActionButton(
+                    icon: Icons.account_balance_wallet_outlined,
+                    title: 'Final Accounts (TB / P&L / B/S PDF)',
+                    subtitle: 'Generate Trial Balance, Trading P&L & Balance Sheet',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => FinalAccountsScreen(
+                            initialCustomerId: cid,
+                          ),
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.compare_arrows_rounded,
+                    title: 'AIS / TIS & Form 26AS Reconciliation',
+                    subtitle: 'Match IT Portal AIS/26AS receipts vs client billed totals',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AisReconciliationScreen(
+                            initialCustomerId: cid,
+                          ),
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.fact_check_outlined,
+                    title: 'Audit & Filing Checklists',
+                    subtitle: 'ITR / 44AB / GST / ROC document readiness tracker',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AuditChecklistScreen(
+                            initialCustomerId: cid,
+                          ),
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.payments_outlined,
+                    title: 'Cheques (PDC) & Advance Tax',
+                    subtitle: 'Track client post-dated cheques & quarterly tax challans',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AdvanceTaxChequesScreen(
+                            initialCustomerId: cid,
+                            initialCustomerName:
+                                (_customerData['business_name']
+                                            ?.toString()
+                                            .trim()
+                                            .isNotEmpty ==
+                                        true
+                                    ? _customerData['business_name']
+                                    : _customerData['name'])
+                                ?.toString(),
+                          ),
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.description_outlined,
+                    title: 'Engagement & Authorization Letter PDF',
+                    subtitle: 'Client scope, quoted fee & seal/signature authorization',
+                    onTap: () async {
+                      String engType = 'ITR, GST & Tax Compliance';
+                      final scopeCtrl = TextEditingController(
+                        text:
+                            'Monthly GSTR-1/3B filings, Annual ITR & Tax Consultation',
+                      );
+                      final feeCtrl = TextEditingController(text: '12000');
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => StatefulBuilder(
+                          builder: (ctx, setDlg) => AlertDialog(
+                            title: const Text('Engagement Letter Details'),
+                            content: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  DropdownButtonFormField<String>(
+                                    initialValue: engType,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Engagement Type',
+                                    ),
+                                    items: const [
+                                      'ITR, GST & Tax Compliance',
+                                      'Tax Audit u/s 44AB',
+                                      'GST Registration & Returns',
+                                      'ROC & Company Annual Filing',
+                                    ]
+                                        .map((e) => DropdownMenuItem(
+                                              value: e,
+                                              child: Text(e),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) {
+                                      if (v != null) {
+                                        setDlg(() => engType = v);
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: scopeCtrl,
+                                    maxLines: 3,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Scope Summary',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: feeCtrl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      labelText: 'Quoted Professional Fee (₹)',
+                                    ),
+                                  ),
+                                ],
                               ),
-
-                              SizedBox(height: 3),
-
-                              Text(
-                                'Customer payment tracking',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color:
-                                      Colors.grey,
-                                ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              ElevatedButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Generate PDF'),
                               ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    // ==================================================
-                    // BUTTONS
-                    // ==================================================
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: paymentActionButton(
-                            icon: Icons.add_card_rounded,
-                            title: 'Add Payment',
-                            subtitle: 'Record a customer payment',
-                            onTap: openAddPayment,
-                            primary: true,
+                      );
+                      final fee = double.tryParse(feeCtrl.text.trim()) ?? 0.0;
+                      final scopeText = scopeCtrl.text.trim();
+                      scopeCtrl.dispose();
+                      feeCtrl.dispose();
+                      if (ok != true || !mounted) return;
+                      await AppLockGate.runWithoutLock(
+                        () => Printing.layoutPdf(
+                          name: 'Engagement_Letter_${_customerData['name'] ?? 'Client'}.pdf',
+                          onLayout: (_) =>
+                              EngagementLetterPdfService.generateEngagementLetterPdf(
+                            customer: _customerData,
+                            engagementType: engType,
+                            fyLabel: FinancialYear.current,
+                            scopeSummary: scopeText,
+                            quotedFee: fee,
                           ),
                         ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                ],
+              ),
 
-                        const SizedBox(width: 10),
+              const SizedBox(height: 16),
 
-                        Expanded(
-                          child: paymentActionButton(
-                            icon: Icons.history_rounded,
-                            title: 'Payment History',
-                            subtitle: 'View all payment records',
-                            onTap: openPaymentHistory,
-                            primary: false,
+              // ==================================================
+              // 3. PORTAL VAULT, REGISTERS & SERVICE DESK
+              // ==================================================
+
+              _actionCategoryCard(
+                theme: theme,
+                onSurface: onSurface,
+                icon: Icons.folder_shared_outlined,
+                title: '3. Portal Vault, Registers & Service Desk',
+                subtitle: 'Logins, notices, licenses, physical rack, timer & greetings',
+                children: [
+                  paymentActionButton(
+                    icon: Icons.vpn_key_rounded,
+                    title: 'Govt Portal Logins & Tax Notices',
+                    subtitle: 'IT/GST portal credentials, DSC PIN & scrutiny notice tracker',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PortalLockerNoticesScreen(
+                            initialCustomerId: cid,
+                            initialCustomerName:
+                                (_customerData['business_name']
+                                            ?.toString()
+                                            .trim()
+                                            .isNotEmpty ==
+                                        true
+                                    ? _customerData['business_name']
+                                    : _customerData['name'])
+                                ?.toString(),
                           ),
                         ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon:
-                          Icons.picture_as_pdf_rounded,
-                      title:
-                          'Statement of Account (Ledger PDF)',
-                      subtitle:
-                          'Formal client statement, print or share on WhatsApp',
-                      onTap:
-                          _openLedgerOptions,
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.verified_outlined,
-                      title: 'Balance Confirmation Letter PDF',
-                      subtitle: 'Year-end formal account confirmation with seal & signature',
-                      onTap: () async {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        if (cid == null || cid <= 0) return;
-                        final data =
-                            await DatabaseHelper.instance.getCustomerLedgerData(cid);
-                        final bytes = await BalanceConfirmationPdfService
-                            .generateConfirmationPdf(
-                          ledgerData: data,
-                          fyLabel: FinancialYear.current,
-                        );
-                        if (!mounted) return;
-                        await AppLockGate.runWithoutLock(
-                          () => Printing.layoutPdf(onLayout: (_) async => bytes),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.vpn_key_rounded,
-                      title: 'Govt Portal Logins & Tax Notices',
-                      subtitle: 'IT/GST portal credentials, DSC PIN & scrutiny notice tracker',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => PortalLockerNoticesScreen(
-                              initialCustomerId: cid,
-                              initialCustomerName:
-                                  (_customerData['business_name']
-                                              ?.toString()
-                                              .trim()
-                                              .isNotEmpty ==
-                                          true
-                                      ? _customerData['business_name']
-                                      : _customerData['name'])
-                                  ?.toString(),
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.folder_shared_rounded,
-                      title: 'Client Document Vault (PAN / ITR / GST)',
-                      subtitle: 'Store & share client certificates, ACKs & challans by FY',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ClientVaultScreen(
-                              initialCustomerId: cid,
-                              initialCustomerName:
-                                  (_customerData['business_name']
-                                              ?.toString()
-                                              .trim()
-                                              .isNotEmpty ==
-                                          true
-                                      ? _customerData['business_name']
-                                      : _customerData['name'])
-                                  ?.toString(),
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.payments_outlined,
-                      title: 'Cheques (PDC) & Advance Tax',
-                      subtitle: 'Track client post-dated cheques & quarterly tax challans',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => AdvanceTaxChequesScreen(
-                              initialCustomerId: cid,
-                              initialCustomerName:
-                                  (_customerData['business_name']
-                                              ?.toString()
-                                              .trim()
-                                              .isNotEmpty ==
-                                          true
-                                      ? _customerData['business_name']
-                                      : _customerData['name'])
-                                  ?.toString(),
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.celebration_rounded,
-                      title: 'Festival & Birthday Greetings',
-                      subtitle: 'Personalized greeting card with logo for WhatsApp',
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => GreetingStudioScreen(
-                              initialCustomer: _customerData,
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.description_outlined,
-                      title: 'Engagement & Authorization Letter PDF',
-                      subtitle: 'Client scope, quoted fee & seal/signature authorization',
-                      onTap: () async {
-                        String engType = 'ITR, GST & Tax Compliance';
-                        final scopeCtrl = TextEditingController(
-                          text:
-                              'Monthly GSTR-1/3B filings, Annual ITR & Tax Consultation',
-                        );
-                        final feeCtrl = TextEditingController(text: '12000');
-                        final ok = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => StatefulBuilder(
-                            builder: (ctx, setDlg) => AlertDialog(
-                              title: const Text('Engagement Letter Details'),
-                              content: SingleChildScrollView(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    DropdownButtonFormField<String>(
-                                      initialValue: engType,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Engagement Type',
-                                      ),
-                                      items: const [
-                                        'ITR, GST & Tax Compliance',
-                                        'Tax Audit u/s 44AB',
-                                        'GST Registration & Returns',
-                                        'ROC & Company Annual Filing',
-                                      ]
-                                          .map((e) => DropdownMenuItem(
-                                                value: e,
-                                                child: Text(e),
-                                              ))
-                                          .toList(),
-                                      onChanged: (v) {
-                                        if (v != null) {
-                                          setDlg(() => engType = v);
-                                        }
-                                      },
-                                    ),
-                                    const SizedBox(height: 8),
-                                    TextField(
-                                      controller: scopeCtrl,
-                                      maxLines: 3,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Scope Summary',
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    TextField(
-                                      controller: feeCtrl,
-                                      keyboardType:
-                                          const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                      decoration: const InputDecoration(
-                                        labelText: 'Quoted Professional Fee (₹)',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, false),
-                                  child: const Text('Cancel'),
-                                ),
-                                ElevatedButton(
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  child: const Text('Generate PDF'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                        if (ok != true || !mounted) return;
-                        final fee =
-                            double.tryParse(feeCtrl.text.trim()) ?? 0.0;
-                        await AppLockGate.runWithoutLock(
-                          () => Printing.layoutPdf(
-                            name: 'Engagement_Letter_${_customerData['name'] ?? 'Client'}.pdf',
-                            onLayout: (_) =>
-                                EngagementLetterPdfService.generateEngagementLetterPdf(
-                              customer: _customerData,
-                              engagementType: engType,
-                              fyLabel: FinancialYear.current,
-                              scopeSummary: scopeCtrl.text.trim(),
-                              quotedFee: fee,
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.fact_check_outlined,
-                      title: 'Audit & Filing Checklists',
-                      subtitle: 'ITR / 44AB / GST / ROC document readiness tracker',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => AuditChecklistScreen(
-                              initialCustomerId: cid,
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.timer_outlined,
-                      title: 'Time Tracker & Billable Hours',
-                      subtitle: 'Log hours & convert directly into a client invoice',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => TimeTrackerScreen(
-                              initialCustomerId: cid,
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.assignment_turned_in_outlined,
-                      title: 'Service / Registration Jobs',
-                      subtitle: 'Track PAN, GST Reg, Udyam, FSSAI & bill directly',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ServiceJobsScreen(
-                              initialCustomerId: cid,
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    paymentActionButton(
-                      icon: Icons.folder_special_outlined,
-                      title: 'Licenses, Govt Fees & Physical Files',
-                      subtitle: 'Renewals, Rule 33 Challan passbook & Rack/DSC register',
-                      onTap: () {
-                        final cid = int.tryParse(
-                          '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
-                        );
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => PracticeRegistersScreen(
-                              initialCustomerId: cid,
-                            ),
-                          ),
-                        );
-                      },
-                      primary: false,
-                    ),
-
-                    if (outstanding > 0) ...[
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: sendPaymentReminder,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF25D366),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            elevation: 0,
-                          ),
-                          icon: const Icon(
-                            Icons.notifications_active_rounded,
-                            size: 18,
-                          ),
-                          label: const Text(
-                            'Send Reminder (WhatsApp / SMS)',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                            ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.folder_shared_rounded,
+                    title: 'Client Document Vault (PAN / ITR / GST)',
+                    subtitle: 'Store & share client certificates, ACKs & challans by FY',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ClientVaultScreen(
+                            initialCustomerId: cid,
+                            initialCustomerName:
+                                (_customerData['business_name']
+                                            ?.toString()
+                                            .trim()
+                                            .isNotEmpty ==
+                                        true
+                                    ? _customerData['business_name']
+                                    : _customerData['name'])
+                                ?.toString(),
                           ),
                         ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 14),
-
-                    // INFO
-                    Container(
-                      width: double.infinity,
-                      padding:
-                          const EdgeInsets.all(12),
-                      decoration:
-                          BoxDecoration(
-                        color:
-                            const Color(0xFFF8FAFC),
-                        borderRadius:
-                            BorderRadius.circular(
-                          12,
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.assignment_turned_in_outlined,
+                    title: 'Service / Registration Jobs',
+                    subtitle: 'Track PAN, GST Reg, Udyam, FSSAI & bill directly',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ServiceJobsScreen(
+                            initialCustomerId: cid,
+                          ),
                         ),
-                      ),
-                      child: const Row(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            Icons.info_outline_rounded,
-                            size: 18,
-                            color: Colors.grey,
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.folder_special_outlined,
+                    title: 'Licenses, Govt Fees & Physical Files',
+                    subtitle: 'Renewals, Rule 33 Challan passbook & Rack/DSC register',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PracticeRegistersScreen(
+                            initialCustomerId: cid,
                           ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Customer payments are tracked separately. Invoice payment details are not changed.',
-                              style: TextStyle(
-                                fontSize: 11,
-                                height: 1.4,
-                                color:
-                                    Colors.grey,
-                              ),
-                            ),
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.timer_outlined,
+                    title: 'Time Tracker & Billable Hours',
+                    subtitle: 'Log hours & convert directly into a client invoice',
+                    onTap: () {
+                      final cid = int.tryParse(
+                        '${_customerData['id'] ?? _customerData['customer_id'] ?? ''}',
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => TimeTrackerScreen(
+                            initialCustomerId: cid,
                           ),
-                        ],
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                  const SizedBox(height: 10),
+                  paymentActionButton(
+                    icon: Icons.celebration_rounded,
+                    title: 'Festival & Birthday Greetings',
+                    subtitle: 'Personalized greeting card with logo for WhatsApp',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => GreetingStudioScreen(
+                            initialCustomer: _customerData,
+                          ),
+                        ),
+                      );
+                    },
+                    primary: false,
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.cardColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: theme.dividerColor),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 18,
+                      color: onSurface.withValues(alpha: 0.55),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Customer payments are tracked separately. Invoice payment details are not changed.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.4,
+                          color: onSurface.withValues(alpha: 0.65),
+                        ),
                       ),
                     ),
                   ],
@@ -2118,6 +2153,214 @@ class _CustomerDetailsScreenState
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _headerPill(String label, Color color, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDossierAndThresholdCard() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final dossier = _dossier!;
+    final th = (dossier['threshold'] as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    final level = (th['level'] ?? 'SAFE').toString().toUpperCase();
+    final progress = (th['progress'] as num?)?.toDouble() ?? 0.0;
+    final fyTurnover =
+        (dossier['fyTaxableTurnover'] as num?)?.toDouble() ?? 0.0;
+    final pendingFilings =
+        (dossier['pendingFilingsCount'] as num?)?.toInt() ?? 0;
+    final openNotices = (dossier['notices'] as List?)?.length ?? 0;
+
+    final levelColor = switch (level) {
+      'EXCEEDED' => AppColors.crimson,
+      'APPROACHING' => AppColors.amber,
+      _ => AppColors.emerald,
+    };
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: levelColor.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.trending_up_rounded, color: levelColor, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  (th['headline'] ?? 'GST Turnover Threshold Monitor')
+                      .toString(),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: onSurface,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: levelColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  level,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: levelColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: progress.clamp(0.0, 1.0),
+              minHeight: 7,
+              backgroundColor: onSurface.withValues(alpha: 0.08),
+              color: levelColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'FY Billed Turnover: ₹${fyTurnover.toStringAsFixed(0)} / Limit: ${th['thresholdLabel'] ?? '₹5 Cr'} • Pending Filings: $pendingFilings • Open Notices: $openNotices',
+            style: TextStyle(
+              fontSize: 11.5,
+              color: onSurface.withValues(alpha: 0.72),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            (th['recommendation'] ?? '').toString(),
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: levelColor,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.obsidian,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                final bytes = await DossierAndPayslipPdfService
+                    .generateClientAnnualDossierPdf(dossier: dossier);
+                if (!mounted) return;
+                final safeName = (_customerData['name'] ?? 'Client').toString();
+                await AppLockGate.runWithoutLock(
+                  () => Printing.layoutPdf(
+                    name: 'Tax_Health_Dossier_$safeName.pdf',
+                    onLayout: (_) async => bytes,
+                  ),
+                );
+              },
+              icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
+              label: const Text('1-Tap Client Annual Tax Health Dossier PDF'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionCategoryCard({
+    required ThemeData theme,
+    required Color onSurface,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: onSurface.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: onSurface),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: onSurface.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ...children,
+        ],
       ),
     );
   }

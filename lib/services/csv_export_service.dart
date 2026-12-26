@@ -265,6 +265,118 @@ class CsvExportService {
     return buf.toString();
   }
 
+  static String buildFinalAccountsCsv({
+    required String entityName,
+    required String fyLabel,
+    required List<Map<String, dynamic>> trialBalanceRows,
+    required List<Map<String, dynamic>> pnlRows,
+    required List<Map<String, dynamic>> balanceSheetRows,
+  }) {
+    final buf = StringBuffer();
+    buf.writeln(_row(['FINAL ACCOUNTS EXPORT', entityName, fyLabel]));
+    buf.writeln('');
+    buf.writeln(_row(['TRIAL BALANCE', 'Head of Account', 'Debit (INR)', 'Credit (INR)']));
+    for (final r in trialBalanceRows) {
+      buf.writeln(_row([
+        r['group'] ?? '',
+        r['account'] ?? '',
+        ((r['debit'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['credit'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+      ]));
+    }
+    buf.writeln('');
+    buf.writeln(_row(['TRADING & PROFIT AND LOSS ACCOUNT', 'Particulars', 'Amount (INR)']));
+    for (final r in pnlRows) {
+      buf.writeln(_row([
+        r['side'] ?? '',
+        r['label'] ?? '',
+        ((r['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+      ]));
+    }
+    buf.writeln('');
+    buf.writeln(_row(['BALANCE SHEET', 'Particulars', 'Amount (INR)']));
+    for (final r in balanceSheetRows) {
+      buf.writeln(_row([
+        r['side'] ?? '',
+        r['label'] ?? '',
+        ((r['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+      ]));
+    }
+    return buf.toString();
+  }
+
+  static String buildAisReconciliationCsv(List<Map<String, dynamic>> rows) {
+    final buf = StringBuffer();
+    buf.writeln(_row([
+      'Status',
+      'Category / Source',
+      'Deductor / Payer',
+      'TAN / PAN',
+      'AIS / 26AS Amount (INR)',
+      'Books Amount (INR)',
+      'TDS in 26AS (INR)',
+      'Books TDS (INR)',
+      'Difference (INR)',
+    ]));
+    for (final r in rows) {
+      final aisAmt = (r['ais_amount'] as num?)?.toDouble() ?? 0.0;
+      final bookAmt = (r['books_amount'] as num?)?.toDouble() ?? 0.0;
+      final aisTds = (r['ais_tds'] as num?)?.toDouble() ?? 0.0;
+      final bookTds = (r['books_tds'] as num?)?.toDouble() ?? 0.0;
+      buf.writeln(_row([
+        r['status'] ?? '',
+        r['category'] ?? '',
+        r['deductor_name'] ?? '',
+        r['tan_pan'] ?? '',
+        aisAmt.toStringAsFixed(2),
+        bookAmt.toStringAsFixed(2),
+        aisTds.toStringAsFixed(2),
+        bookTds.toStringAsFixed(2),
+        (aisAmt - bookAmt).toStringAsFixed(2),
+      ]));
+    }
+    return buf.toString();
+  }
+
+  static String buildStaffPayrollCsv(List<Map<String, dynamic>> rows) {
+    final buf = StringBuffer();
+    buf.writeln(_row([
+      'Salary Month',
+      'Staff Name',
+      'Role',
+      'Working Days',
+      'Present Days',
+      'Leave Days',
+      'Basic Salary',
+      'Filing Commission',
+      'Bonus',
+      'Deductions',
+      'Net Payable (INR)',
+      'Status',
+      'Payment Mode',
+      'Paid Date',
+    ]));
+    for (final r in rows) {
+      buf.writeln(_row([
+        r['salary_month'] ?? '',
+        r['staff_name'] ?? '',
+        r['role'] ?? '',
+        r['working_days'] ?? 0,
+        r['present_days'] ?? 0,
+        r['leave_days'] ?? 0,
+        ((r['basic_salary'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['filing_commission'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['bonus'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['deductions'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((r['net_payable'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        r['payment_status'] ?? 'UNPAID',
+        r['payment_mode'] ?? '',
+        r['paid_date'] ?? '',
+      ]));
+    }
+    return buf.toString();
+  }
+
   static Uint8List encodeCsvWithBom(String csvContent) {
     const bom = [0xEF, 0xBB, 0xBF];
     final normalized =

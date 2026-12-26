@@ -107,6 +107,8 @@ class FirestoreSyncService {
     'client_licenses': 0,
     'govt_fee_entries': 0,
     'physical_documents': 0,
+    'staff_payroll': 0,
+    'whatsapp_templates': 0,
   });
   final ValueNotifier<Map<String, String>> lastPullErrorsNotifier =
       ValueNotifier<Map<String, String>>({});
@@ -154,6 +156,8 @@ class FirestoreSyncService {
   StreamSubscription? _licenseSubscription;
   StreamSubscription? _govtFeeSubscription;
   StreamSubscription? _physicalDocSubscription;
+  StreamSubscription? _staffPayrollSubscription;
+  StreamSubscription? _whatsappTemplateSubscription;
   StreamSubscription? _companyProfileSubscription;
 
   bool _isSyncing = false;
@@ -273,6 +277,8 @@ class FirestoreSyncService {
     _licenseSubscription?.cancel();
     _govtFeeSubscription?.cancel();
     _physicalDocSubscription?.cancel();
+    _staffPayrollSubscription?.cancel();
+    _whatsappTemplateSubscription?.cancel();
     _companyProfileSubscription?.cancel();
     _firmSubscription = null;
     _customerSubscription = null;
@@ -299,6 +305,8 @@ class FirestoreSyncService {
     _licenseSubscription = null;
     _govtFeeSubscription = null;
     _physicalDocSubscription = null;
+    _staffPayrollSubscription = null;
+    _whatsappTemplateSubscription = null;
     _companyProfileSubscription = null;
     _isInitialized = false;
     _initializedUid = null;
@@ -375,6 +383,8 @@ class FirestoreSyncService {
     _licenseSubscription?.cancel();
     _govtFeeSubscription?.cancel();
     _physicalDocSubscription?.cancel();
+    _staffPayrollSubscription?.cancel();
+    _whatsappTemplateSubscription?.cancel();
     _companyProfileSubscription?.cancel();
 
     _firmSubscription = _listenCollection(
@@ -501,6 +511,16 @@ class FirestoreSyncService {
       'pstc_physical_documents',
       _database.applyRemotePhysicalDocument,
       'Physical doc',
+    );
+    _staffPayrollSubscription = _listenCollection(
+      'pstc_staff_payroll',
+      _database.applyRemoteStaffPayroll,
+      'Staff payroll',
+    );
+    _whatsappTemplateSubscription = _listenCollection(
+      'pstc_whatsapp_templates',
+      _database.applyRemoteWhatsappTemplate,
+      'WhatsApp template',
     );
     _companyProfileSubscription = _firestore
         .collection('pstc_company_profile')
@@ -999,6 +1019,10 @@ class FirestoreSyncService {
         label = data['description']?.toString() ?? label;
       } else if (entityType == 'physical_documents') {
         label = data['doc_item']?.toString() ?? label;
+      } else if (entityType == 'staff_payroll') {
+        label = '${data['staff_name'] ?? 'Staff'} (${data['salary_month'] ?? ''})';
+      } else if (entityType == 'whatsapp_templates') {
+        label = data['title']?.toString() ?? label;
       }
       writeData = data;
     }
@@ -1611,6 +1635,18 @@ class FirestoreSyncService {
       _database.applyRemotePhysicalDocument,
       'physical document',
     );
+    await pullEntityCollection(
+      'staff_payroll',
+      'pstc_staff_payroll',
+      _database.applyRemoteStaffPayroll,
+      'staff payroll',
+    );
+    await pullEntityCollection(
+      'whatsapp_templates',
+      'pstc_whatsapp_templates',
+      _database.applyRemoteWhatsappTemplate,
+      'WhatsApp template',
+    );
 
     if (expectedEpoch != null && expectedEpoch != _syncEpoch) return;
 
@@ -2083,6 +2119,10 @@ class FirestoreSyncService {
         return 'pstc_govt_fee_entries';
       case 'physical_documents':
         return 'pstc_physical_documents';
+      case 'staff_payroll':
+        return 'pstc_staff_payroll';
+      case 'whatsapp_templates':
+        return 'pstc_whatsapp_templates';
       default:
         return 'pstc_$entityType';
     }
