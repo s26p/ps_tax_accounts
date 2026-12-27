@@ -400,9 +400,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   Future<void> showInvoiceMenu(
     Map<String, dynamic> invoice,
   ) async {
+    final theme = Theme.of(context);
     await showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: theme.cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(24),
@@ -424,7 +425,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                   width: 45,
                   height: 5,
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
+                    color: theme.dividerColor,
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
@@ -433,10 +434,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
                 Text(
                   (invoice['invoice_number'] ?? '-').toString(),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
+                    color: theme.colorScheme.onSurface,
                   ),
                 ),
 
@@ -566,20 +567,23 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   }
 
   Widget _buildDocTypeChip(String key, String label) {
+    final theme = Theme.of(context);
     final isSelected = selectedDocTypeFilter == key;
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      selectedColor: AppColors.obsidian,
-      backgroundColor: Colors.white,
+      selectedColor: theme.colorScheme.primary,
+      backgroundColor: theme.cardColor,
       showCheckmark: false,
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : AppColors.obsidian,
+        color: isSelected
+            ? theme.colorScheme.onPrimary
+            : theme.colorScheme.onSurface,
         fontWeight: FontWeight.w700,
         fontSize: 12,
       ),
       side: BorderSide(
-        color: isSelected ? AppColors.obsidian : AppColors.border,
+        color: isSelected ? theme.colorScheme.primary : theme.dividerColor,
       ),
       onSelected: (val) {
         if (val) {
@@ -646,15 +650,17 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
         selectedDocTypeFilter == 'QUOTATION' ? 'QUOTATION' : 'INVOICE';
     String q = '';
 
+    final theme = Theme.of(context);
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: theme.cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          final sheetTheme = Theme.of(ctx);
           final filtered = q.trim().isEmpty
               ? customers
               : customers.where((c) {
@@ -675,12 +681,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
+                    Text(
                       'Create Bill / Quotation',
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.obsidian,
+                        color: sheetTheme.colorScheme.onSurface,
                       ),
                     ),
                     IconButton(
@@ -705,9 +711,12 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                           child: ChoiceChip(
                             label: Text(dt.$2, style: const TextStyle(fontSize: 11.5)),
                             selected: chosenDocType == dt.$1,
-                            selectedColor: AppColors.obsidian,
+                            selectedColor: sheetTheme.colorScheme.primary,
+                            backgroundColor: sheetTheme.cardColor,
                             labelStyle: TextStyle(
-                              color: chosenDocType == dt.$1 ? Colors.white : AppColors.obsidian,
+                              color: chosenDocType == dt.$1
+                                  ? sheetTheme.colorScheme.onPrimary
+                                  : sheetTheme.colorScheme.onSurface,
                               fontWeight: FontWeight.w700,
                             ),
                             showCheckmark: false,
@@ -770,19 +779,22 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   }
 
   Widget _buildFilterChip(String filterKey, String label) {
+    final theme = Theme.of(context);
     final isSelected = selectedFilter == filterKey;
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      selectedColor: const Color(0xFF0F172A),
-      backgroundColor: Colors.white,
+      selectedColor: theme.colorScheme.primary,
+      backgroundColor: theme.cardColor,
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : const Color(0xFF0F172A),
+        color: isSelected
+            ? theme.colorScheme.onPrimary
+            : theme.colorScheme.onSurface,
         fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
         fontSize: 12,
       ),
       side: BorderSide(
-        color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+        color: isSelected ? theme.colorScheme.primary : theme.dividerColor,
       ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       onSelected: (val) {
@@ -851,15 +863,17 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
         gstType == 'NO GST' ||
         gstType == 'WITHOUT GST';
 
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       margin: const EdgeInsets.only(
         bottom: 14,
       ),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: Colors.grey.shade200,
+          color: theme.dividerColor,
         ),
         boxShadow: [
           BoxShadow(
@@ -917,10 +931,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                 invoiceNumber,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
+                                  color: onSurface,
                                 ),
                               ),
                             ),
@@ -957,7 +971,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                               Icon(
                                 Icons.person_outline_rounded,
                                 size: 14,
-                                color: Colors.grey.shade700,
+                                color: onSurface.withValues(alpha: 0.65),
                               ),
                               const SizedBox(width: 4),
                               Expanded(
@@ -965,10 +979,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                   customerName,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF0F172A),
+                                    color: onSurface,
                                   ),
                                 ),
                               ),
@@ -985,8 +999,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                               TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
-                            color:
-                                Colors.grey.shade600,
+                            color: onSurface.withValues(alpha: 0.65),
                             fontWeight:
                                 FontWeight.w400,
                           ),
@@ -999,16 +1012,14 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                             Icon(
                               Icons.calendar_today_outlined,
                               size: 13,
-                              color:
-                                  Colors.grey.shade600,
+                              color: onSurface.withValues(alpha: 0.6),
                             ),
                             const SizedBox(width: 5),
                             Text(
                               date,
                               style: TextStyle(
                                 fontSize: 11.5,
-                                color:
-                                    Colors.grey.shade600,
+                                color: onSurface.withValues(alpha: 0.6),
                               ),
                             ),
                           ],
@@ -1044,10 +1055,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                               const SizedBox(height: 3),
                               Text(
                                 '₹ ${total.toStringAsFixed(2)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w900,
-                                  color: Color(0xFF0F172A),
+                                  color: onSurface,
                                 ),
                               ),
                             ],
@@ -1066,9 +1077,9 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                               minWidth: 36,
                               minHeight: 36,
                             ),
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.more_vert_rounded,
-                              color: Color(0xFF555555),
+                              color: onSurface.withValues(alpha: 0.6),
                             ),
                           ),
                         ],
@@ -1082,7 +1093,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
               Divider(
                 height: 1,
-                color: Colors.grey.shade200,
+                color: theme.dividerColor,
               ),
 
               const SizedBox(height: 12),
@@ -1138,10 +1149,9 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
+                                color: theme.scaffoldBackgroundColor,
                                 borderRadius: BorderRadius.circular(8),
-                                border:
-                                    Border.all(color: const Color(0xFFE2E8F0)),
+                                border: Border.all(color: theme.dividerColor),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -1153,7 +1163,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                             ? Icons.local_shipping_outlined
                                             : Icons.home_work_outlined),
                                     size: 14,
-                                    color: const Color(0xFF0F172A),
+                                    color: onSurface,
                                   ),
                                   const SizedBox(width: 5),
                                   Text(
@@ -1162,10 +1172,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                         : (isInterState
                                             ? 'IGST'
                                             : 'CGST + SGST'),
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F172A),
+                                      color: onSurface,
                                     ),
                                   ),
                                 ],
@@ -1192,7 +1202,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                           TextButton.icon(
                             onPressed: () => openInvoice(invoice),
                             style: TextButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
+                              foregroundColor: theme.colorScheme.onSurface,
                             ),
                             icon: const Icon(
                               Icons.visibility_outlined,
@@ -1222,6 +1232,8 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
   // =====================================================
 
   Widget emptyView() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     final isSearching =
         searchController.text.trim().isNotEmpty;
 
@@ -1236,16 +1248,15 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               width: 90,
               height: 90,
               decoration: BoxDecoration(
-                color:
-                    const Color(0xFFF1F5F9),
+                color: theme.cardColor,
                 borderRadius:
                     BorderRadius.circular(28),
+                border: Border.all(color: theme.dividerColor),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.receipt_long_outlined,
                 size: 48,
-                color:
-                    Color(0xFF0F172A),
+                color: theme.colorScheme.primary,
               ),
             ),
 
@@ -1255,12 +1266,11 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               isSearching
                   ? 'No Invoices Found'
                   : 'No Invoices Yet',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 20,
                 fontWeight:
                     FontWeight.bold,
-                color:
-                    Color(0xFF0F172A),
+                color: onSurface,
               ),
             ),
 
@@ -1273,8 +1283,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 14,
-                color:
-                    Colors.grey.shade600,
+                color: onSurface.withValues(alpha: 0.65),
               ),
             ),
           ],
@@ -1322,9 +1331,10 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Scaffold(
-      backgroundColor:
-          const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       // APP BAR
       appBar: AppBar(
@@ -1380,94 +1390,158 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
 
       // BODY
       body: isLoading
-          ? const Center(
+          ? Center(
               child: CircularProgressIndicator(
-                color: Color(0xFF0F172A),
+                color: theme.colorScheme.primary,
               ),
             )
-          : RefreshIndicator(
-              color: const Color(0xFF0F172A),
-              onRefresh: loadInvoices,
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  // HEADER
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Builder(
-                            builder: (context) {
-                              final totalVolume = _bannerBilling;
-                              final realized = _bannerRealized;
-                              final pending = _bannerPending;
-                              return Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(18),
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    colors: [
-                                      Color(0xFF090D16),
-                                      Color(0xFF0F172A),
-                                      Color(0xFF1E293B),
-                                    ],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: const Color(0xFF334155),
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: const Color(0xFF0F172A)
-                                          .withValues(alpha: 0.20),
-                                      blurRadius: 16,
-                                      offset: const Offset(0, 6),
-                                    ),
-                                  ],
-                                ),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 48,
-                                          height: 48,
-                                          decoration: BoxDecoration(
-                                            color: Colors.white.withValues(alpha: 0.10),
-                                            borderRadius: BorderRadius.circular(14),
-                                            border: Border.all(
-                                              color: Colors.white.withValues(alpha: 0.18),
-                                            ),
-                                          ),
-                                          child: const Icon(
-                                            Icons.receipt_long_rounded,
-                                            color: Colors.white,
-                                            size: 24,
-                                          ),
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final maxW = constraints.maxWidth;
+                final hPad = maxW > 1180 ? (maxW - 1148) / 2 : 16.0;
+                final isDesktopGrid = maxW >= 880;
+                final rowCount = isDesktopGrid
+                    ? (filteredInvoices.length + 1) ~/ 2
+                    : filteredInvoices.length;
+                return RefreshIndicator(
+                  color: theme.colorScheme.primary,
+                  onRefresh: loadInvoices,
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      // HEADER
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(hPad, 18, hPad, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Builder(
+                                builder: (context) {
+                                  final totalVolume = _bannerBilling;
+                                  final realized = _bannerRealized;
+                                  final pending = _bannerPending;
+                                  return Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(18),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [
+                                          Color(0xFF090D16),
+                                          Color(0xFF0F172A),
+                                          Color(0xFF1E293B),
+                                        ],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: const Color(0xFF334155),
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFF0F172A)
+                                              .withValues(alpha: 0.20),
+                                          blurRadius: 16,
+                                          offset: const Offset(0, 6),
                                         ),
-                                        const SizedBox(width: 14),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              const Text(
-                                                'Total Revenue Ledger',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 17.5,
-                                                  fontWeight: FontWeight.w900,
+                                      ],
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              width: 48,
+                                              height: 48,
+                                              decoration: BoxDecoration(
+                                                color: Colors.white
+                                                    .withValues(alpha: 0.10),
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                                border: Border.all(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.18),
                                                 ),
                                               ),
-                                              const SizedBox(height: 3),
-                                              Text(
-                                                '${invoices.length} invoice${invoices.length == 1 ? '' : 's'} on record',
-                                                style: const TextStyle(
-                                                  color: Colors.white70,
-                                                  fontSize: 12,
+                                              child: const Icon(
+                                                Icons.receipt_long_rounded,
+                                                color: Colors.white,
+                                                size: 24,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 14),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  const Text(
+                                                    'Total Revenue Ledger',
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 17.5,
+                                                      fontWeight:
+                                                          FontWeight.w900,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  Text(
+                                                    '${invoices.length} invoice${invoices.length == 1 ? '' : 's'} on record',
+                                                    style: const TextStyle(
+                                                      color: Colors.white70,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 14),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.06),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.10),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: _ledgerMetric(
+                                                  'BILLED',
+                                                  '₹${totalVolume.toStringAsFixed(0)}',
+                                                ),
+                                              ),
+                                              Container(
+                                                width: 1,
+                                                height: 26,
+                                                color: Colors.white24,
+                                              ),
+                                              Expanded(
+                                                child: _ledgerMetric(
+                                                  'REALIZED',
+                                                  '₹${realized.toStringAsFixed(0)}',
+                                                ),
+                                              ),
+                                              Container(
+                                                width: 1,
+                                                height: 26,
+                                                color: Colors.white24,
+                                              ),
+                                              Expanded(
+                                                child: _ledgerMetric(
+                                                  'PENDING',
+                                                  '₹${pending.toStringAsFixed(0)}',
                                                 ),
                                               ),
                                             ],
@@ -1475,275 +1549,186 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 14),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 10,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.06),
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: Colors.white.withValues(alpha: 0.10),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: _ledgerMetric(
-                                              'BILLED',
-                                              '₹${totalVolume.toStringAsFixed(0)}',
-                                            ),
-                                          ),
-                                          Container(
-                                            width: 1,
-                                            height: 26,
-                                            color: Colors.white24,
-                                          ),
-                                          Expanded(
-                                            child: _ledgerMetric(
-                                              'REALIZED',
-                                              '₹${realized.toStringAsFixed(0)}',
-                                            ),
-                                          ),
-                                          Container(
-                                            width: 1,
-                                            height: 26,
-                                            color: Colors.white24,
-                                          ),
-                                          Expanded(
-                                            child: _ledgerMetric(
-                                              'PENDING',
-                                              '₹${pending.toStringAsFixed(0)}',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                  );
+                                },
+                              ),
+
+                              const SizedBox(height: 16),
+
+                              // SEARCH
+                              TextField(
+                                controller: searchController,
+                                decoration: InputDecoration(
+                                  hintText: 'Search invoice number or service',
+                                  prefixIcon:
+                                      const Icon(Icons.search_rounded),
+                                  suffixIcon: searchController.text.isNotEmpty
+                                      ? IconButton(
+                                          onPressed: () {
+                                            searchController.clear();
+                                          },
+                                          icon:
+                                              const Icon(Icons.clear_rounded),
+                                        )
+                                      : null,
+                                  filled: true,
+                                  fillColor: theme.cardColor,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(15),
+                                    borderSide: BorderSide(
+                                      color: theme.dividerColor,
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(15),
+                                    borderSide: BorderSide(
+                                      color: theme.dividerColor,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(15),
+                                    borderSide: BorderSide(
+                                      color: theme.colorScheme.primary,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              // VOUCHER DOCUMENT TYPE PILLS
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    _buildDocTypeChip(
+                                      'ALL',
+                                      'All Vouchers (${invoices.length})',
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildDocTypeChip(
+                                      'INVOICE',
+                                      'Tax Invoices (${invoices.where((i) => _matchesDocType(i, 'INVOICE')).length})',
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildDocTypeChip(
+                                      'QUOTATION',
+                                      'Quotations / Est. (${invoices.where((i) => _matchesDocType(i, 'QUOTATION')).length})',
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildDocTypeChip(
+                                      'CREDIT_NOTE',
+                                      'Credit Notes (${invoices.where((i) => _matchesDocType(i, 'CREDIT_NOTE')).length})',
                                     ),
                                   ],
                                 ),
-                              );
-                            },
-                          ),
-
-                          const SizedBox(
-                            height: 16,
-                          ),
-
-                          // SEARCH
-                          TextField(
-                            controller:
-                                searchController,
-                            decoration:
-                                InputDecoration(
-                              hintText:
-                                  'Search invoice number or service',
-
-                              prefixIcon:
-                                  const Icon(
-                                Icons.search_rounded,
                               ),
+                              const SizedBox(height: 8),
 
-                              suffixIcon:
-                                  searchController
-                                          .text
-                                          .isNotEmpty
-                                      ? IconButton(
-                                          onPressed:
-                                              () {
-                                            searchController
-                                                .clear();
-                                          },
-                                          icon:
-                                              const Icon(
-                                            Icons
-                                                .clear_rounded,
-                                          ),
-                                        )
-                                      : null,
-
-                              filled: true,
-                              fillColor:
-                                  Colors.white,
-
-                              border:
-                                  OutlineInputBorder(
-                                borderRadius:
-                                    BorderRadius
-                                        .circular(
-                                  15,
-                                ),
-                                borderSide:
-                                    BorderSide(
-                                  color: Colors
-                                      .grey
-                                      .shade200,
+                              // STATUS FILTER CHIPS
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    _buildFilterChip(
+                                      'ALL',
+                                      'All (${invoices.length})',
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildFilterChip(
+                                      'PENDING',
+                                      'Pending (${invoices.where((i) => _matchesStatus(i, 'PENDING')).length})',
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildFilterChip(
+                                      'PARTIAL',
+                                      'Partial (${invoices.where((i) => _matchesStatus(i, 'PARTIAL')).length})',
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _buildFilterChip(
+                                      'PAID',
+                                      'Paid (${invoices.where((i) => _matchesStatus(i, 'PAID')).length})',
+                                    ),
+                                  ],
                                 ),
                               ),
 
-                              enabledBorder:
-                                  OutlineInputBorder(
-                                borderRadius:
-                                    BorderRadius
-                                        .circular(
-                                  15,
-                                ),
-                                borderSide:
-                                    BorderSide(
-                                  color: Colors
-                                      .grey
-                                      .shade200,
-                                ),
-                              ),
+                              const SizedBox(height: 16),
 
-                              focusedBorder:
-                                  const OutlineInputBorder(
-                                borderRadius:
-                                    BorderRadius.all(
-                                  Radius.circular(
-                                    15,
+                              // SECTION TITLE
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    searchController.text.isEmpty
+                                        ? 'All Invoices'
+                                        : 'Search Results',
+                                    style: TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.bold,
+                                      color: onSurface,
+                                    ),
                                   ),
-                                ),
-                                borderSide:
-                                    BorderSide(
-                                  color:
-                                      Color(0xFF0F172A),
-                                  width: 1.5,
-                                ),
+                                  Text(
+                                    '${filteredInvoices.length}',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: onSurface,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ),
 
-                          const SizedBox(height: 12),
-
-                          // VOUCHER DOCUMENT TYPE PILLS
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                _buildDocTypeChip('ALL', 'All Vouchers (${invoices.length})'),
-                                const SizedBox(width: 8),
-                                _buildDocTypeChip(
-                                  'INVOICE',
-                                  'Tax Invoices (${invoices.where((i) => _matchesDocType(i, 'INVOICE')).length})',
-                                ),
-                                const SizedBox(width: 8),
-                                _buildDocTypeChip(
-                                  'QUOTATION',
-                                  'Quotations / Est. (${invoices.where((i) => _matchesDocType(i, 'QUOTATION')).length})',
-                                ),
-                                const SizedBox(width: 8),
-                                _buildDocTypeChip(
-                                  'CREDIT_NOTE',
-                                  'Credit Notes (${invoices.where((i) => _matchesDocType(i, 'CREDIT_NOTE')).length})',
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-
-                          // STATUS FILTER CHIPS
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                _buildFilterChip('ALL', 'All (${invoices.length})'),
-                                const SizedBox(width: 8),
-                                _buildFilterChip(
-                                  'PENDING',
-                                  'Pending (${invoices.where((i) => _matchesStatus(i, 'PENDING')).length})',
-                                ),
-                                const SizedBox(width: 8),
-                                _buildFilterChip(
-                                  'PARTIAL',
-                                  'Partial (${invoices.where((i) => _matchesStatus(i, 'PARTIAL')).length})',
-                                ),
-                                const SizedBox(width: 8),
-                                _buildFilterChip(
-                                  'PAID',
-                                  'Paid (${invoices.where((i) => _matchesStatus(i, 'PAID')).length})',
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(
-                            height: 16,
-                          ),
-
-                          // SECTION TITLE
-                          Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment
-                                    .spaceBetween,
-                            children: [
-                              Text(
-                                searchController
-                                        .text
-                                        .isEmpty
-                                    ? 'All Invoices'
-                                    : 'Search Results',
-                                style:
-                                    const TextStyle(
-                                  fontSize: 19,
-                                  fontWeight:
-                                      FontWeight
-                                          .bold,
-                                  color:
-                                      Color(0xFF0F172A),
-                                ),
-                              ),
-                              Text(
-                                '${filteredInvoices.length}',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
-                                ),
-                              ),
+                              const SizedBox(height: 12),
                             ],
                           ),
-
-                          const SizedBox(
-                            height: 12,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  // LIST
-                  if (filteredInvoices.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: emptyView(),
-                    )
-                  else
-                    SliverPadding(
-                      padding:
-                          const EdgeInsets.fromLTRB(
-                        16,
-                        0,
-                        16,
-                        100,
-                      ),
-                      sliver: SliverList(
-                        delegate:
-                            SliverChildBuilderDelegate(
-                          (context, index) {
-                            return invoiceCard(
-                              filteredInvoices[
-                                  index],
-                            );
-                          },
-                          childCount:
-                              filteredInvoices.length,
                         ),
                       ),
-                    ),
-                ],
-              ),
+
+                      // LIST OR 2-COLUMN DESKTOP GRID
+                      if (filteredInvoices.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: emptyView(),
+                        )
+                      else
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 100),
+                          sliver: SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) {
+                                if (!isDesktopGrid) {
+                                  return invoiceCard(filteredInvoices[index]);
+                                }
+                                final left = filteredInvoices[index * 2];
+                                final rightIdx = index * 2 + 1;
+                                final right = rightIdx < filteredInvoices.length
+                                    ? filteredInvoices[rightIdx]
+                                    : null;
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: invoiceCard(left)),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: right != null
+                                          ? invoiceCard(right)
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
+                                );
+                              },
+                              childCount: rowCount,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
             ),
     );
   }

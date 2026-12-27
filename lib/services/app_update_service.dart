@@ -26,10 +26,10 @@ class AppUpdateInfo {
 }
 
 class AppUpdateService {
-  static const String currentVersion = '1.2.0';
-  // Update cutoff matches this build timestamp so rolling tags like v1.2.0-latest
+  static const String currentVersion = '1.2.1';
+  // Update cutoff matches this build timestamp so rolling tags like v1.2.1-latest
   // don't prompt on the current build unless a newer release is published later.
-  static final DateTime localBuildCutoffUtc = DateTime.utc(2026, 12, 27);
+  static final DateTime localBuildCutoffUtc = DateTime.utc(2026, 12, 28);
 
   static const String _latestReleaseEndpoint =
       'https://api.github.com/repos/s26p/ps_tax_accounts/releases/latest';

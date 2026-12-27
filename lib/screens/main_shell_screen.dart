@@ -1,8 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../database/database_helper.dart';
+import '../services/app_update_service.dart';
+import '../services/practice_digest_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_strings.dart';
+import '../widgets/executive_ui.dart';
 import '../widgets/global_search_dialog.dart';
 import 'advance_tax_cheques_screen.dart';
 import 'ais_reconciliation_screen.dart';
@@ -51,7 +56,7 @@ class MainShellScreen extends StatefulWidget {
 class _MainShellScreenState extends State<MainShellScreen> {
   late int _selectedIndex;
   final List<ValueNotifier<int>> _tabRefreshSignals = List.generate(
-    4,
+    5,
     (_) => ValueNotifier<int>(0),
   );
   final ValueNotifier<int> _addExpenseSignal = ValueNotifier<int>(0);
@@ -127,6 +132,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
       _MoreHubTab(
         onNavigateTab: _setTab,
         onTriggerRefresh: _triggerRefresh,
+        refreshSignal: _tabRefreshSignals[4],
       ),
     ];
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -242,6 +248,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
           if (isDesktop) {
             final extended = constraints.maxWidth >= 1180;
+            final theme = Theme.of(context);
             return Scaffold(
               body: Row(
                 children: [
@@ -275,17 +282,26 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Image.asset(
-                              'assets/images/logo.png',
-                              width: 36,
-                              height: 36,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => const Icon(
-                                Icons.business_rounded,
-                                color: Colors.white,
-                                size: 28,
+                          Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: AppColors.champagneGold.withValues(alpha: 0.55),
+                                width: 1.2,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.asset(
+                                'assets/images/logo.png',
+                                width: 36,
+                                height: 36,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => const Icon(
+                                  Icons.business_rounded,
+                                  color: Colors.white,
+                                  size: 28,
+                                ),
                               ),
                             ),
                           ),
@@ -298,16 +314,16 @@ class _MainShellScreenState extends State<MainShellScreen> {
                                   'PS Tax ERP',
                                   style: TextStyle(
                                     color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 14.5,
                                   ),
                                 ),
                                 Text(
-                                  'Billing & Advisory',
+                                  'Tax Practice Suite',
                                   style: TextStyle(
-                                    color: Color(0xFF94A3B8),
+                                    color: AppColors.champagneGold,
                                     fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ],
@@ -325,8 +341,154 @@ class _MainShellScreenState extends State<MainShellScreen> {
                           ),
                         )
                         .toList(),
+                    trailing: Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            extended ? 12 : 6,
+                            8,
+                            extended ? 12 : 6,
+                            16,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Divider(color: Color(0xFF22304A)),
+                              const SizedBox(height: 6),
+                              if (extended) ...[
+                                InkWell(
+                                  onTap: _openQuickSearch,
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Container(
+                                    width: 176,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.14),
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      children: [
+                                        Icon(
+                                          Icons.search_rounded,
+                                          size: 16,
+                                          color: Colors.white70,
+                                        ),
+                                        SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Quick Search',
+                                            style: TextStyle(
+                                              color: Colors.white70,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          'Ctrl+K',
+                                          style: TextStyle(
+                                            color: AppColors.champagneGold,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ValueListenableBuilder<ThemeMode>(
+                                      valueListenable: AppTheme.themeModeNotifier,
+                                      builder: (_, mode, _) {
+                                        final isDarkMode =
+                                            mode == ThemeMode.dark;
+                                        return IconButton(
+                                          tooltip: isDarkMode
+                                              ? 'Switch to Light Mode'
+                                              : 'Switch to Dark Mode',
+                                          onPressed: () => AppTheme.setThemeMode(
+                                            isDarkMode
+                                                ? ThemeMode.light
+                                                : ThemeMode.dark,
+                                          ),
+                                          icon: Icon(
+                                            isDarkMode
+                                                ? Icons.light_mode_rounded
+                                                : Icons.dark_mode_rounded,
+                                            color: Colors.white70,
+                                            size: 19,
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    TextButton(
+                                      onPressed: AppStrings.toggleLocale,
+                                      child: Text(
+                                        AppStrings.isTamil ? 'EN' : 'தமிழ்',
+                                        style: const TextStyle(
+                                          color: AppColors.champagneGold,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ),
+                                    const Text(
+                                      'v${AppUpdateService.currentVersion}',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ] else ...[
+                                IconButton(
+                                  tooltip: 'Quick Search (Ctrl+K)',
+                                  onPressed: _openQuickSearch,
+                                  icon: const Icon(
+                                    Icons.search_rounded,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                                ValueListenableBuilder<ThemeMode>(
+                                  valueListenable: AppTheme.themeModeNotifier,
+                                  builder: (_, mode, _) {
+                                    final isDarkMode = mode == ThemeMode.dark;
+                                    return IconButton(
+                                      tooltip: 'Toggle Theme',
+                                      onPressed: () => AppTheme.setThemeMode(
+                                        isDarkMode
+                                            ? ThemeMode.light
+                                            : ThemeMode.dark,
+                                      ),
+                                      icon: Icon(
+                                        isDarkMode
+                                            ? Icons.light_mode_rounded
+                                            : Icons.dark_mode_rounded,
+                                        color: Colors.white70,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  const VerticalDivider(width: 1, color: AppColors.border),
+                  VerticalDivider(width: 1, color: theme.dividerColor),
                   Expanded(child: activeBody),
                 ],
               ),
@@ -388,10 +550,12 @@ class _MainShellScreenState extends State<MainShellScreen> {
 class _MoreHubTab extends StatefulWidget {
   final ValueChanged<int> onNavigateTab;
   final VoidCallback onTriggerRefresh;
+  final ValueListenable<int>? refreshSignal;
 
   const _MoreHubTab({
     required this.onNavigateTab,
     required this.onTriggerRefresh,
+    this.refreshSignal,
   });
 
   @override
@@ -401,11 +565,28 @@ class _MoreHubTab extends StatefulWidget {
 class _MoreHubTabState extends State<_MoreHubTab> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedCat = 'ALL';
+  Map<String, dynamic> _radarSnap = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRadar();
+    widget.refreshSignal?.addListener(_loadRadar);
+  }
 
   @override
   void dispose() {
+    widget.refreshSignal?.removeListener(_loadRadar);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadRadar() async {
+    try {
+      final snap = await DatabaseHelper.instance.getPracticeDigestSnapshot();
+      if (!mounted) return;
+      setState(() => _radarSnap = snap);
+    } catch (_) {}
   }
 
   Future<void> _push(BuildContext context, Widget screen) async {
@@ -414,47 +595,66 @@ class _MoreHubTabState extends State<_MoreHubTab> {
       MaterialPageRoute(builder: (_) => screen),
     );
     if (!context.mounted) return;
+    _loadRadar();
     widget.onTriggerRefresh();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
     final query = _searchCtrl.text.trim().toLowerCase();
+
+    final overdueCnt = (_radarSnap['overdueCount'] as num?)?.toInt() ?? 0;
+    final openTasks = (_radarSnap['openTasksCount'] as num?)?.toInt() ?? 0;
+    final openNotices = (_radarSnap['openNoticesCount'] as num?)?.toInt() ?? 0;
+    final expLic = (_radarSnap['expiringLicensesCount'] as num?)?.toInt() ?? 0;
+    final dscCnt = (_radarSnap['expiringDscCount'] as num?)?.toInt() ?? 0;
+    final unbilledMins = (_radarSnap['unbilledMinutes'] as num?)?.toInt() ?? 0;
 
     return ValueListenableBuilder<String>(
       valueListenable: AppStrings.locale,
       builder: (context, _, _) {
-        final categories = <({String key, String label})>[
-          (key: 'ALL', label: AppStrings.t('All Tools', 'அனைத்தும்')),
-          (key: 'DESK', label: AppStrings.t('1. Client Desk', '1. கிளையன்ட் மேசை')),
-          (key: 'GST', label: AppStrings.t('2. GST & Purchases', '2. GST & கொள்முதல்')),
-          (key: 'ITR', label: AppStrings.t('3. ITR, AIS & TDS', '3. ITR, AIS & TDS')),
-          (
-            key: 'ACCOUNTS',
-            label: AppStrings.t('4. Billing & Final A/c', '4. பில் & இறுதி கணக்கு')
-          ),
-          (key: 'VAULT', label: AppStrings.t('5. Licenses & Vault', '5. உரிமம் & Vault')),
-          (key: 'TEAM', label: AppStrings.t('6. Team & Connect', '6. குழு & தொடர்பு')),
+        final categories = <({String key, String label, Color color})>[
+          (key: 'ALL', label: AppStrings.t('All 28 Tools', 'அனைத்தும் (28)'), color: AppColors.obsidian),
+          (key: 'DESK', label: AppStrings.t('1. Client Desk', '1. கிளையன்ட் மேசை'), color: AppColors.sapphire),
+          (key: 'GST', label: AppStrings.t('2. GST & Purchases', '2. GST & கொள்முதல்'), color: const Color(0xFF0D9488)),
+          (key: 'ITR', label: AppStrings.t('3. ITR, AIS & TDS', '3. ITR, AIS & TDS'), color: const Color(0xFF6D28D9)),
+          (key: 'ACCOUNTS', label: AppStrings.t('4. Billing & Final A/c', '4. பில் & இறுதி கணக்கு'), color: AppColors.emerald),
+          (key: 'VAULT', label: AppStrings.t('5. Licenses & Vault', '5. உரிமம் & Vault'), color: AppColors.amber),
+          (key: 'TEAM', label: AppStrings.t('6. Team & Setup', '6. குழு & அமைப்புகள்'), color: AppColors.crimson),
         ];
 
-        final sections = <({String key, String title, List<_HubTileData> items})>[
+        final sections = <({
+          String key,
+          String title,
+          String subtitle,
+          Color color,
+          List<_HubTileData> items,
+        })>[
           (
             key: 'DESK',
             title: AppStrings.t(
-              '1. Client Onboarding, Retainers & CRM',
+              '1. Client Desk, Onboarding & Retainers',
               '1. கிளையன்ட் சேவைகள், Retainers & Leads',
             ),
+            subtitle: AppStrings.t(
+              'Service registrations, new client leads, recurring monthly retainers & billable hours',
+              'புதிய பதிவுகள், வாடிக்கையாளர் Leads, மாதாந்திர Retainers & நேரப் பதிவு',
+            ),
+            color: AppColors.sapphire,
             items: [
               _HubTileData(
                 title: AppStrings.t(
-                  'Service Desk & Enquiries CRM',
-                  'சேவை மேசை & வாடிக்கையாளர் Leads',
+                  'Service Desk & Leads CRM',
+                  'சேவை மேசை & Leads CRM',
                 ),
                 subtitle: AppStrings.t(
-                  'Track New GST, PAN, Udyam, FSSAI jobs & convert enquiries',
+                  'Track New GST, PAN, Udyam, FSSAI jobs, ARN & convert leads',
                   'புதிய GST, PAN, Udyam, FSSAI வேலைகள் & Leads கண்காணிப்பு',
                 ),
+                badge: 'CRM',
                 keywords: 'crm lead enquiry pan udyam fssai gst registration job arn',
                 icon: Icons.assignment_turned_in_outlined,
                 color: AppColors.sapphire,
@@ -462,13 +662,14 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               ),
               _HubTileData(
                 title: AppStrings.t(
-                  'Tax Compliance & Filing Tracker',
-                  'GST / ITR / TDS / Audit கண்காணிப்பு',
+                  'Compliance & Filing Tracker',
+                  'வரி தாக்கல் கண்காணிப்பு',
                 ),
                 subtitle: AppStrings.t(
                   'Monthly GSTR-1/3B checklists, ARN tracking & Docs request',
                   'மாதாந்திர GSTR-1/3B பட்டியல், ARN & ஆவணக் கோரிக்கை',
                 ),
+                badge: 'FILINGS',
                 keywords: 'compliance filing tracker arn gst itr tds',
                 icon: Icons.fact_check_rounded,
                 color: AppColors.amber,
@@ -481,9 +682,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'மாதாந்திர Retainer பில்கள்',
                 ),
                 subtitle: AppStrings.t(
-                  '1-Tap invoice generation for monthly/quarterly/yearly clients',
+                  '1-Tap bulk invoice generation for retainer clients',
                   'மாதாந்திர / காலாண்டு கிளையன்ட்களுக்கு விரைவு பில்',
                 ),
+                badge: 'AUTO',
                 keywords: 'retainer recurring monthly quarterly invoice',
                 icon: Icons.autorenew_rounded,
                 color: AppColors.sapphire,
@@ -493,12 +695,13 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               _HubTileData(
                 title: AppStrings.t(
                   'Time Tracker & Billable Hours',
-                  'பணி நேர கணக்கு & பில் உருவாக்கம்',
+                  'பணி நேர கணக்கு & பில்',
                 ),
                 subtitle: AppStrings.t(
                   'Live consultation timer & 1-tap invoice conversion',
                   'நேரடி டைமர் & ஒரு கிளிக்கில் பில் தயாரிப்பு',
                 ),
+                badge: 'TIMER',
                 keywords: 'timer billable hours consultation stopwatch',
                 icon: Icons.timer_outlined,
                 color: const Color(0xFF0369A1),
@@ -509,22 +712,28 @@ class _MoreHubTabState extends State<_MoreHubTab> {
           (
             key: 'GST',
             title: AppStrings.t(
-              '2. GST, GSTR-2B Match, Purchases & Indirect Tax',
-              '2. GST, GSTR-2B ஒப்பீடு & கொள்முதல்',
+              '2. GST Returns, GSTR-2B Match & Purchases',
+              '2. GST தாக்கல், GSTR-2B ஒப்பீடு & கொள்முதல்',
             ),
+            subtitle: AppStrings.t(
+              'GSTR-3B Rule 88A, GSTR-2B vs Books matcher, CMP-08, PMT-06, RCM & GSTR-1 JSON',
+              'GSTR-3B, GSTR-2B ITC ஒப்பீடு, CMP-08 / PMT-06, MSME 43B(h) & GSTR-1 JSON',
+            ),
+            color: const Color(0xFF0D9488),
             items: [
               _HubTileData(
                 title: AppStrings.t(
-                  'GSTR-3B, GSTR-2B, CMP-08 & PMT-06',
-                  'GSTR-3B, 2B ஒப்பீடு & CMP-08 / PMT-06',
+                  'GSTR-3B, 2B Match & CMP-08',
+                  'GSTR-3B, 2B ஒப்பீடு & CMP-08',
                 ),
                 subtitle: AppStrings.t(
-                  'Auto-match GSTR-2B vs Purchase+Expense ITC, Composition & QRMP',
+                  'GSTR-2B vs Purchase+Expense ITC, CMP-08 & QRMP PMT-06',
                   'GSTR-2B vs கொள்முதல்+செலவு ITC, CMP-08 & PMT-06 கணக்கீடு',
                 ),
+                badge: '2B/3B',
                 keywords: 'gstr3b gstr2b itc reconcile cmp08 pmt06 qrmp composition',
                 icon: Icons.calculate_rounded,
-                color: const Color(0xFF0F766E),
+                color: const Color(0xFF0D9488),
                 onTap: () => _push(context, const Gstr3bItcScreen()),
               ),
               _HubTileData(
@@ -533,9 +742,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'கொள்முதல் பில்கள் & RCM',
                 ),
                 subtitle: AppStrings.t(
-                  'Vendor bills, MSME 43B(h) overdue alert, RCM & GSTR-3B ITC',
-                  'சப்ளையர் பில்கள், MSME 43B(h), RCM வரி & GSTR-3B ITC',
+                  'Vendor bills, MSME 43B(h) overdue alert & RCM ITC claim',
+                  'சப்ளையர் பில்கள், MSME 43B(h), RCM வரி & ITC இணைப்பு',
                 ),
+                badge: '43B(h)',
                 keywords: 'purchase vendor msme 43bh rcm debit note itc',
                 icon: Icons.shopping_bag_outlined,
                 color: const Color(0xFF0F766E),
@@ -543,13 +753,14 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               ),
               _HubTileData(
                 title: AppStrings.t(
-                  'GSTR-1 JSON, HSN, Tally XML & Aging',
-                  'GSTR-1 JSON, Tally XML & Aging',
+                  'GSTR-1 JSON, HSN, Tally & Aging',
+                  'GSTR-1 JSON, Tally & Aging',
                 ),
                 subtitle: AppStrings.t(
-                  'Portal GSTR-1 JSON/CSV, GSTR-9, Tally XML & Aging ledgers PDF',
+                  'Portal GSTR-1 JSON/CSV, GSTR-9 matrix, Tally XML & Aging PDF',
                   'GSTR-1 JSON, GSTR-9, Tally XML & நிலுவை Aging பேரேடு',
                 ),
+                badge: 'JSON/XML',
                 keywords: 'gstr1 gstr9 json csv tally xml aging report hsn sac',
                 icon: Icons.analytics_rounded,
                 color: const Color(0xFF0369A1),
@@ -563,6 +774,11 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               '3. Direct Tax (ITR, AIS/26AS, TDS & Audit)',
               '3. வருமான வரி (ITR, AIS/26AS, TDS & ஆடிட்)',
             ),
+            subtitle: AppStrings.t(
+              'AIS/TIS matching, 5-Head ITR computation PDF, 24Q/26Q/27Q, 44AB checklists & Assets',
+              'AIS/26AS சரிபார்ப்பு, ITR PDF, 24Q/26Q TDS, 44AB ஆடிட் பட்டியல் & WDV தேய்மானம்',
+            ),
+            color: const Color(0xFF6D28D9),
             items: [
               _HubTileData(
                 title: AppStrings.t(
@@ -570,23 +786,25 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'AIS / TIS & 26AS சரிபார்ப்பு',
                 ),
                 subtitle: AppStrings.t(
-                  'Import Income Tax AIS CSV/JSON, match books & export Diff PDF',
+                  'Import IT Portal AIS CSV/JSON, match books & export Diff PDF',
                   'AIS/26AS கோப்பு இறக்குமதி, புத்தக ஒப்பீடு & வித்தியாச PDF',
                 ),
+                badge: '26AS/PDF',
                 keywords: 'ais tis 26as reconciliation mismatch income tax',
                 icon: Icons.compare_arrows_rounded,
-                color: const Color(0xFF4338CA),
+                color: const Color(0xFF6D28D9),
                 onTap: () => _push(context, const AisReconciliationScreen()),
               ),
               _HubTileData(
                 title: AppStrings.t(
-                  'ITR Computation PDF & Tax Calculators',
-                  'ITR கணக்கீடு PDF & வரி கால்குலேட்டர்கள்',
+                  'ITR Computation PDF & Calculators',
+                  'ITR கணக்கீடு PDF & கால்குலேட்டர்கள்',
                 ),
                 subtitle: AppStrings.t(
                   '5-Head ITR PDF, New/Old regime, 44AD/44ADA, 234A/B, HRA, EMI',
                   'ITR PDF, New vs Old, 44AD/44ADA, 234A/B, HRA & EMI கணக்கு',
                 ),
+                badge: 'ITR PDF',
                 keywords: 'itr computation calculator new old regime 44ad 44ada hra capital gains emi 234',
                 icon: Icons.calculate_outlined,
                 color: AppColors.sapphire,
@@ -601,6 +819,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'Quarterly deductee register, ITNS 281 challans & CSV export',
                   'காலாண்டு TDS சலான் பதிவு & CSV ஏற்றுமதி',
                 ),
+                badge: 'TDS CSV',
                 keywords: 'tds 24q 26q 27q itns 281 challan deductee',
                 icon: Icons.receipt_long_outlined,
                 color: AppColors.emerald,
@@ -615,6 +834,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'ITR / 44AB / GST / ROC checklists & client authorization PDF',
                   'ITR / 44AB / GST ஆவண பட்டியல் & PDF ஒப்பந்தம்',
                 ),
+                badge: '44AB',
                 keywords: 'audit 44ab roc checklist engagement letter',
                 icon: Icons.fact_check_outlined,
                 color: AppColors.amber,
@@ -629,6 +849,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'IT Act Sec 32 block WDV schedule, 180-day rule & Audit PDF',
                   'IT Act தேய்மான விகித அட்டவணை & Audit PDF',
                 ),
+                badge: 'SEC 32',
                 keywords: 'fixed assets depreciation wdv block sec 32',
                 icon: Icons.domain_rounded,
                 color: AppColors.amber,
@@ -643,6 +864,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'Monthly GSTR-1/3B, TDS, Adv Tax + live notices & PDC dues',
                   'மாதாந்திர GST, TDS, Adv Tax + நோட்டீஸ் & PDC தேதிகள்',
                 ),
+                badge: 'DATES',
                 keywords: 'calendar statutory due dates deadline',
                 icon: Icons.event_available_rounded,
                 color: AppColors.emerald,
@@ -656,19 +878,25 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               '4. Billing, Final Accounts & Cash/Bank Books',
               '4. பில்லிங், இறுதி கணக்குகள் & வங்கிப் பதிவு',
             ),
+            subtitle: AppStrings.t(
+              'Trial Balance, P&L & Balance Sheet, Items Master, Auto-Settle Receipts, Bank CSV & PDC',
+              'Trial Balance, லாப-நஷ்டம், இருப்புநிலை, வரவுகள், வங்கி ஒப்பீடு & PDC',
+            ),
+            color: AppColors.emerald,
             items: [
               _HubTileData(
                 title: AppStrings.t(
-                  'Final Accounts (Trial Bal, P&L, B/S PDF)',
-                  'இறுதி கணக்குகள் (Trial Bal, P&L, Balance Sheet)',
+                  'Final Accounts (TB, P&L & B/S)',
+                  'இறுதி கணக்குகள் (TB, P&L & B/S)',
                 ),
                 subtitle: AppStrings.t(
-                  'Double-entry Trial Balance, Trading & P&L, Balance Sheet PDF/CSV',
+                  'Double-entry Trial Balance, Trading P&L & Balance Sheet PDF/CSV',
                   'Trial Balance, லாப-நஷ்ட கணக்கு & இருப்புநிலை அறிக்கை PDF/CSV',
                 ),
+                badge: 'PDF/CSV',
                 keywords: 'final accounts trial balance trading profit loss balance sheet pdf csv',
                 icon: Icons.account_balance_wallet_outlined,
-                color: const Color(0xFF0F766E),
+                color: AppColors.emerald,
                 onTap: () => _push(context, const FinalAccountsScreen()),
               ),
               _HubTileData(
@@ -677,9 +905,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'சேவை & பொருள் பட்டியல்',
                 ),
                 subtitle: AppStrings.t(
-                  'Manage GST rates, HSN/SAC codes & default fees',
+                  'Manage GST rates, HSN/SAC codes & default fee tariffs',
                   'GST விகிதம், HSN/SAC குறியீடு & கட்டணங்களை நிர்வகிக்க',
                 ),
+                badge: 'HSN/SAC',
                 keywords: 'item service catalog hsn sac rate fee',
                 icon: Icons.inventory_2_rounded,
                 color: AppColors.sapphire,
@@ -691,9 +920,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'மதிப்பீடுகள் & Proforma பில்கள்',
                 ),
                 subtitle: AppStrings.t(
-                  'View estimates and convert with 1 tap to Tax Invoice',
+                  'Estimates & Proforma bills with 1-tap conversion to Invoice',
                   'மதிப்பீடுகளை 1 தட்டலில் வரி பில்லாக மாற்றவும்',
                 ),
+                badge: 'ESTIMATE',
                 keywords: 'quotation estimate proforma invoice',
                 icon: Icons.request_quote_rounded,
                 color: const Color(0xFF4338CA),
@@ -708,9 +938,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'கிரெடிட் நோட் & வரி சரிசெய்தல்',
                 ),
                 subtitle: AppStrings.t(
-                  'View credit notes & GST outward liability adjustments',
+                  'Credit notes & GST outward liability adjustments',
                   'கிரெடிட் நோட்கள் & GST வரி சரிசெய்தல்களைப் பார்க்க',
                 ),
+                badge: 'CN',
                 keywords: 'credit note adjustment gst return',
                 icon: Icons.assignment_return_rounded,
                 color: const Color(0xFF0369A1),
@@ -725,9 +956,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'வசூல்கள் & கட்டணப் பேரேடு',
                 ),
                 subtitle: AppStrings.t(
-                  'Track client receipts, modes & pending settlements',
-                  'கிளையன்ட் வரவுகள், வழிகள் & நிலுவைகளைக் கண்காணிக்க',
+                  'Client receipts, TDS entries & pending bill settlements',
+                  'கிளையன்ட் வரவுகள், TDS & நிலுவைகளைக் கண்காணிக்க',
                 ),
+                badge: 'LEDGER',
                 keywords: 'payments collection auto settle receipts',
                 icon: Icons.payments_rounded,
                 color: AppColors.emerald,
@@ -739,9 +971,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'பணப்பதிவு, செலவுகள் & லாப நஷ்டம்',
                 ),
                 subtitle: AppStrings.t(
-                  'Daily IN/OUT register, business costs & profit view',
-                  'தினசரி வரவு/செலவு பதிவேடு & லாப நிலை',
+                  'Daily IN/OUT daybook, Contra Cash/Bank & profit breakdown',
+                  'தினசரி வரவு/செலவு பதிவேடு, Contra & லாப நிலை',
                 ),
+                badge: 'CASHBOOK',
                 keywords: 'cashbook expense profit loss daybook contra',
                 icon: Icons.account_balance_wallet_rounded,
                 color: AppColors.crimson,
@@ -756,6 +989,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'Import bank CSV to auto-match receipts & office expenses',
                   'வங்கி CSV மூலம் வரவு-செலவுகளை தானாக ஒப்பிட',
                 ),
+                badge: 'BANK CSV',
                 keywords: 'bank reconciliation csv statement match',
                 icon: Icons.account_balance_rounded,
                 color: const Color(0xFF1E3A8A),
@@ -767,9 +1001,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'காசோலைகள் & Advance Tax',
                 ),
                 subtitle: AppStrings.t(
-                  'PDC deposit alerts, cheque clear -> payment & quarterly challans',
+                  'PDC deposit alerts, clear -> payment & quarterly tax challans',
                   'PDC நினைவூட்டல் & Advance Tax சலான் கண்காணிப்பு',
                 ),
+                badge: 'PDC',
                 keywords: 'pdc cheque advance tax challan',
                 icon: Icons.payments_outlined,
                 color: AppColors.emerald,
@@ -783,19 +1018,25 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               '5. Licenses, Govt Fees, Notices & File Vault',
               '5. உரிமம், அரசு கட்டணம், நோட்டீஸ் & ஆவண Vault',
             ),
+            subtitle: AppStrings.t(
+              'FSSAI/Trade renewals, Rule 33 challans, IT/GST credentials, scrutiny notices & File rack log',
+              'உரிமம், Rule 33 சலான்கள், போர்ட்டல் கடவுச்சொல், நோட்டீஸ் & கோப்பு அடுக்கு',
+            ),
+            color: AppColors.amber,
             items: [
               _HubTileData(
                 title: AppStrings.t(
-                  'Licenses, Govt Fees & File Register',
-                  'உரிமங்கள், அரசு கட்டணம் & ஆவணப் பதிவேடு',
+                  'Licenses, Govt Fees & File Rack',
+                  'உரிமங்கள், அரசு கட்டணம் & கோப்பு',
                 ),
                 subtitle: AppStrings.t(
-                  'FSSAI/Trade renewals, Rule 33 Challan passbook & Rack/DSC log',
+                  'FSSAI/Trade renewals, Rule 33 Challan passbook & Rack log',
                   'உரிமப் புதுப்பிப்பு, அரசு கட்டணப் பதிவேடு & கோப்பு பதிவு',
                 ),
+                badge: 'RULE 33',
                 keywords: 'license fssai trade iec msme govt fee challan rule 33 rack file',
                 icon: Icons.folder_special_outlined,
-                color: AppColors.emerald,
+                color: AppColors.amber,
                 onTap: () => _push(context, const PracticeRegistersScreen()),
               ),
               _HubTileData(
@@ -804,9 +1045,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'போர்ட்டல் கடவுச்சொல் & நோட்டீஸ்',
                 ),
                 subtitle: AppStrings.t(
-                  'Secure client IT/GST logins, DSC PIN & scrutiny notice tracker',
+                  'Client IT/GST/TRACES logins, DSC PIN & scrutiny notice tracker',
                   'IT/GST Login கடவுச்சொல், DSC PIN & நோட்டீஸ் கண்காணிப்பு',
                 ),
+                badge: 'VAULT',
                 keywords: 'portal password traces mca dsc pin tax notice scrutiny',
                 icon: Icons.vpn_key_rounded,
                 color: AppColors.obsidian,
@@ -821,6 +1063,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'Store & share PAN, GST Cert, ITR-V Ack & Challans by FY',
                   'PAN, GST, ITR-V & சலான்களை FY வாரியாகச் சேமிக்க',
                 ),
+                badge: 'DOCS',
                 keywords: 'vault documents pan gst itr-v ack challan',
                 icon: Icons.folder_shared_rounded,
                 color: AppColors.sapphire,
@@ -831,19 +1074,25 @@ class _MoreHubTabState extends State<_MoreHubTab> {
           (
             key: 'TEAM',
             title: AppStrings.t(
-              '6. Team Payroll, WhatsApp Connect & Settings',
+              '6. Team Payroll, Client Connect & Settings',
               '6. குழு சம்பளம், WhatsApp & அமைப்புகள்',
             ),
+            subtitle: AppStrings.t(
+              'Staff attendance & salary slips, RBAC audit log, Tamil/EN WhatsApp templates, Sync & Backup',
+              'பணியாளர் சம்பளம், RBAC பதிவு, தமிழ்/EN WhatsApp வார்ப்புருக்கள் & Cloud Sync',
+            ),
+            color: AppColors.crimson,
             items: [
               _HubTileData(
                 title: AppStrings.t(
-                  'Staff Attendance, Commission & Payslips',
-                  'பணியாளர் வருகை, கமிஷன் & சம்பள ரசீது',
+                  'Staff Attendance & Salary Slips',
+                  'பணியாளர் வருகை & சம்பள ரசீது',
                 ),
                 subtitle: AppStrings.t(
-                  'Salary Slips PDF, filing commission & 1-tap Expense post',
+                  'Payslip PDF, filing commission & 1-tap Expense Cashbook post',
                   'மாதாந்திர சம்பள ரசீது PDF, கமிஷன் & செலவுப் பதிவு',
                 ),
+                badge: 'PAYSLIP',
                 keywords: 'staff payroll salary slip attendance commission payslip',
                 icon: Icons.payments_outlined,
                 color: AppColors.emerald,
@@ -855,9 +1104,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'பணியாளர்கள், பணிகள் & செயல் பதிவு',
                 ),
                 subtitle: AppStrings.t(
-                  'Task assignment board, role permissions & operator audit log',
+                  'Task assignment board, RBAC permissions & operator audit log',
                   'பணி ஒதுக்கீடு, அனுமதி கட்டுப்பாடு & செயல் வரலாறு',
                 ),
+                badge: 'RBAC',
                 keywords: 'staff operator role task board audit log pin',
                 icon: Icons.badge_outlined,
                 color: AppColors.sapphire,
@@ -865,13 +1115,14 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               ),
               _HubTileData(
                 title: AppStrings.t(
-                  'WhatsApp Templates & Cohort Broadcast',
-                  'WhatsApp வார்ப்புருக்கள் & குழு செய்திகள்',
+                  'WhatsApp Templates & Broadcast',
+                  'WhatsApp வார்ப்புருக்கள் & செய்திகள்',
                 ),
                 subtitle: AppStrings.t(
                   'Bilingual templates & 1-tap queue for QRMP, CMP-08, ITR & DSC',
                   'தமிழ்/ஆங்கில செய்தி வார்ப்புருக்கள் & QRMP/ITR குழு அனுப்புதல்',
                 ),
+                badge: 'TA / EN',
                 keywords: 'whatsapp template broadcast cohort message tamil',
                 icon: Icons.chat_rounded,
                 color: const Color(0xFF16A34A),
@@ -883,9 +1134,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'வாழ்த்துப் பட வடிவமைப்பகம்',
                 ),
                 subtitle: AppStrings.t(
-                  'Create & share branded festival posters to clients',
+                  'Branded festival & birthday posters with office logo & QR',
                   'கிளையன்ட்களுக்குப் பண்டிகை வாழ்த்து போஸ்டர்களைப் பகிர',
                 ),
+                badge: 'POSTER',
                 keywords: 'greeting studio poster birthday festival wish',
                 icon: Icons.celebration_rounded,
                 color: AppColors.amber,
@@ -900,9 +1152,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   '365-நாள் பண்டிகை நாள்காட்டி',
                 ),
                 subtitle: AppStrings.t(
-                  'Browse upcoming Indian festivals & client wishes',
+                  'Browse upcoming Indian festivals & send quick greetings',
                   'வரவிருக்கும் பண்டிகைகள் & கிளையன்ட் வாழ்த்துகளைப் பார்க்க',
                 ),
+                badge: '365 DAYS',
                 keywords: 'festival diwali pongal calendar wishes',
                 icon: Icons.calendar_month_rounded,
                 color: const Color(0xFFD97706),
@@ -914,9 +1167,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'Cloud Sync & சரிபார்ப்பு',
                 ),
                 subtitle: AppStrings.t(
-                  'Verify Firestore real-time backup & sync health',
+                  'Verify Firestore real-time backup & pending sync queue',
                   'Firestore நேரடி காப்புப்பிரதி & Sync நிலையைச் சரிபார்க்க',
                 ),
+                badge: 'SYNC',
                 keywords: 'cloud sync firestore diagnostics backup',
                 icon: Icons.cloud_done_rounded,
                 color: AppColors.obsidian,
@@ -928,9 +1182,10 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                   'அலுவலக சுயவிவரம் & அமைப்புகள்',
                 ),
                 subtitle: AppStrings.t(
-                  'GSTIN, UPI QR, bank details, theme, backup & PIN lock',
+                  'Firm GSTIN, UPI QR, bank details, theme, backup & app lock',
                   'GSTIN, UPI QR, வங்கி விவரம், Theme, Backup & App Lock',
                 ),
+                badge: 'ADMIN',
                 keywords: 'settings gstin upi qr theme dark mode backup pin lock',
                 icon: Icons.settings_rounded,
                 color: AppColors.slate,
@@ -940,7 +1195,13 @@ class _MoreHubTabState extends State<_MoreHubTab> {
           ),
         ];
 
-        final visibleSections = <({String key, String title, List<_HubTileData> items})>[];
+        final visibleSections = <({
+          String key,
+          String title,
+          String subtitle,
+          Color color,
+          List<_HubTileData> items,
+        })>[];
         for (final s in sections) {
           if (_selectedCat != 'ALL' && s.key != _selectedCat) continue;
           final filteredItems = query.isEmpty
@@ -951,7 +1212,13 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                       it.keywords.toLowerCase().contains(query);
                 }).toList();
           if (filteredItems.isNotEmpty) {
-            visibleSections.add((key: s.key, title: s.title, items: filteredItems));
+            visibleSections.add((
+              key: s.key,
+              title: s.title,
+              subtitle: s.subtitle,
+              color: s.color,
+              items: filteredItems,
+            ));
           }
         }
 
@@ -965,13 +1232,13 @@ class _MoreHubTabState extends State<_MoreHubTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  AppStrings.t('Tax Practice & Office Hub', 'வரி அலுவலகம் & நிர்வாக மையம்'),
+                  AppStrings.t('Tax Practice & Office Suite', 'வரி அலுவலகம் & நிர்வாக மையம்'),
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 Text(
                   AppStrings.t(
-                    '28 Integrated Modules • Categorized & Searchable',
-                    '28 முழுமையான வரி & அலுவலக வசதிகள்',
+                    '28 Categorized Modules • GST, ITR, Audit, Final Accounts & CRM',
+                    '6 பிரிவுகள் • GST, ITR, ஆடிட், இறுதி கணக்குகள் & CRM',
                   ),
                   style: const TextStyle(fontSize: 11, color: Colors.white70),
                 ),
@@ -983,6 +1250,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                 icon: const Icon(Icons.search_rounded),
                 onPressed: () async {
                   if (await GlobalSearchDialog.open(context) && context.mounted) {
+                    _loadRadar();
                     widget.onTriggerRefresh();
                   }
                 },
@@ -1002,33 +1270,86 @@ class _MoreHubTabState extends State<_MoreHubTab> {
           body: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
+              constraints: const BoxConstraints(maxWidth: 1160),
               child: Column(
                 children: [
+                  // Search + Live Practice Radar
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        hintText: AppStrings.t(
-                          'Filter modules (e.g. AIS, Final Accounts, CMP-08, Payroll, FSSAI)...',
-                          'தேடுங்கள் (உதா: AIS, Final Accounts, Payroll, WhatsApp)...',
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _searchCtrl,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            hintText: AppStrings.t(
+                              'Search any module (e.g. AIS, Final Accounts, CMP-08, Payroll, FSSAI, Vault)...',
+                              'எந்த வசதியையும் தேடுங்கள் (உதா: AIS, Final Accounts, Payroll, WhatsApp)...',
+                            ),
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            suffixIcon: _searchCtrl.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear_rounded),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() {});
+                                    },
+                                  )
+                                : null,
+                            isDense: true,
+                          ),
                         ),
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        suffixIcon: _searchCtrl.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear_rounded),
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  setState(() {});
-                                },
-                              )
-                            : null,
-                        isDense: true,
-                      ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 36,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              _hubAlertPill(
+                                label: AppStrings.t('Overdue: $overdueCnt', 'நிலுவை: $overdueCnt'),
+                                color: overdueCnt > 0 ? AppColors.crimson : AppColors.emerald,
+                                icon: Icons.alarm_on_rounded,
+                                onTap: () => _push(context, const PaymentManagementScreen()),
+                              ),
+                              const SizedBox(width: 8),
+                              _hubAlertPill(
+                                label: AppStrings.t('Tasks: $openTasks', 'பணிகள்: $openTasks'),
+                                color: AppColors.sapphire,
+                                icon: Icons.task_alt_rounded,
+                                onTap: () => _push(context, const StaffAuditScreen(initialTab: 1)),
+                              ),
+                              const SizedBox(width: 8),
+                              _hubAlertPill(
+                                label: AppStrings.t('Notices: $openNotices', 'நோட்டீஸ்: $openNotices'),
+                                color: openNotices > 0 ? AppColors.amber : AppColors.slate,
+                                icon: Icons.gavel_rounded,
+                                onTap: () => _push(context, const PortalLockerNoticesScreen(initialTab: 1)),
+                              ),
+                              const SizedBox(width: 8),
+                              _hubAlertPill(
+                                label: AppStrings.t(
+                                  'Renewals: ${expLic + dscCnt}',
+                                  'புதுப்பிப்பு: ${expLic + dscCnt}',
+                                ),
+                                color: (expLic + dscCnt) > 0 ? AppColors.amber : AppColors.slate,
+                                icon: Icons.verified_outlined,
+                                onTap: () => _push(context, const PracticeRegistersScreen(initialTab: 0)),
+                              ),
+                              const SizedBox(width: 8),
+                              _hubAlertPill(
+                                label: 'Unbilled: ${PracticeDigestService.formatHoursMinutes(unbilledMins)}',
+                                color: const Color(0xFF0D9488),
+                                icon: Icons.timer_outlined,
+                                onTap: () => _push(context, const TimeTrackerScreen()),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+
+                  // Category Filter Strip
                   SizedBox(
                     height: 44,
                     child: ListView.separated(
@@ -1039,21 +1360,35 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                       itemBuilder: (_, idx) {
                         final cat = categories[idx];
                         final selected = _selectedCat == cat.key;
+                        final chipColor = isDark && cat.color == AppColors.obsidian
+                            ? AppColors.sapphireBright
+                            : cat.color;
                         return ChoiceChip(
+                          avatar: Icon(
+                            Icons.circle,
+                            size: 10,
+                            color: selected ? Colors.white : chipColor,
+                          ),
                           label: Text(
                             cat.label,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
+                              color: selected ? Colors.white : onSurface,
                             ),
                           ),
                           selected: selected,
+                          selectedColor: chipColor,
+                          backgroundColor: theme.cardColor,
+                          showCheckmark: false,
                           onSelected: (_) => setState(() => _selectedCat = cat.key),
                         );
                       },
                     ),
                   ),
                   const SizedBox(height: 6),
+
+                  // Responsive Categorized Bento Grid
                   Expanded(
                     child: visibleSections.isEmpty
                         ? Center(
@@ -1063,20 +1398,72 @@ class _MoreHubTabState extends State<_MoreHubTab> {
                                 '"${_searchCtrl.text.trim()}" க்கான வசதி இல்லை',
                               ),
                               style: TextStyle(
-                                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                                color: onSurface.withValues(alpha: 0.6),
                               ),
                             ),
                           )
-                        : ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                            itemCount: visibleSections.length,
-                            separatorBuilder: (_, _) => const SizedBox(height: 16),
-                            itemBuilder: (_, idx) {
-                              final sec = visibleSections[idx];
-                              return _sectionCard(
-                                context,
-                                title: sec.title,
-                                items: sec.items,
+                        : LayoutBuilder(
+                            builder: (context, gridConstraints) {
+                              final w = gridConstraints.maxWidth;
+                              final cols = w >= 920 ? 3 : (w >= 560 ? 2 : 1);
+                              return ListView.separated(
+                                padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+                                itemCount: visibleSections.length,
+                                separatorBuilder: (_, _) => const SizedBox(height: 22),
+                                itemBuilder: (_, idx) {
+                                  final sec = visibleSections[idx];
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      AppSectionHeader(
+                                        title: sec.title,
+                                        subtitle: sec.subtitle,
+                                        accentColor: sec.color,
+                                        trailing: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 9,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: sec.color.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            '${sec.items.length}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: sec.color,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      GridView.builder(
+                                        shrinkWrap: true,
+                                        physics: const NeverScrollableScrollPhysics(),
+                                        itemCount: sec.items.length,
+                                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: cols,
+                                          crossAxisSpacing: 12,
+                                          mainAxisSpacing: 12,
+                                          mainAxisExtent: cols == 1 ? 124 : 136,
+                                        ),
+                                        itemBuilder: (_, itemIdx) {
+                                          final item = sec.items[itemIdx];
+                                          return AppPracticeModuleCard(
+                                            title: item.title,
+                                            subtitle: item.subtitle,
+                                            icon: item.icon,
+                                            color: item.color,
+                                            badgeText: item.badge,
+                                            onTap: item.onTap,
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  );
+                                },
                               );
                             },
                           ),
@@ -1090,101 +1477,45 @@ class _MoreHubTabState extends State<_MoreHubTab> {
     );
   }
 
-  Widget _sectionCard(
-    BuildContext context, {
-    required String title,
-    required List<_HubTileData> items,
+  Widget _hubAlertPill({
+    required String label,
+    required Color color,
+    required IconData icon,
+    required VoidCallback onTap,
   }) {
     final theme = Theme.of(context);
-    final onSurface = theme.colorScheme.onSurface;
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.dividerColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+    final isDark = theme.brightness == Brightness.dark;
+    final tint = isDark && color == AppColors.slate
+        ? const Color(0xFF94A3B8)
+        : color;
+    return Material(
+      color: tint.withValues(alpha: isDark ? 0.15 : 0.08),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: tint.withValues(alpha: 0.28)),
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: onSurface.withValues(alpha: 0.6),
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: AppColors.sapphire.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${items.length}',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.sapphire,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          for (int i = 0; i < items.length; i++) ...[
-            if (i > 0)
-              Divider(height: 1, indent: 64, color: theme.dividerColor),
-            ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              leading: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: items[i].color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(items[i].icon, color: items[i].color, size: 21),
-              ),
-              title: Text(
-                items[i].title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: onSurface,
-                ),
-              ),
-              subtitle: Text(
-                items[i].subtitle,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13.5, color: tint),
+              const SizedBox(width: 5),
+              Text(
+                label,
                 style: TextStyle(
                   fontSize: 11.5,
-                  color: onSurface.withValues(alpha: 0.7),
+                  fontWeight: FontWeight.w800,
+                  color: tint,
                 ),
               ),
-              trailing: Icon(
-                Icons.chevron_right_rounded,
-                color: onSurface.withValues(alpha: 0.45),
-              ),
-              onTap: items[i].onTap,
-            ),
-          ],
-          const SizedBox(height: 6),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1193,6 +1524,7 @@ class _MoreHubTabState extends State<_MoreHubTab> {
 class _HubTileData {
   final String title;
   final String subtitle;
+  final String badge;
   final String keywords;
   final IconData icon;
   final Color color;
@@ -1201,6 +1533,7 @@ class _HubTileData {
   const _HubTileData({
     required this.title,
     required this.subtitle,
+    this.badge = '',
     this.keywords = '',
     required this.icon,
     required this.color,

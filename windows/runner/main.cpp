@@ -27,7 +27,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"ps_tax_accounts", origin, size)) {
+  if (!window.Create(L"PS Tax Consultancy — Tax & Accounting ERP", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

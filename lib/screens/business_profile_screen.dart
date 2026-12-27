@@ -21,8 +21,6 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   // Ultra-Premium Monochrome MNC Executive Palette
   static const Color primaryRed = Color(0xFF0F172A); // Obsidian Midnight
   static const Color darkSlate = Color(0xFF0F172A); // Midnight Executive Slate
-  static const Color background = Color(0xFFF8FAFC); // Clean Canvas
-  static const Color cardBorder = Color(0xFFE2E8F0); // Micro-border
   static const Color goldAccent = Color(0xFFE2E8F0); // Platinum Silver Accent
 
   // Form Controllers
@@ -416,12 +414,13 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   }
 
   Widget _buildMultiFirmCard() {
+    final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -541,17 +540,19 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: darkSlate,
+        backgroundColor: theme.cardColor,
+        foregroundColor: onSurface,
         elevation: 0,
         centerTitle: false,
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Business Profile',
               style: TextStyle(
                 fontWeight: FontWeight.w800,
@@ -563,23 +564,26 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
               'Enterprise Entity & Tax Filing Configuration',
               style: TextStyle(
                 fontSize: 10.5,
-                color: Color(0xFF64748B),
+                color: onSurface.withValues(alpha: 0.65),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ],
         ),
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: cardBorder),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: theme.dividerColor),
         ),
       ),
       body: isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: primaryRed),
+          ? Center(
+              child: CircularProgressIndicator(color: theme.colorScheme.primary),
             )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
               children: [
                 // 1. EXECUTIVE MNC CORPORATE IDENTITY CARD
                 _buildExecutiveIdentityCard(),
@@ -816,14 +820,18 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.shield_outlined, size: 14, color: Color(0xFF94A3B8)),
+                      Icon(
+                        Icons.shield_outlined,
+                        size: 14,
+                        color: onSurface.withValues(alpha: 0.55),
+                      ),
                       const SizedBox(width: 5),
                       Text(
                         'Secured & Encrypted • PS Tax Consultancy Engine',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600,
+                          color: onSurface.withValues(alpha: 0.65),
                         ),
                       ),
                     ],
@@ -831,6 +839,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                 ),
               ],
             ),
+          ),
+        ),
     );
   }
 
@@ -1074,11 +1084,13 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     required IconData sectionIcon,
     required List<Widget> children,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cardBorder, width: 1.1),
+        border: Border.all(color: theme.dividerColor, width: 1.1),
         boxShadow: [
           BoxShadow(
             color: darkSlate.withValues(alpha: 0.03),
@@ -1113,18 +1125,18 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                   children: [
                     Text(
                       sectionTitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
-                        color: darkSlate,
+                        color: onSurface,
                         letterSpacing: -0.2,
                       ),
                     ),
                     Text(
                       sectionSubtitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: Color(0xFF64748B),
+                        color: onSurface.withValues(alpha: 0.65),
                       ),
                     ),
                   ],
@@ -1133,7 +1145,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             ],
           ),
           const SizedBox(height: 14),
-          const Divider(height: 1, color: cardBorder),
+          Divider(height: 1, color: theme.dividerColor),
           const SizedBox(height: 14),
 
           // Form fields
@@ -1157,6 +1169,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     TextCapitalization capitalization = TextCapitalization.none,
     String? helperText,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1165,19 +1179,19 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
           children: [
             Text(
               required ? '$label *' : label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF334155),
+                color: onSurface.withValues(alpha: 0.85),
               ),
             ),
             if (helperText != null)
               Text(
                 helperText,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFF94A3B8),
+                  color: onSurface.withValues(alpha: 0.5),
                 ),
               ),
           ],
@@ -1188,33 +1202,37 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
           keyboardType: keyboardType,
           maxLines: maxLines,
           textCapitalization: capitalization,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w600,
-            color: darkSlate,
+            color: onSurface,
           ),
           decoration: InputDecoration(
             hintText: hint,
             hintStyle: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w400,
-              color: Colors.grey.shade400,
+              color: onSurface.withValues(alpha: 0.4),
             ),
-            prefixIcon: Icon(icon, color: const Color(0xFF64748B), size: 19),
+            prefixIcon: Icon(
+              icon,
+              color: onSurface.withValues(alpha: 0.55),
+              size: 19,
+            ),
             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             filled: true,
-            fillColor: const Color(0xFFF8FAFC),
+            fillColor: theme.scaffoldBackgroundColor,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: cardBorder),
+              borderSide: BorderSide(color: theme.dividerColor),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: cardBorder),
+              borderSide: BorderSide(color: theme.dividerColor),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: primaryRed, width: 1.5),
+              borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.5),
             ),
           ),
         ),

@@ -10,28 +10,36 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
-import 'customer_list_screen.dart';
-import 'invoice_list_screen.dart';
 import 'add_customer_screen.dart';
-import 'settings_screen.dart';
-import 'payment_management_screen.dart';
-import 'reports_screen.dart';
+import 'ais_reconciliation_screen.dart';
+import 'client_vault_screen.dart';
+import 'compliance_retainer_screen.dart';
 import 'create_invoice_screen.dart';
-import 'invoice_details_screen.dart';
 import 'customer_details_screen.dart';
+import 'customer_list_screen.dart';
+import 'expenses_cashbook_screen.dart';
+import 'festivals_screen.dart';
+import 'final_accounts_screen.dart';
 import 'greeting_studio_screen.dart';
 import 'gstr3b_itc_screen.dart';
-import 'festivals_screen.dart';
+import 'invoice_details_screen.dart';
+import 'invoice_list_screen.dart';
 import 'item_catalog_screen.dart';
-import 'expenses_cashbook_screen.dart';
-import 'compliance_retainer_screen.dart';
+import 'payment_management_screen.dart';
 import 'pdf_invoice_design_settings_screen.dart';
 import 'portal_locker_notices_screen.dart';
 import 'practice_registers_screen.dart';
 import 'purchase_bills_screen.dart';
+import 'reports_screen.dart';
 import 'service_jobs_screen.dart';
+import 'settings_screen.dart';
 import 'staff_audit_screen.dart';
+import 'staff_payroll_screen.dart';
+import 'statutory_calendar_screen.dart';
+import 'tax_calculators_screen.dart';
+import 'tds_workbench_screen.dart';
 import 'time_tracker_screen.dart';
+import 'whatsapp_templates_screen.dart';
 import '../data/daily_calendar_events.dart';
 import '../services/app_update_service.dart';
 import '../services/firestore_sync_service.dart';
@@ -100,6 +108,8 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _lowStockItems = [];
   Map<String, dynamic> _practiceDigest = const {};
   String selectedFy = FinancialYear.allTime;
+  String _selectedDeskCat = 'GST';
+  String _firmTitle = 'PS Tax Consultancy';
 
   bool isDashboardLoading = true;
   String? _dashboardError;
@@ -232,6 +242,7 @@ class _HomeScreenState extends State<HomeScreen> {
         database.getTodayBirthdays(),
         database.getLowStockCatalogItems(),
         database.getPracticeDigestSnapshot(),
+        SharedPreferences.getInstance(),
       ]);
 
       final customers = results[0] as int;
@@ -251,12 +262,15 @@ class _HomeScreenState extends State<HomeScreen> {
       final birthdays = results[11] as List<Map<String, dynamic>>;
       final lowStock = results[12] as List<Map<String, dynamic>>;
       final digestSnap = results[13] as Map<String, dynamic>;
+      final prefs = results[14] as SharedPreferences;
+      final rawBiz = (prefs.getString('business_name') ?? '').trim();
 
       if (!mounted || reqSeq != _dashboardLoadSeq || requestFy != selectedFy) {
         return;
       }
 
       setState(() {
+        if (rawBiz.isNotEmpty) _firmTitle = rawBiz;
         customerCount = customers;
         invoiceCount = invoices;
         _fyInvoiceCount = (totals['invoiceCount'] ?? invoices.toDouble()).toInt();
@@ -338,15 +352,21 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   Widget _buildLowStockAlertBanner() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final tint = isDark ? AppColors.crimsonBright : AppColors.crimson;
     return InkWell(
       onTap: _openItemCatalog,
       borderRadius: BorderRadius.circular(16),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.crimsonSoft,
+          color: tint.withValues(alpha: isDark ? 0.14 : 0.08),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.crimsonBorder, width: 1.2),
+          border: Border.all(
+            color: tint.withValues(alpha: 0.35),
+            width: 1.2,
+          ),
         ),
         child: Row(
           children: [
@@ -366,10 +386,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Text(
                     '${_lowStockItems.length} Product(s) Low on Stock',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: AppColors.crimson,
+                      fontSize: 13.5,
+                      color: tint,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -380,16 +400,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         .join(', '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
-                      color: AppColors.textSecondary,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.72),
                     ),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.arrow_forward_ios_rounded,
-                size: 14, color: AppColors.crimson),
+            Icon(Icons.arrow_forward_ios_rounded, size: 14, color: tint),
           ],
         ),
       ),
@@ -397,15 +416,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildDscAlertBanner() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final tint = isDark ? AppColors.champagneGold : AppColors.amber;
     return InkWell(
       onTap: _showExpiringDscModal,
       borderRadius: BorderRadius.circular(16),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.amberSoft,
+          color: tint.withValues(alpha: isDark ? 0.14 : 0.08),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.amberBorder, width: 1.2),
+          border: Border.all(
+            color: tint.withValues(alpha: 0.35),
+            width: 1.2,
+          ),
         ),
         child: Row(
           children: [
@@ -425,22 +450,24 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Text(
                     '${expiringDscCustomers.length} Client DSC Expiring Soon',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: AppColors.amber,
+                      fontSize: 13.5,
+                      color: tint,
                     ),
                   ),
                   const SizedBox(height: 2),
-                  const Text(
+                  Text(
                     'Tap to view expiring digital signatures & notify clients',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF795548)),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.72),
+                    ),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.arrow_forward_ios_rounded,
-                size: 14, color: Color(0xFFE65100)),
+            Icon(Icons.arrow_forward_ios_rounded, size: 14, color: tint),
           ],
         ),
       ),
@@ -451,7 +478,7 @@ class _HomeScreenState extends State<HomeScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -1766,6 +1793,21 @@ class _HomeScreenState extends State<HomeScreen> {
     await _loadDashboardData();
   }
 
+  Future<void> _pushAndRefresh(Widget screen) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => screen),
+    );
+    if (!mounted) return;
+    await _loadDashboardData();
+  }
+
+  Future<void> _openExpensesCashbook() =>
+      _pushAndRefresh(const ExpensesCashbookScreen());
+
+  Future<void> _openItemCatalog() =>
+      _pushAndRefresh(const ItemCatalogScreen());
+
   // ============================================================
   // MONEY FORMAT
   // ============================================================
@@ -2063,428 +2105,43 @@ class _HomeScreenState extends State<HomeScreen> {
 
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final dashboardBody = RefreshIndicator(
-            onRefresh: _loadDashboardData,
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1100),
-                child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                16,
-                18,
-                16,
-                30,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-              _buildAppUpdateBanner(),
+          final isWideDesktop = constraints.maxWidth >= 960;
+          final theme = Theme.of(context);
+          final onSurface = theme.colorScheme.onSurface;
 
-              _buildBirthdayNotificationBanner(),
-
-              // ==================================================
-              // MNC CORPORATE HERO BANNER
-              // ==================================================
-
-              _buildMncHeroBanner(),
-
-              const SizedBox(height: 14),
-
-              _buildHybridBillingBar(),
-
-              const SizedBox(height: 14),
-
-              _buildPracticeDigestCard(),
-
-              const SizedBox(height: 20),
-
-              // ==================================================
-              // EXECUTIVE FINANCIAL MATRIX
-              // ==================================================
-
-              AppSectionHeader(
-                title: AppStrings.hybridOverviewTitle,
-                accentColor: AppColors.sapphire,
-                trailing: IconButton(
-                  tooltip: 'Refresh metrics',
-                  onPressed: _loadDashboardData,
-                  icon: const Icon(
-                    Icons.refresh_rounded,
-                    color: AppColors.obsidian,
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              if (_dashboardError != null) ...[
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.crimsonSoft,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.crimsonBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.warning_amber_rounded,
-                          color: AppColors.crimson, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _dashboardError!,
-                          style: const TextStyle(
-                            color: AppColors.crimson,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: _loadDashboardData,
-                        child: Text(AppStrings.t('Retry', 'மீண்டும் முயற்சி')),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-
-              _buildMncKpiMatrix(),
-
-              const SizedBox(height: 14),
-
-              // ==================================================
-              // TODAY & MONTH OVERVIEW (SALES & COLLECTION PULSE)
-              // ==================================================
-
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFF334155)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.15),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(
-                          child: Row(
-                            children: [
-                              Icon(Icons.insights_rounded, color: Color(0xFFE2E8F0), size: 20),
-                              SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Sales & Collection Pulse',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        InkWell(
-                          onTap: _chooseFinancialYear,
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.2)),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.date_range_rounded,
-                                    size: 13, color: Color(0xFFE2E8F0)),
-                                const SizedBox(width: 5),
-                                Text(
-                                  selectedFy,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(width: 3),
-                                const Icon(Icons.arrow_drop_down,
-                                    size: 15, color: Colors.white70),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text("Today's Billed", style: TextStyle(color: Colors.white70, fontSize: 11)),
-                                const SizedBox(height: 4),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    _money(todaySales),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text("This Month", style: TextStyle(color: Colors.white70, fontSize: 11)),
-                                const SizedBox(height: 4),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    _money(thisMonthSales),
-                                    style: const TextStyle(
-                                      color: AppColors.sapphireBright,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text("Today Coll.", style: TextStyle(color: Colors.white70, fontSize: 11)),
-                                const SizedBox(height: 4),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    _money(todayCollected),
-                                    style: const TextStyle(
-                                      color: AppColors.emeraldBright,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.08),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                const Icon(Icons.money_off_csred_rounded,
-                                    color: Color(0xFFFCA5A5), size: 15),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    'Expenses ($selectedFy): ${_money(_totalExpenses)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Builder(
-                            builder: (_) {
-                              final netProfit = totalBilling - _totalExpenses;
-                              final isPos = netProfit >= 0;
-                              return Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 9, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: (isPos
-                                          ? AppColors.emeraldBright
-                                          : AppColors.crimsonBright)
-                                      .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  'Net P&L: ${isPos ? '+' : '-'}${_money(netProfit.abs())}',
-                                  style: TextStyle(
-                                    color: isPos
-                                        ? AppColors.emeraldBright
-                                        : const Color(0xFFFCA5A5),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
+          final leftColumn = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildCategorizedTaxDeskCard(),
               const SizedBox(height: 16),
-
-              // ==================================================
-              // VYAPAR / MYBILLBOOK QUICK ACTION STRIP
-              // ==================================================
-
-              _buildVyaparQuickActionsStrip(),
-
-              if (_monthlySeries.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                _buildMonthlyAnalyticsCard(),
-              ],
-
+              _buildCashflowAndAnalyticsCard(),
               if (_overdueInvoices.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 _buildOverdueBillsStrip(),
               ],
-
-              if (_lowStockItems.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _buildLowStockAlertBanner(),
-              ],
-
               const SizedBox(height: 16),
-
-              if (expiringDscCustomers.isNotEmpty) ...[
-                _buildDscAlertBanner(),
-                const SizedBox(height: 14),
-              ],
-
-              // ==================================================
-              // FESTIVAL POST APP FEATURED SHOWCASE
-              // ==================================================
-              _buildFestivalShowcaseBanner(),
-
-              const SizedBox(height: 20),
-
-              // ==================================================
-              // RECENT INVOICES (PROFESSIONAL BILLING FEED)
-              // ==================================================
-
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 5,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: AppColors.sapphire,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Recent Invoices',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.4,
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                    ],
+              AppSectionHeader(
+                title: AppStrings.t('Recent Invoices', 'சமீபத்திய பில்கள்'),
+                subtitle: AppStrings.t(
+                  'Latest tax invoices & settlement status',
+                  'சமீபத்திய வரி பில்கள் & நிலுவை நிலை',
+                ),
+                accentColor: AppColors.sapphire,
+                trailing: TextButton(
+                  onPressed: _openInvoiceList,
+                  child: Text(
+                    AppStrings.t('View All', 'அனைத்தும்'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
-                  TextButton(
-                    onPressed: _openInvoiceList,
-                    child: const Text('View All',
-                        style: TextStyle(
-                            color: AppColors.sapphire, fontWeight: FontWeight.bold)),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 8),
-
-              if (recentInvoices.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              if (recentInvoices.isNotEmpty)
                 ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   itemCount: recentInvoices.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 8),
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final inv = recentInvoices[index];
                     final invNo = inv['invoice_number']?.toString() ?? 'INV';
@@ -2501,8 +2158,6 @@ class _HomeScreenState extends State<HomeScreen> {
                             'PENDING';
                     final isPaid = status == 'PAID';
                     final isPartial = status == 'PARTIAL';
-                    final theme = Theme.of(context);
-                    final onSurface = theme.colorScheme.onSurface;
 
                     return Material(
                       color: theme.cardColor,
@@ -2513,8 +2168,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           await Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) =>
-                                  InvoiceDetailsScreen(invoice: inv),
+                              builder: (_) => InvoiceDetailsScreen(invoice: inv),
                             ),
                           );
                           if (mounted) _loadDashboardData();
@@ -2529,14 +2183,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: Row(
                             children: [
                               Container(
-                                width: 42,
-                                height: 42,
+                                width: 40,
+                                height: 40,
                                 decoration: BoxDecoration(
-                                  color: isPaid
-                                      ? AppColors.emeraldSoft
-                                      : isPartial
-                                          ? AppColors.amberSoft
-                                          : AppColors.crimsonSoft,
+                                  color: (isPaid
+                                          ? AppColors.emerald
+                                          : isPartial
+                                              ? AppColors.amber
+                                              : AppColors.crimson)
+                                      .withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Icon(
@@ -2546,66 +2201,48 @@ class _HomeScreenState extends State<HomeScreen> {
                                       : isPartial
                                           ? AppColors.amber
                                           : AppColors.crimson,
-                                  size: 22,
+                                  size: 20,
                                 ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
                                       customerName,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14),
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                        color: onSurface,
+                                      ),
                                     ),
-                                    const SizedBox(height: 3),
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            invNo,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                                color: onSurface.withValues(alpha: 0.78)),
-                                          ),
-                                        ),
-                                        if (dateText.isNotEmpty &&
-                                            dateText != '-') ...[
-                                          Flexible(
-                                            child: Text(
-                                              '  •  $dateText',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: onSurface.withValues(alpha: 0.55)),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '$invNo${dateText.isNotEmpty && dateText != '-' ? ' • $dateText' : ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: onSurface.withValues(alpha: 0.62),
+                                      ),
                                     ),
                                   ],
                                 ),
                               ),
                               const SizedBox(width: 8),
                               Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.end,
+                                crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
                                   Text(
                                     _money(total),
                                     style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14,
-                                        color: onSurface),
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13.5,
+                                      color: onSurface,
+                                    ),
                                   ),
                                   const SizedBox(height: 3),
                                   AppStatusPill(
@@ -2626,257 +2263,131 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     );
                   },
-                ),
-                const SizedBox(height: 16),
-              ] else ...[
+                )
+              else
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                      vertical: 24, horizontal: 16),
+                  padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).cardColor,
+                    color: theme.cardColor,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Theme.of(context).dividerColor),
+                    border: Border.all(color: theme.dividerColor),
                   ),
                   child: Column(
                     children: [
                       Icon(Icons.receipt_long_outlined,
-                          size: 38, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4)),
+                          size: 34, color: onSurface.withValues(alpha: 0.4)),
                       const SizedBox(height: 8),
                       Text(
                         'No invoices created yet',
                         style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                            color: Theme.of(context).colorScheme.onSurface),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: onSurface,
+                        ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Generate your first tax invoice to track billing feed',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65)),
-                      ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       ElevatedButton.icon(
                         onPressed: _quickCreateInvoice,
                         icon: const Icon(Icons.add_rounded, size: 16),
                         label: const Text('Create Invoice'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryRed,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 8),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
-                        ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-              ],
-
-              // ==================================================
-              // PRACTICE AREAS & CORPORATE ADVISORY
-              // ==================================================
-
-              Row(
-                children: [
-                  Container(
-                    width: 5,
-                    height: 25,
-                    decoration: BoxDecoration(
-                      color: AppColors.sapphire,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'Practice Areas & Advisory',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.4,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 14),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: _serviceCard(
-                      icon: Icons.receipt_long_rounded,
-                      title: 'GST',
-                      subtitle: 'Registration & Returns',
-                    ),
-                  ),
-
-                  const SizedBox(width: 12),
-
-                  Expanded(
-                    child: _serviceCard(
-                      icon: Icons.account_balance_rounded,
-                      title: 'Income Tax',
-                      subtitle: 'ITR & Tax Services',
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 12),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: _serviceCard(
-                      icon: Icons.calculate_rounded,
-                      title: 'Accounts',
-                      subtitle: 'Accounting & Tally',
-                    ),
-                  ),
-
-                  const SizedBox(width: 12),
-
-                  Expanded(
-                    child: _serviceCard(
-                      icon: Icons.business_center_rounded,
-                      title: 'Business',
-                      subtitle: 'Registration Services',
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 28),
-
-              // ==================================================
-              // BRAND CARD
-              // ==================================================
-
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardColor,
-                  borderRadius: BorderRadius.circular(18),
-
-                  border: Border.all(
-                    color: Theme.of(context).dividerColor,
-                  ),
-
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-
-                child: Column(
-                  children: [
-                    Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1E293B),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: const Color(0xFF475569),
-                          width: 1.5,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.18),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.asset(
-                          'assets/images/logo.png',
-                          fit: BoxFit.cover,
-                          errorBuilder:
-                              (context, error, stackTrace) {
-                            return const Icon(
-                              Icons.business,
-                              color: Colors.white,
-                              size: 38,
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    Text(
-                      'PS Tax Consultancy',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
-
-                    const SizedBox(height: 5),
-
-                    Text(
-                      'Professional Tax \u2022 GST \u2022 Accounts Services',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 18),
-
-              // ==================================================
-              // FOOTER
-              // ==================================================
-
-              Center(
-                child: Text(
-                  'PS Tax Consultancy',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey.shade500,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 4),
-
-              const Center(
-                child: Text(
-                  'Professional Tax & Accounting Solutions',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textMuted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
             ],
-          ),
-        ),
-      ),
-    ),
-  );
+          );
+
+          final rightColumn = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildPracticeDigestCard(),
+              if (_lowStockItems.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                _buildLowStockAlertBanner(),
+              ],
+              if (expiringDscCustomers.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                _buildDscAlertBanner(),
+              ],
+              const SizedBox(height: 14),
+              _buildFestivalShowcaseBanner(),
+            ],
+          );
+
+          final dashboardBody = RefreshIndicator(
+            onRefresh: _loadDashboardData,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1220),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildAppUpdateBanner(),
+                      _buildBirthdayNotificationBanner(),
+                      _buildMncHeroBanner(),
+                      const SizedBox(height: 14),
+                      if (_dashboardError != null) ...[
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: AppColors.crimsonSoft,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.crimsonBorder),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.warning_amber_rounded,
+                                  color: AppColors.crimson, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _dashboardError!,
+                                  style: const TextStyle(
+                                    color: AppColors.crimson,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _loadDashboardData,
+                                child: Text(
+                                    AppStrings.t('Retry', 'மீண்டும் முயற்சி')),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      _buildMncKpiMatrix(),
+                      const SizedBox(height: 18),
+                      if (isWideDesktop)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 7, child: leftColumn),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 5, child: rightColumn),
+                          ],
+                        )
+                      else ...[
+                        leftColumn,
+                        const SizedBox(height: 16),
+                        rightColumn,
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
           if (constraints.maxWidth >= 900 && !widget.embeddedInShell) {
             return Row(
               children: [
@@ -3221,7 +2732,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ============================================================
-  // MNC CORPORATE HERO BANNER
+  // EXECUTIVE PRACTICE COMMAND BANNER
   // ============================================================
 
   Widget _buildMncHeroBanner() {
@@ -3234,19 +2745,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+          colors: [AppColors.deepInk, AppColors.obsidian, AppColors.charcoal],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFF334155)),
+        border: Border.all(color: const Color(0xFF22304A)),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF0F172A).withValues(alpha: 0.18),
-            blurRadius: 16,
+            color: AppColors.obsidian.withValues(alpha: 0.18),
+            blurRadius: 18,
             offset: const Offset(0, 6),
           ),
         ],
@@ -3254,109 +2765,209 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: primaryRed.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: primaryRed.withValues(alpha: 0.4)),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.verified_rounded, color: Colors.amber, size: 14),
-                    SizedBox(width: 5),
-                    Text(
-                      'MNC CORPORATE TAX ADVISORY',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.8,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: AppColors.charcoal,
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: AppColors.champagneGold.withValues(alpha: 0.7),
+                        width: 1.4,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  dateStr,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.asset(
+                      'assets/images/logo.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.account_balance_rounded,
+                        color: AppColors.champagneGold,
+                        size: 24,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _firmTitle,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      Text(
+                        AppStrings.t(
+                          'GST • Income Tax • Audit • Final Accounts ERP',
+                          'GST • வருமான வரி • ஆடிட் • இறுதி கணக்கு மையம்',
+                        ),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.72),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      dateStr,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: _chooseFinancialYear,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.champagneGold.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppColors.champagneGold.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.date_range_rounded,
+                              size: 13, color: AppColors.champagneGold),
+                          const SizedBox(width: 5),
+                          Text(
+                            selectedFy,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const Icon(Icons.arrow_drop_down,
+                              size: 15, color: AppColors.champagneGold),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
           const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'PS Tax Consultancy',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Integrated Chartered Accounting, GST Filings & Client Accounts ERP',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.8),
-                        fontSize: 12.5,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
+              ElevatedButton.icon(
+                onPressed: () => _quickCreateInvoice(docType: 'INVOICE'),
+                icon: const Icon(Icons.add_circle_outline_rounded, size: 17),
+                label: Text(
+                  AppStrings.newSaleBill,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppColors.obsidian,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.7), width: 1.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.35),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.asset(
-                    'assets/images/logo.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const Icon(
-                      Icons.account_balance_rounded,
-                      color: Color(0xFFF59E0B),
-                      size: 28,
-                    ),
+              OutlinedButton.icon(
+                onPressed: _openQuickPaymentModal,
+                icon: const Icon(Icons.payments_outlined,
+                    size: 16, color: AppColors.emeraldBright),
+                label: Text(
+                  AppStrings.actPaymentIn,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.emeraldBright,
                   ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(
+                    color: AppColors.emeraldBright.withValues(alpha: 0.45),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 13, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: widget.onQuickExpense ?? _openExpensesCashbook,
+                icon: const Icon(Icons.money_off_csred_rounded,
+                    size: 16, color: Color(0xFFFCA5A5)),
+                label: Text(
+                  AppStrings.actExpense,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFFCA5A5),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(
+                    color: const Color(0xFFFCA5A5).withValues(alpha: 0.4),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 13, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                ),
+              ),
+              _heroMiniAction(
+                icon: Icons.request_quote_rounded,
+                label: AppStrings.actQuotation,
+                onTap: () => _quickCreateInvoice(docType: 'QUOTATION'),
+              ),
+              _heroMiniAction(
+                icon: Icons.assignment_return_rounded,
+                label: AppStrings.actCreditNote,
+                onTap: () => _quickCreateInvoice(docType: 'CREDIT_NOTE'),
+              ),
+              _heroMiniAction(
+                icon: Icons.palette_rounded,
+                label: AppStrings.actBillThemes,
+                onTap: () => _pushAndRefresh(
+                  const PdfInvoiceDesignSettingsScreen(),
                 ),
               ),
             ],
@@ -3366,8 +2977,34 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _heroMiniAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return OutlinedButton.icon(
+      onPressed: onTap,
+      icon: Icon(icon, size: 15, color: Colors.white70),
+      label: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: Colors.white70,
+        ),
+      ),
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(11),
+        ),
+      ),
+    );
+  }
+
   // ============================================================
-  // INTEGRATED MNC FINANCIAL KPI MATRIX
+  // UNIFIED EXECUTIVE KPI STRIP
   // ============================================================
 
   Widget _buildMncKpiMatrix() {
@@ -3376,308 +3013,78 @@ class _HomeScreenState extends State<HomeScreen> {
         : 1.0;
     final collectionPct = (collectionRatio * 100).toStringAsFixed(0);
 
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _mncKpiCard(
-                title: AppStrings.totalRevenue,
-                subtitle: 'Gross Invoiced Volume',
-                value: isDashboardLoading ? '...' : _money(totalBilling),
-                badgeText: '$_fyInvoiceCount Bills',
-                icon: Icons.account_balance_wallet_rounded,
-                isDarkCard: true,
-                accentColor: AppColors.sapphireBright,
-                onTap: _openInvoiceList,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _mncKpiCard(
-                title: AppStrings.realizedCollections,
-                subtitle: 'Settled Payments',
-                value: isDashboardLoading ? '...' : _money(totalPaid),
-                badgeText: '$collectionPct% Realized',
-                icon: Icons.check_circle_rounded,
-                isDarkCard: true,
-                accentColor: AppColors.emeraldBright,
-                progressValue: isDashboardLoading ? null : collectionRatio,
-                onTap: _openPaymentManagement,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _mncKpiCard(
-                title: AppStrings.pendingReceivables,
-                subtitle: 'To Collect From Parties',
-                value: isDashboardLoading ? '...' : _money(totalOutstanding),
-                badgeText: totalOutstanding > 0 ? 'Settle Dues' : 'Zero Due',
-                icon: Icons.pending_actions_rounded,
-                isDarkCard: false,
-                accentColor: totalOutstanding > 0 ? AppColors.amber : AppColors.emerald,
-                onTap: _openQuickPaymentModal,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _mncKpiCard(
-                title: AppStrings.registeredClients,
-                subtitle: 'Active Parties & Companies',
-                value: isDashboardLoading ? '...' : '$customerCount Clients',
-                badgeText: 'Directory',
-                icon: Icons.corporate_fare_rounded,
-                isDarkCard: false,
-                accentColor: AppColors.sapphire,
-                onTap: _openCustomerList,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+    final cards = <Widget>[
+      AppMetricKpiCard(
+        title: AppStrings.totalRevenue,
+        subtitle: AppStrings.t('Gross Invoiced Volume', 'மொத்த பில் தொகை'),
+        value: isDashboardLoading ? '...' : _money(totalBilling),
+        badgeText: '$_fyInvoiceCount Bills',
+        icon: Icons.account_balance_wallet_rounded,
+        accentColor: AppColors.sapphire,
+        onTap: _openInvoiceList,
+      ),
+      AppMetricKpiCard(
+        title: AppStrings.realizedCollections,
+        subtitle: AppStrings.t('Settled Payments', 'வசூலான தொகை'),
+        value: isDashboardLoading ? '...' : _money(totalPaid),
+        badgeText: '$collectionPct% Realized',
+        icon: Icons.check_circle_rounded,
+        accentColor: AppColors.emerald,
+        progressValue: isDashboardLoading ? null : collectionRatio,
+        onTap: _openPaymentManagement,
+      ),
+      AppMetricKpiCard(
+        title: AppStrings.pendingReceivables,
+        subtitle: AppStrings.t('To Collect From Clients', 'கிளையன்ட் நிலுவை'),
+        value: isDashboardLoading ? '...' : _money(totalOutstanding),
+        badgeText: totalOutstanding > 0 ? 'Settle Dues' : 'Zero Due',
+        icon: Icons.pending_actions_rounded,
+        accentColor: totalOutstanding > 0 ? AppColors.amber : AppColors.emerald,
+        onTap: _openQuickPaymentModal,
+      ),
+      AppMetricKpiCard(
+        title: AppStrings.registeredClients,
+        subtitle: AppStrings.t('Active Parties Directory', 'பதிவு கிளையன்ட்கள்'),
+        value: isDashboardLoading ? '...' : '$customerCount',
+        badgeText: 'Clients',
+        icon: Icons.corporate_fare_rounded,
+        accentColor: AppColors.obsidian,
+        onTap: _openCustomerList,
+      ),
+    ];
 
-  Widget _mncKpiCard({
-    required String title,
-    required String subtitle,
-    required String value,
-    required String badgeText,
-    required IconData icon,
-    bool isDarkCard = true,
-    Color accentColor = AppColors.obsidian,
-    double? progressValue,
-    required VoidCallback onTap,
-  }) {
-    final bgGradient = isDarkCard
-        ? const LinearGradient(
-            colors: [Color(0xFF090D16), Color(0xFF0F172A), Color(0xFF1E293B)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          )
-        : const LinearGradient(
-            colors: [Color(0xFFFFFFFF), Color(0xFFF8FAFC)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        if (constraints.maxWidth >= 820) {
+          return Row(
+            children: [
+              for (int i = 0; i < cards.length; i++) ...[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(child: cards[i]),
+              ],
+            ],
           );
-
-    final borderColor =
-        isDarkCard ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-    final titleColor =
-        isDarkCard ? Colors.white.withValues(alpha: 0.92) : darkBlack;
-    final valueColor = isDarkCard ? Colors.white : darkBlack;
-    final subtitleColor = isDarkCard
-        ? Colors.white.withValues(alpha: 0.62)
-        : const Color(0xFF64748B);
-    final iconBg = isDarkCard
-        ? accentColor.withValues(alpha: 0.16)
-        : accentColor.withValues(alpha: 0.10);
-    final iconFg = isDarkCard ? accentColor : accentColor;
-    final pillBg = isDarkCard
-        ? accentColor.withValues(alpha: 0.14)
-        : accentColor.withValues(alpha: 0.08);
-    final pillBorder = isDarkCard
-        ? accentColor.withValues(alpha: 0.35)
-        : accentColor.withValues(alpha: 0.25);
-    final pillFg = isDarkCard ? accentColor : accentColor;
-
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: bgGradient,
-        border: Border.all(color: borderColor, width: 1.15),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0F172A)
-                .withValues(alpha: isDarkCard ? 0.22 : 0.05),
-            blurRadius: isDarkCard ? 18 : 12,
-            offset: Offset(0, isDarkCard ? 7 : 4),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(20),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        }
+        return Column(
+          children: [
+            Row(
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: iconBg,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isDarkCard
-                              ? accentColor.withValues(alpha: 0.35)
-                              : accentColor.withValues(alpha: 0.20),
-                        ),
-                      ),
-                      child: Icon(icon, color: iconFg, size: 20),
-                    ),
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8.5,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: pillBg,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: pillBorder),
-                        ),
-                        child: Text(
-                          badgeText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: pillFg,
-                            fontSize: 9.8,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 15),
-                Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.4,
-                    color: valueColor,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: titleColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w500,
-                    color: subtitleColor,
-                  ),
-                ),
-                if (progressValue != null) ...[
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: progressValue,
-                      minHeight: 4,
-                      backgroundColor: Colors.white.withValues(alpha: 0.14),
-                      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
-                    ),
-                  ),
-                ],
+                Expanded(child: cards[0]),
+                const SizedBox(width: 10),
+                Expanded(child: cards[1]),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ============================================================
-  // SERVICE CARD
-  // ============================================================
-
-  Widget _serviceCard({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-  }) {
-    final theme = Theme.of(context);
-    final onSurface = theme.colorScheme.onSurface;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(
-          color: theme.dividerColor,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: darkBlack.withValues(alpha: 0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: onSurface.withValues(alpha: 0.09),
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Icon(
-              icon,
-              color: onSurface,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            const SizedBox(height: 10),
+            Row(
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: onSurface,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.4,
-                    color: onSurface.withValues(alpha: 0.65),
-                  ),
-                ),
+                Expanded(child: cards[2]),
+                const SizedBox(width: 10),
+                Expanded(child: cards[3]),
               ],
             ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -3994,11 +3401,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _pushAndRefresh(Widget screen) async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
-    if (mounted) _loadDashboardData();
-  }
-
   Widget _buildPracticeDigestCard() {
     final snap = _practiceDigest;
     final todayBilled = (snap['todaySales'] as num?)?.toDouble() ?? todaySales;
@@ -4017,23 +3419,41 @@ class _HomeScreenState extends State<HomeScreen> {
     final docsInOffice = (snap['docsInOfficeCount'] as num?)?.toInt() ?? 0;
 
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final onSurface = theme.colorScheme.onSurface;
     final muted = onSurface.withValues(alpha: 0.65);
 
+    Widget tileGrid(List<AppRadarStatTile> tiles) {
+      return GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: tiles.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          mainAxisExtent: 56,
+        ),
+        itemBuilder: (_, idx) => tiles[idx],
+      );
+    }
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: theme.dividerColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4041,13 +3461,13 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(7),
+                padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: AppColors.sapphire.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(
-                  Icons.summarize_rounded,
+                  Icons.radar_rounded,
                   size: 18,
                   color: AppColors.sapphire,
                 ),
@@ -4060,13 +3480,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     Text(
                       'Daily Practice EOD Digest',
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w800,
                         color: onSurface,
                       ),
                     ),
                     Text(
-                      'Tap any badge to jump directly to its register & alerts',
+                      'Live compliance & collection watchlist (tap any card)',
                       style: TextStyle(
                         fontSize: 11,
                         color: muted,
@@ -4077,79 +3497,136 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              _digestChip(
-                'Billed: ${_money(todayBilled)}',
-                AppColors.sapphire,
-                onTap: _openInvoiceList,
-              ),
-              _digestChip(
-                'Collected: ${_money(todayColl)}',
-                AppColors.emerald,
-                onTap: _openPaymentManagement,
-              ),
-              _digestChip(
-                'Exp: ${_money(todayExp)}',
-                AppColors.crimson,
-                onTap: _openExpensesCashbook,
-              ),
-              _digestChip(
-                'Overdue: $overdueCnt',
-                overdueCnt > 0 ? AppColors.crimson : muted,
-                onTap: _openPaymentManagement,
-              ),
-              _digestChip(
-                'Tasks: $openTasks',
-                openTasks > 0 ? AppColors.sapphire : muted,
-                onTap: () => _pushAndRefresh(const StaffAuditScreen(initialTab: 1)),
-              ),
-              _digestChip(
-                'Notices: $openNotices',
-                openNotices > 0 ? AppColors.amber : muted,
-                onTap: () => _pushAndRefresh(const PortalLockerNoticesScreen(initialTab: 1)),
-              ),
-              _digestChip(
-                'DSC ≤30d: $dscCnt',
-                dscCnt > 0 ? AppColors.amber : muted,
-                onTap: _openCustomerList,
-              ),
-              _digestChip(
-                'Unbilled: ${PracticeDigestService.formatHoursMinutes(unbilledMins)}',
-                AppColors.sapphire,
-                onTap: () => _pushAndRefresh(const TimeTrackerScreen()),
-              ),
-              _digestChip(
-                'MSME 43B(h): $msmeCnt',
-                msmeCnt > 0 ? AppColors.crimson : AppColors.emerald,
-                onTap: () => _pushAndRefresh(const PurchaseBillsScreen()),
-              ),
-              _digestChip(
-                'Jobs Open: $openJobs',
-                AppColors.sapphire,
-                onTap: () => _pushAndRefresh(const ServiceJobsScreen(initialTab: 0)),
-              ),
-              _digestChip(
-                'Licenses ≤60d: $expLic',
-                expLic > 0 ? AppColors.amber : muted,
-                onTap: () => _pushAndRefresh(const PracticeRegistersScreen(initialTab: 0)),
-              ),
-              _digestChip(
-                'Leads: $openLeads',
-                openLeads > 0 ? AppColors.amber : muted,
-                onTap: () => _pushAndRefresh(const ServiceJobsScreen(initialTab: 1)),
-              ),
-              _digestChip(
-                'Files In: $docsInOffice',
-                docsInOffice > 0 ? AppColors.sapphire : muted,
-                onTap: () => _pushAndRefresh(const PracticeRegistersScreen(initialTab: 2)),
-              ),
-            ],
+          const SizedBox(height: 12),
+          Text(
+            'TREASURY & BILLING TODAY',
+            style: TextStyle(
+              fontSize: 9.8,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+              color: muted,
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
+          tileGrid([
+            AppRadarStatTile(
+              label: 'Billed Today',
+              value: _money(todayBilled),
+              icon: Icons.receipt_long_rounded,
+              color: AppColors.sapphire,
+              onTap: _openInvoiceList,
+            ),
+            AppRadarStatTile(
+              label: 'Collected / Exp',
+              value: '${_money(todayColl)} / ${_money(todayExp)}',
+              icon: Icons.account_balance_wallet_rounded,
+              color: AppColors.emerald,
+              onTap: _openPaymentManagement,
+            ),
+            AppRadarStatTile(
+              label: 'Overdue Bills',
+              value: '$overdueCnt Due',
+              icon: Icons.alarm_on_rounded,
+              color: overdueCnt > 0 ? AppColors.crimson : AppColors.emerald,
+              onTap: _openPaymentManagement,
+            ),
+            AppRadarStatTile(
+              label: 'Unbilled Time',
+              value: PracticeDigestService.formatHoursMinutes(unbilledMins),
+              icon: Icons.timer_outlined,
+              color: AppColors.sapphire,
+              onTap: () => _pushAndRefresh(const TimeTrackerScreen()),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          Text(
+            'TAX FILINGS, SCRUTINY & MSME 43B(h)',
+            style: TextStyle(
+              fontSize: 9.8,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+              color: muted,
+            ),
+          ),
+          const SizedBox(height: 6),
+          tileGrid([
+            AppRadarStatTile(
+              label: 'Open Notices',
+              value: '$openNotices Scrutiny',
+              icon: Icons.gavel_rounded,
+              color: openNotices > 0 ? AppColors.amber : AppColors.emerald,
+              onTap: () => _pushAndRefresh(
+                const PortalLockerNoticesScreen(initialTab: 1),
+              ),
+            ),
+            AppRadarStatTile(
+              label: 'Staff Tasks',
+              value: '$openTasks Open',
+              icon: Icons.task_alt_rounded,
+              color: AppColors.sapphire,
+              onTap: () => _pushAndRefresh(const StaffAuditScreen(initialTab: 1)),
+            ),
+            AppRadarStatTile(
+              label: 'MSME 43B(h)',
+              value: '$msmeCnt Alerts',
+              icon: Icons.shopping_bag_outlined,
+              color: msmeCnt > 0 ? AppColors.crimson : AppColors.emerald,
+              onTap: () => _pushAndRefresh(const PurchaseBillsScreen()),
+            ),
+            AppRadarStatTile(
+              label: 'DSC ≤30d',
+              value: '$dscCnt Expiring',
+              icon: Icons.verified_user_outlined,
+              color: dscCnt > 0 ? AppColors.amber : AppColors.emerald,
+              onTap: _openCustomerList,
+            ),
+          ]),
+          const SizedBox(height: 12),
+          Text(
+            'CLIENT DESK, LICENSES & RACK LOG',
+            style: TextStyle(
+              fontSize: 9.8,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.7,
+              color: muted,
+            ),
+          ),
+          const SizedBox(height: 6),
+          tileGrid([
+            AppRadarStatTile(
+              label: 'Service Jobs',
+              value: '$openJobs Active',
+              icon: Icons.assignment_turned_in_outlined,
+              color: AppColors.sapphire,
+              onTap: () => _pushAndRefresh(const ServiceJobsScreen(initialTab: 0)),
+            ),
+            AppRadarStatTile(
+              label: 'Licenses ≤60d',
+              value: '$expLic Due',
+              icon: Icons.verified_outlined,
+              color: expLic > 0 ? AppColors.amber : AppColors.emerald,
+              onTap: () => _pushAndRefresh(
+                const PracticeRegistersScreen(initialTab: 0),
+              ),
+            ),
+            AppRadarStatTile(
+              label: 'New Leads',
+              value: '$openLeads Open',
+              icon: Icons.contact_phone_outlined,
+              color: openLeads > 0 ? AppColors.amber : AppColors.slate,
+              onTap: () => _pushAndRefresh(const ServiceJobsScreen(initialTab: 1)),
+            ),
+            AppRadarStatTile(
+              label: 'Files In Office',
+              value: '$docsInOffice Files',
+              icon: Icons.folder_copy_outlined,
+              color: AppColors.sapphire,
+              onTap: () => _pushAndRefresh(
+                const PracticeRegistersScreen(initialTab: 2),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -4239,504 +3716,253 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _digestChip(String label, Color color, {VoidCallback? onTap}) {
-    return Material(
-      color: color.withValues(alpha: 0.1),
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: color.withValues(alpha: 0.28)),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHybridBillingBar() {
+  Widget _buildCategorizedTaxDeskCard() {
     final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.dividerColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: _openPaymentManagement,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: AppColors.emeraldSoft,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppColors.emerald.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.south_west_rounded,
-                          size: 18,
-                          color: AppColors.emerald,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                AppStrings.toCollect,
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                              Text(
-                                isDashboardLoading
-                                    ? '...'
-                                    : _money(totalOutstanding),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppColors.emerald,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: InkWell(
-                  onTap: _openExpensesCashbook,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: AppColors.crimsonSoft,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppColors.crimson.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.north_east_rounded,
-                          size: 18,
-                          color: AppColors.crimson,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${AppStrings.expensesOut} ($selectedFy)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                              Text(
-                                isDashboardLoading
-                                    ? '...'
-                                    : _money(_totalExpenses),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppColors.crimson,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                flex: 5,
-                child: ElevatedButton.icon(
-                  onPressed: () => _quickCreateInvoice(docType: 'INVOICE'),
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                  label: Text(
-                    AppStrings.newSaleBill,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.obsidian,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 4,
-                child: OutlinedButton.icon(
-                  onPressed: _openQuickPaymentModal,
-                  icon: const Icon(Icons.payments_outlined, size: 17),
-                  label: Text(
-                    AppStrings.actPaymentIn,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.emerald,
-                    side: const BorderSide(color: AppColors.emerald),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Tooltip(
-                message: 'Invoice PDF Themes & POS Print',
-                child: InkWell(
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const PdfInvoiceDesignSettingsScreen(),
-                      ),
-                    );
-                  },
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AppColors.sapphireSoft,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppColors.sapphire.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.palette_rounded,
-                      size: 20,
-                      color: AppColors.sapphire,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
 
-  Future<void> _openExpensesCashbook() async {
-    if (widget.embeddedInShell && widget.onNavigateTab != null) {
-      widget.onNavigateTab!(3);
-      return;
-    }
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const ExpensesCashbookScreen(),
-      ),
-    );
-    if (mounted) {
-      _loadDashboardData();
-    }
-  }
+    final tabs = <({String key, String label, Color color})>[
+      (key: 'GST', label: AppStrings.t('GST & 2B', 'GST & 2B'), color: const Color(0xFF0D9488)),
+      (key: 'ITR', label: AppStrings.t('ITR, AIS & TDS', 'ITR, AIS & TDS'), color: const Color(0xFF6D28D9)),
+      (key: 'ACCOUNTS', label: AppStrings.t('Final A/c & Cash', 'இறுதி கணக்கு'), color: AppColors.emerald),
+      (key: 'TEAM', label: AppStrings.t('Desk & Connect', 'குழு & தொடர்பு'), color: AppColors.sapphire),
+    ];
 
-  Future<void> _openItemCatalog() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const ItemCatalogScreen(),
-      ),
-    );
-    if (mounted) {
-      _loadDashboardData();
-    }
-  }
-
-  Widget _buildVyaparQuickActionsStrip() {
-    final actions = <({
-      String label,
+    final cardsByTab = <String, List<({
+      String title,
+      String sub,
+      String badge,
       IconData icon,
       Color color,
       VoidCallback onTap,
-    })>[
-      (
-        label: AppStrings.actTaxBill,
-        icon: Icons.receipt_long_rounded,
-        color: AppColors.obsidian,
-        onTap: () => _quickCreateInvoice(docType: 'INVOICE'),
-      ),
-      (
-        label: AppStrings.actQuotation,
-        icon: Icons.request_quote_rounded,
-        color: const Color(0xFF4338CA),
-        onTap: () => _quickCreateInvoice(docType: 'QUOTATION'),
-      ),
-      (
-        label: AppStrings.actCreditNote,
-        icon: Icons.assignment_return_rounded,
-        color: const Color(0xFF0369A1),
-        onTap: () => _quickCreateInvoice(docType: 'CREDIT_NOTE'),
-      ),
-      (
-        label: AppStrings.actPaymentIn,
-        icon: Icons.payments_rounded,
-        color: AppColors.emerald,
-        onTap: _openQuickPaymentModal,
-      ),
-      (
-        label: AppStrings.actExpense,
-        icon: Icons.money_off_csred_rounded,
-        color: AppColors.crimson,
-        onTap: widget.onQuickExpense ?? _openExpensesCashbook,
-      ),
-      (
-        label: AppStrings.actCompliance,
-        icon: Icons.fact_check_rounded,
-        color: const Color(0xFFD97706),
-        onTap: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const ComplianceRetainerScreen(),
-            ),
-          );
-          if (mounted) _loadDashboardData();
-        },
-      ),
-      (
-        label: AppStrings.actGstr3b,
-        icon: Icons.calculate_rounded,
-        color: const Color(0xFF0F766E),
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const Gstr3bItcScreen(),
-            ),
-          );
-        },
-      ),
-      (
-        label: AppStrings.actItems,
-        icon: Icons.inventory_2_rounded,
-        color: AppColors.sapphire,
-        onTap: _openItemCatalog,
-      ),
-      (
-        label: AppStrings.actReports,
-        icon: Icons.analytics_rounded,
-        color: const Color(0xFF0369A1),
-        onTap: _openReports,
-      ),
-      (
-        label: AppStrings.actBillThemes,
-        icon: Icons.palette_rounded,
-        color: const Color(0xFF7E22CE),
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const PdfInvoiceDesignSettingsScreen(),
-            ),
-          );
-        },
-      ),
-      (
-        label: AppStrings.actGreetings,
-        icon: Icons.celebration_rounded,
-        color: AppColors.amber,
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => GreetingStudioScreen(
-                initialDate: DateTime.now(),
-              ),
-            ),
-          );
-        },
-      ),
-    ];
+    })>>{
+      'GST': [
+        (
+          title: 'GSTR-3B & 2B Match',
+          sub: '2B vs Purchases & Exp',
+          badge: '2B/3B',
+          icon: Icons.calculate_rounded,
+          color: const Color(0xFF0D9488),
+          onTap: () => _pushAndRefresh(const Gstr3bItcScreen()),
+        ),
+        (
+          title: 'CMP-08 & PMT-06',
+          sub: '1/5/6% & 35% QRMP',
+          badge: 'QRMP',
+          icon: Icons.percent_rounded,
+          color: AppColors.sapphire,
+          onTap: () => _pushAndRefresh(const TaxCalculatorsScreen(initialTab: 1)),
+        ),
+        (
+          title: 'Purchases & MSME',
+          sub: '43B(h) & RCM ITC bills',
+          badge: '43B(h)',
+          icon: Icons.shopping_bag_outlined,
+          color: const Color(0xFF0F766E),
+          onTap: () => _pushAndRefresh(const PurchaseBillsScreen()),
+        ),
+        (
+          title: 'GSTR-1 JSON & Tally',
+          sub: 'GSTR-9, HSN & Aging PDF',
+          badge: 'JSON/XML',
+          icon: Icons.analytics_rounded,
+          color: const Color(0xFF0369A1),
+          onTap: _openReports,
+        ),
+      ],
+      'ITR': [
+        (
+          title: 'AIS / TIS & 26AS',
+          sub: 'Match IT Portal & Diff PDF',
+          badge: '26AS',
+          icon: Icons.compare_arrows_rounded,
+          color: const Color(0xFF6D28D9),
+          onTap: () => _pushAndRefresh(const AisReconciliationScreen()),
+        ),
+        (
+          title: 'ITR Computation PDF',
+          sub: '44AD/ADA, New vs Old, HRA',
+          badge: 'PDF',
+          icon: Icons.calculate_outlined,
+          color: AppColors.sapphire,
+          onTap: () => _pushAndRefresh(const TaxCalculatorsScreen(initialTab: 4)),
+        ),
+        (
+          title: 'TDS 24Q/26Q/27Q',
+          sub: 'Challan 281 & Deductee CSV',
+          badge: 'TDS',
+          icon: Icons.receipt_long_outlined,
+          color: AppColors.emerald,
+          onTap: () => _pushAndRefresh(const TdsWorkbenchScreen()),
+        ),
+        (
+          title: 'Due Dates Calendar',
+          sub: 'GST, TDS, Adv Tax & Notices',
+          badge: 'DATES',
+          icon: Icons.event_available_rounded,
+          color: AppColors.amber,
+          onTap: () => _pushAndRefresh(const StatutoryCalendarScreen()),
+        ),
+      ],
+      'ACCOUNTS': [
+        (
+          title: 'Final Accounts',
+          sub: 'TB, P&L & Balance Sheet PDF',
+          badge: 'PDF/CSV',
+          icon: Icons.account_balance_wallet_outlined,
+          color: AppColors.emerald,
+          onTap: () => _pushAndRefresh(const FinalAccountsScreen()),
+        ),
+        (
+          title: 'Cashbook & Daybook',
+          sub: 'IN/OUT, Contra & Expenses',
+          badge: 'LEDGER',
+          icon: Icons.account_balance_wallet_rounded,
+          color: AppColors.crimson,
+          onTap: _openExpensesCashbook,
+        ),
+        (
+          title: 'Compliance & Retainers',
+          sub: 'Filings & Monthly Retainers',
+          badge: 'TRACKER',
+          icon: Icons.fact_check_rounded,
+          color: AppColors.amber,
+          onTap: () => _pushAndRefresh(const ComplianceRetainerScreen()),
+        ),
+        (
+          title: 'Items & Fee Master',
+          sub: 'SAC/HSN & Service Tariffs',
+          badge: 'CATALOG',
+          icon: Icons.inventory_2_rounded,
+          color: AppColors.sapphire,
+          onTap: _openItemCatalog,
+        ),
+      ],
+      'TEAM': [
+        (
+          title: 'Service Jobs & Leads',
+          sub: 'GST Reg, FSSAI, PAN & ARN',
+          badge: 'CRM',
+          icon: Icons.assignment_turned_in_outlined,
+          color: AppColors.sapphire,
+          onTap: () => _pushAndRefresh(const ServiceJobsScreen()),
+        ),
+        (
+          title: 'Licenses & File Rack',
+          sub: 'Renewals, Rule 33 & Vault',
+          badge: 'VAULT',
+          icon: Icons.folder_shared_rounded,
+          color: AppColors.amber,
+          onTap: () => _pushAndRefresh(const ClientVaultScreen()),
+        ),
+        (
+          title: 'Staff Payroll & Slips',
+          sub: 'Salary Slip PDF & Bonus',
+          badge: 'PAYSLIP',
+          icon: Icons.payments_outlined,
+          color: AppColors.emerald,
+          onTap: () => _pushAndRefresh(const StaffPayrollScreen()),
+        ),
+        (
+          title: 'WhatsApp Broadcast',
+          sub: 'Tamil/EN Templates & Cohorts',
+          badge: 'TA/EN',
+          icon: Icons.chat_rounded,
+          color: const Color(0xFF16A34A),
+          onTap: () => _pushAndRefresh(const WhatsappTemplatesScreen()),
+        ),
+      ],
+    };
 
-    final theme = Theme.of(context);
-    final onSurface = theme.colorScheme.onSurface;
+    final activeCards = cardsByTab[_selectedDeskCat] ?? cardsByTab['GST']!;
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: theme.dividerColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Icon(Icons.bolt_rounded,
-                        size: 18, color: onSurface),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        AppStrings.quickBillingTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: onSurface,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          AppSectionHeader(
+            title: AppStrings.t('Tax Consultancy Desk', 'வரி அலுவலகப் பிரிவுகள்'),
+            subtitle: AppStrings.t(
+              'Switch category for 1-tap workflows',
+              'பிரிவைத் தேர்ந்தெடுத்து உடனடியாகப் பயன்படுத்தவும்',
+            ),
+            accentColor: AppColors.sapphire,
+            trailing: TextButton(
+              onPressed: () => widget.onNavigateTab?.call(4),
+              child: Text(
+                AppStrings.t('All 28', 'அனைத்தும்'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
               ),
-              const SizedBox(width: 8),
-              Text(
-                'Ctrl+N Bill • Ctrl+P Pay',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: onSurface.withValues(alpha: 0.55),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: actions.length,
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 120,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1.05,
-            ),
-            itemBuilder: (_, index) {
-              final act = actions[index];
-              return InkWell(
-                onTap: act.onTap,
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 6, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: act.color.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: act.color.withValues(alpha: 0.18),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: tabs.map((t) {
+                final sel = _selectedDeskCat == t.key;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(
+                      t.label,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: sel ? Colors.white : onSurface,
+                      ),
                     ),
+                    selected: sel,
+                    selectedColor: t.color,
+                    backgroundColor: theme.scaffoldBackgroundColor,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _selectedDeskCat = t.key),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: theme.scaffoldBackgroundColor,
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [
-                            BoxShadow(
-                              color: act.color.withValues(alpha: 0.12),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Icon(act.icon, color: act.color, size: 19),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        act.label,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (_, c) {
+              final cols = c.maxWidth >= 520 ? 2 : 1;
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: activeCards.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  mainAxisExtent: 122,
                 ),
+                itemBuilder: (_, idx) {
+                  final item = activeCards[idx];
+                  return AppPracticeModuleCard(
+                    title: item.title,
+                    subtitle: item.sub,
+                    icon: item.icon,
+                    color: item.color,
+                    badgeText: item.badge,
+                    onTap: item.onTap,
+                  );
+                },
               );
             },
           ),
@@ -4745,7 +3971,13 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildMonthlyAnalyticsCard() {
+  Widget _buildCashflowAndAnalyticsCard() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final netProfit = totalBilling - _totalExpenses;
+    final isProfitPos = netProfit >= 0;
+
     double maxVal = 0.0;
     for (final m in _monthlySeries) {
       final sales = (m['sales'] as num?)?.toDouble() ?? 0.0;
@@ -4755,8 +3987,47 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (maxVal <= 0) maxVal = 1.0;
 
-    final theme = Theme.of(context);
-    final onSurface = theme.colorScheme.onSurface;
+    Widget pulseTile(String label, String val, Color col) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            color: col.withValues(alpha: isDark ? 0.12 : 0.07),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: col.withValues(alpha: 0.22)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: onSurface.withValues(alpha: 0.65),
+                ),
+              ),
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  val,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w900,
+                    color: col,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -4764,114 +4035,144 @@ class _HomeScreenState extends State<HomeScreen> {
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: theme.dividerColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 6,
+          Row(
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.bar_chart_rounded,
-                      size: 19, color: AppColors.sapphire),
-                  const SizedBox(width: 6),
-                  Text(
-                    '6-Month Billing vs Expenses',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: onSurface,
-                    ),
+              const Icon(Icons.insights_rounded,
+                  size: 19, color: AppColors.sapphire),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Cashflow Pulse & 6-Month Analytics',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: onSurface,
                   ),
-                ],
+                ),
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _legendDot(AppColors.sapphire, AppStrings.t('Billed', 'பில்')),
-                  const SizedBox(width: 10),
-                  _legendDot(AppColors.crimson, AppStrings.t('Expense', 'செலவு')),
-                ],
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (isProfitPos ? AppColors.emerald : AppColors.crimson)
+                      .withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  'Net P&L: ${isProfitPos ? '+' : '-'}${_money(netProfit.abs())}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: isProfitPos ? AppColors.emerald : AppColors.crimson,
+                  ),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 112),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: _monthlySeries.map((m) {
-                final label = (m['label'] ?? '').toString();
-                final sales = (m['sales'] as num?)?.toDouble() ?? 0.0;
-                final exp = (m['expense'] as num?)?.toDouble() ?? 0.0;
-                final salesH = ((sales / maxVal) * 76).clamp(3.0, 76.0);
-                final expH = ((exp / maxVal) * 76).clamp(3.0, 76.0);
-                return Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Tooltip(
-                            message: '$label Billed: ${_money(sales)}',
-                            child: Container(
-                              width: 12,
-                              height: sales > 0 ? salesH : 3,
-                              decoration: BoxDecoration(
-                                color: sales > 0
-                                    ? AppColors.sapphire
-                                    : const Color(0xFFE2E8F0),
-                                borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(4)),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: '$label Expense: ${_money(exp)}',
-                            child: Container(
-                              width: 12,
-                              height: exp > 0 ? expH : 3,
-                              decoration: BoxDecoration(
-                                color: exp > 0
-                                    ? AppColors.crimson
-                                    : const Color(0xFFE2E8F0),
-                                borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(4)),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        label,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              pulseTile("Today Billed", _money(todaySales),
+                  isDark ? Colors.white : AppColors.obsidian),
+              const SizedBox(width: 8),
+              pulseTile("This Month", _money(thisMonthSales), AppColors.sapphire),
+              const SizedBox(width: 8),
+              pulseTile("Today Coll.", _money(todayCollected), AppColors.emerald),
+              const SizedBox(width: 8),
+              pulseTile("FY Expenses", _money(_totalExpenses), AppColors.crimson),
+            ],
           ),
+          if (_monthlySeries.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                _legendDot(
+                    AppColors.sapphire, AppStrings.t('Billed', 'பில்')),
+                const SizedBox(width: 12),
+                _legendDot(
+                    AppColors.crimson, AppStrings.t('Expense', 'செலவு')),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 110),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: _monthlySeries.map((m) {
+                  final label = (m['label'] ?? '').toString();
+                  final sales = (m['sales'] as num?)?.toDouble() ?? 0.0;
+                  final exp = (m['expense'] as num?)?.toDouble() ?? 0.0;
+                  final salesH = ((sales / maxVal) * 76).clamp(3.0, 76.0);
+                  final expH = ((exp / maxVal) * 76).clamp(3.0, 76.0);
+                  return Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Tooltip(
+                              message: '$label Billed: ${_money(sales)}',
+                              child: Container(
+                                width: 12,
+                                height: sales > 0 ? salesH : 3,
+                                decoration: BoxDecoration(
+                                  color: sales > 0
+                                      ? AppColors.sapphire
+                                      : theme.dividerColor,
+                                  borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(4)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Tooltip(
+                              message: '$label Expense: ${_money(exp)}',
+                              child: Container(
+                                width: 12,
+                                height: exp > 0 ? expH : 3,
+                                decoration: BoxDecoration(
+                                  color: exp > 0
+                                      ? AppColors.crimson
+                                      : theme.dividerColor,
+                                  borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(4)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -4889,10 +4190,13 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(width: 4),
         Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: AppColors.textSecondary,
+            color: Theme.of(context)
+                .colorScheme
+                .onSurface
+                .withValues(alpha: 0.65),
           ),
         ),
       ],
@@ -4900,29 +4204,33 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildOverdueBillsStrip() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final tint = isDark ? AppColors.crimsonBright : AppColors.crimson;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.crimsonSoft,
+        color: tint.withValues(alpha: isDark ? 0.12 : 0.07),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.crimsonBorder),
+        border: Border.all(color: tint.withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.alarm_on_rounded,
-                  color: AppColors.crimson, size: 18),
+              Icon(Icons.alarm_on_rounded, color: tint, size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   '${_overdueInvoices.length} Overdue Tax Invoices Need Follow-Up',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.crimson,
+                    color: tint,
                   ),
                 ),
               ),
@@ -4936,19 +4244,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       fontSize: 11.5, fontWeight: FontWeight.bold),
                 ),
                 style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFF047857),
+                  foregroundColor: isDark
+                      ? AppColors.emeraldBright
+                      : const Color(0xFF047857),
                   visualDensity: VisualDensity.compact,
                 ),
               ),
               TextButton(
                 onPressed: _openInvoiceList,
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.crimson,
+                  foregroundColor: tint,
                   visualDensity: VisualDensity.compact,
                 ),
                 child: Text(
                   AppStrings.t('View All', 'அனைத்தும்'),
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                      fontSize: 11.5, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
@@ -4978,9 +4289,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     await Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => InvoiceDetailsScreen(
-                          invoice: inv,
-                        ),
+                        builder: (_) => InvoiceDetailsScreen(invoice: inv),
                       ),
                     );
                     if (mounted) _loadDashboardData();
@@ -4990,9 +4299,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 11, vertical: 9),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: theme.cardColor,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.crimsonBorder),
+                      border: Border.all(color: tint.withValues(alpha: 0.35)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -5006,10 +4315,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 cust,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
+                                  color: onSurface,
                                 ),
                               ),
                             ),
@@ -5017,15 +4326,15 @@ class _HomeScreenState extends State<HomeScreen> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 5, vertical: 1),
                               decoration: BoxDecoration(
-                                color: AppColors.crimsonSoft,
+                                color: tint.withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(5),
                               ),
                               child: Text(
                                 AppStrings.t('${days}d late', '$days நாள் தாமதம்'),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 9.5,
                                   fontWeight: FontWeight.w800,
-                                  color: AppColors.crimson,
+                                  color: tint,
                                 ),
                               ),
                             ),
@@ -5039,9 +4348,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 invNo,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 10.5,
-                                  color: AppColors.textSecondary,
+                                  color: onSurface.withValues(alpha: 0.65),
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -5049,10 +4358,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             const SizedBox(width: 6),
                             Text(
                               _money(bal),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: AppColors.crimson,
+                                color: tint,
                               ),
                             ),
                           ],

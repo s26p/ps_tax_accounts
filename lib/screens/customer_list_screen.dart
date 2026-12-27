@@ -366,9 +366,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.1),
+        border: Border.all(color: Theme.of(context).dividerColor, width: 1.1),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF0F172A).withValues(alpha: 0.03),
@@ -436,10 +436,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         customerName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF0F172A),
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
 
@@ -449,9 +449,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           businessName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
-                            color: Colors.black54,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.65),
                           ),
                         ),
                       ],
@@ -467,17 +470,18 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.phone_outlined,
                                 size: 15,
-                                color: Color(0xFF0F172A),
+                                color: Theme.of(context).colorScheme.onSurface,
                               ),
                               const SizedBox(width: 5),
                               Text(
                                 mobile,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
-                                  color: Color(0xFF0F172A),
+                                  color:
+                                      Theme.of(context).colorScheme.onSurface,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
@@ -504,10 +508,30 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                                       ? SemanticTone.amber
                                       : SemanticTone.emerald,
                                 ),
+                                if ((customer['gst_scheme'] ?? '')
+                                    .toString()
+                                    .trim()
+                                    .isNotEmpty)
+                                  AppStatusPill(
+                                    label: customer['gst_scheme']
+                                        .toString()
+                                        .trim()
+                                        .toUpperCase(),
+                                    tone: SemanticTone.indigo,
+                                  ),
                                 if (gstin.isNotEmpty)
                                   AppStatusPill(
                                     label: 'GST: $gstin',
                                     tone: SemanticTone.sapphire,
+                                  ),
+                                if ((customer['dsc_expiry_date'] ?? '')
+                                    .toString()
+                                    .trim()
+                                    .isNotEmpty)
+                                  AppStatusPill(
+                                    label:
+                                        'DSC: ${customer['dsc_expiry_date'].toString().trim()}',
+                                    tone: SemanticTone.crimson,
                                   ),
                               ],
                             ),
@@ -519,9 +543,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 ),
 
                 PopupMenuButton<String>(
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.more_vert_rounded,
-                    color: Colors.black54,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.6),
                   ),
                   onSelected: (value) {
                     if (value == 'edit') {
@@ -661,7 +688,6 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           Text(
                             'Delete',
                             style: TextStyle(
-                              color: Color(0xFF0F172A),
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -679,8 +705,11 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
+                  color: Theme.of(context).scaffoldBackgroundColor,
                   borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Theme.of(context).dividerColor.withValues(alpha: 0.7),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -718,10 +747,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     ),
                     label: const Text('Edit'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor:
-                          const Color(0xFF0F172A),
-                      side: const BorderSide(
-                        color: Colors.black12,
+                      foregroundColor: Theme.of(context).colorScheme.onSurface,
+                      side: BorderSide(
+                        color: Theme.of(context).dividerColor,
                       ),
                       shape: RoundedRectangleBorder(
                         borderRadius:
@@ -808,9 +836,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       children: [
         Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 10,
-            color: Colors.black45,
+            color: Theme.of(context)
+                .colorScheme
+                .onSurface
+                .withValues(alpha: 0.55),
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -819,9 +850,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12,
-            color: Color(0xFF0F172A),
+            color: Theme.of(context).colorScheme.onSurface,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -958,13 +989,14 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       appBar: AppBar(
         automaticallyImplyLeading: !widget.embeddedInShell,
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF0F172A),
+        backgroundColor: theme.cardColor,
+        foregroundColor: theme.colorScheme.onSurface,
         elevation: 0,
         centerTitle: false,
         title: Column(
@@ -1021,26 +1053,26 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     }
                   },
             tooltip: 'Export Parties CSV',
-            icon: const Icon(
+            icon: Icon(
               Icons.download_rounded,
-              color: Color(0xFF0F172A),
+              color: theme.colorScheme.onSurface,
             ),
           ),
           IconButton(
             onPressed: loadCustomers,
             tooltip: 'Refresh',
-            icon: const Icon(
+            icon: Icon(
               Icons.refresh_rounded,
-              color: Color(0xFF0F172A),
+              color: theme.colorScheme.onSurface,
             ),
           ),
         ],
       ),
 
       body: isLoading
-          ? const Center(
+          ? Center(
               child: CircularProgressIndicator(
-                color: Color(0xFF0F172A),
+                color: theme.colorScheme.primary,
               ),
             )
           : customers.isEmpty
@@ -1054,34 +1086,37 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         Container(
                           width: 85,
                           height: 85,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF1F5F9),
+                          decoration: BoxDecoration(
+                            color: theme.cardColor,
                             shape: BoxShape.circle,
+                            border: Border.all(color: theme.dividerColor),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.people_outline_rounded,
                             size: 42,
-                            color: Color(0xFF0F172A),
+                            color: theme.colorScheme.primary,
                           ),
                         ),
 
                         const SizedBox(height: 18),
 
-                        const Text(
+                        Text(
                           'No Customers Found',
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.onSurface,
                           ),
                         ),
 
                         const SizedBox(height: 7),
 
-                        const Text(
+                        Text(
                           'Add your first customer to get started.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: Colors.black54,
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.65),
                           ),
                         ),
 
@@ -1096,7 +1131,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                             'Add Customer',
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0F172A),
+                            backgroundColor: AppColors.obsidian,
                             foregroundColor: Colors.white,
                           ),
                         ),
@@ -1104,155 +1139,201 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     ),
                   ),
                 )
-              : Column(
-                  children: [
-                    _buildClientPortfolioBanner(),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                      child: TextField(
-                        controller: searchController,
-                        onChanged: filterCustomers,
-                        decoration: InputDecoration(
-                          hintText: 'Search by name, business, phone, GST, PAN...',
-                          prefixIcon: const Icon(Icons.search, color: Color(0xFF64748B)),
-                          suffixIcon: searchController.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, size: 20),
-                                  onPressed: () {
-                                    searchController.clear();
-                                    filterCustomers('');
-                                  },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: Colors.white,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1180),
+                    child: Column(
+                      children: [
+                        _buildClientPortfolioBanner(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                          child: TextField(
+                            controller: searchController,
+                            onChanged: filterCustomers,
+                            decoration: InputDecoration(
+                              hintText:
+                                  'Search by name, business, phone, GST, PAN...',
+                              prefixIcon: Icon(
+                                Icons.search,
+                                color: theme.colorScheme.onSurface
+                                    .withValues(alpha: 0.6),
+                              ),
+                              suffixIcon: searchController.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear, size: 20),
+                                      onPressed: () {
+                                        searchController.clear();
+                                        filterCustomers('');
+                                      },
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: theme.cardColor,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(color: theme.dividerColor),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(color: theme.dividerColor),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(
+                                  color: theme.colorScheme.primary,
+                                  width: 1.5,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final f in const [
-                              ('ALL', 'All'),
-                              ('DUE', 'To Collect'),
-                              ('SETTLED', 'Settled'),
-                              ('GST', 'GST Registered'),
-                            ])
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final f in const [
+                                  ('ALL', 'All'),
+                                  ('DUE', 'To Collect'),
+                                  ('SETTLED', 'Settled'),
+                                  ('GST', 'GST Registered'),
+                                ])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      label: Text(
+                                        f.$2,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: _partyFilter == f.$1
+                                              ? Colors.white
+                                              : theme.colorScheme.onSurface,
+                                        ),
+                                      ),
+                                      selected: _partyFilter == f.$1,
+                                      selectedColor: f.$1 == 'DUE'
+                                          ? AppColors.amber
+                                          : AppColors.obsidian,
+                                      backgroundColor: theme.cardColor,
+                                      side: BorderSide(color: theme.dividerColor),
+                                      showCheckmark: false,
+                                      visualDensity: VisualDensity.compact,
+                                      onSelected: (_) {
+                                        _partyFilter = f.$1;
+                                        filterCustomers(searchController.text);
+                                      },
+                                    ),
+                                  ),
+                                FilterChip(
+                                  avatar: Icon(
+                                    Icons.sort_rounded,
+                                    size: 15,
+                                    color: _sortByHighestDue
+                                        ? Colors.white
+                                        : theme.colorScheme.onSurface,
+                                  ),
                                   label: Text(
-                                    f.$2,
+                                    'Highest Due',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
-                                      color: _partyFilter == f.$1
+                                      color: _sortByHighestDue
                                           ? Colors.white
-                                          : const Color(0xFF0F172A),
+                                          : theme.colorScheme.onSurface,
                                     ),
                                   ),
-                                  selected: _partyFilter == f.$1,
-                                  selectedColor: f.$1 == 'DUE'
-                                      ? AppColors.amber
-                                      : const Color(0xFF0F172A),
-                                  backgroundColor: Colors.white,
-                                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                                  selected: _sortByHighestDue,
+                                  selectedColor: AppColors.obsidian,
+                                  backgroundColor: theme.cardColor,
+                                  side: BorderSide(color: theme.dividerColor),
                                   showCheckmark: false,
                                   visualDensity: VisualDensity.compact,
-                                  onSelected: (_) {
-                                    _partyFilter = f.$1;
+                                  onSelected: (v) {
+                                    _sortByHighestDue = v;
                                     filterCustomers(searchController.text);
                                   },
                                 ),
-                              ),
-                            FilterChip(
-                              avatar: Icon(
-                                Icons.sort_rounded,
-                                size: 15,
-                                color: _sortByHighestDue
-                                    ? Colors.white
-                                    : const Color(0xFF0F172A),
-                              ),
-                              label: Text(
-                                'Highest Due',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: _sortByHighestDue
-                                      ? Colors.white
-                                      : const Color(0xFF0F172A),
-                                ),
-                              ),
-                              selected: _sortByHighestDue,
-                              selectedColor: const Color(0xFF0F172A),
-                              backgroundColor: Colors.white,
-                              side: const BorderSide(color: Color(0xFFE2E8F0)),
-                              showCheckmark: false,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (v) {
-                                _sortByHighestDue = v;
-                                filterCustomers(searchController.text);
-                              },
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
-                    Expanded(
-                      child: filteredCustomers.isEmpty
-                          ? Center(
-                              child: Text(
-                                'No matching customers found',
-                                style: TextStyle(
-                                  color: Colors.grey.shade600,
-                                  fontSize: 16,
+                        Expanded(
+                          child: filteredCustomers.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    'No matching customers found',
+                                    style: TextStyle(
+                                      color: theme.colorScheme.onSurface
+                                          .withValues(alpha: 0.6),
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                )
+                              : LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final isDesktopGrid =
+                                        constraints.maxWidth >= 860;
+                                    final rowCount = isDesktopGrid
+                                        ? (filteredCustomers.length + 1) ~/ 2
+                                        : filteredCustomers.length;
+                                    return RefreshIndicator(
+                                      color: theme.colorScheme.primary,
+                                      onRefresh: loadCustomers,
+                                      child: ListView.builder(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          16,
+                                          8,
+                                          16,
+                                          100,
+                                        ),
+                                        itemCount: rowCount,
+                                        itemBuilder: (context, index) {
+                                          if (!isDesktopGrid) {
+                                            return customerCard(
+                                              filteredCustomers[index],
+                                            );
+                                          }
+                                          final left =
+                                              filteredCustomers[index * 2];
+                                          final rightIdx = index * 2 + 1;
+                                          final right =
+                                              rightIdx < filteredCustomers.length
+                                                  ? filteredCustomers[rightIdx]
+                                                  : null;
+                                          return Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Expanded(
+                                                  child: customerCard(left)),
+                                              const SizedBox(width: 14),
+                                              Expanded(
+                                                child: right != null
+                                                    ? customerCard(right)
+                                                    : const SizedBox.shrink(),
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    );
+                                  },
                                 ),
-                              ),
-                            )
-                          : RefreshIndicator(
-                              color: const Color(0xFF0F172A),
-                              onRefresh: loadCustomers,
-                              child: ListView.builder(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  8,
-                                  16,
-                                  100,
-                                ),
-                                itemCount: filteredCustomers.length,
-                                itemBuilder: (context, index) {
-                                  return customerCard(
-                                    filteredCustomers[index],
-                                  );
-                                },
-                              ),
-                            ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
 
       floatingActionButton: FloatingActionButton.extended(
         onPressed: addCustomer,
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
         icon: const Icon(
           Icons.person_add_alt_1_rounded,

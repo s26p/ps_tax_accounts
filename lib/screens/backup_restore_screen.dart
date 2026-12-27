@@ -25,7 +25,6 @@ class BackupRestoreScreen extends StatefulWidget {
 
 class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   static const Color primaryRed = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   static const String backupFormat = 'PS_TAX_CONSULTANCY_BACKUP';
   static const int backupVersion = 1;
@@ -384,6 +383,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   }
 
   Widget _buildAutoBackupCard() {
+    final theme = Theme.of(context);
     final parsedLast = DateTime.tryParse(_lastAutoRun)?.toLocal();
     final lastLabel = parsedLast == null
         ? 'Never'
@@ -391,9 +391,9 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: theme.dividerColor),
       ),
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -505,12 +505,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     required String subtitle,
     required VoidCallback onTap,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.1),
+        border: Border.all(color: theme.dividerColor, width: 1.1),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFF0F172A).withValues(alpha: 0.03),
@@ -547,28 +549,28 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                     children: [
                       Text(
                         title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
+                          color: onSurface,
                           letterSpacing: -0.2,
                         ),
                       ),
                       const SizedBox(height: 3),
                       Text(
                         subtitle,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF64748B),
+                          color: onSurface.withValues(alpha: 0.65),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const Icon(
+                Icon(
                   Icons.arrow_forward_ios_rounded,
                   size: 15,
-                  color: Color(0xFF94A3B8),
+                  color: onSurface.withValues(alpha: 0.45),
                 ),
               ],
             ),
@@ -580,13 +582,15 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Backup & Restore',
               style: TextStyle(
                 fontWeight: FontWeight.w800,
@@ -598,24 +602,27 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
               'Enterprise Data Vault & Safety Engine',
               style: TextStyle(
                 fontSize: 10.5,
-                color: Color(0xFF64748B),
+                color: onSurface.withValues(alpha: 0.65),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ],
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF0F172A),
+        backgroundColor: theme.cardColor,
+        foregroundColor: onSurface,
         elevation: 0,
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: theme.dividerColor),
         ),
       ),
       body: Stack(
         children: [
-          ListView(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 920),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
             children: [
               // HERO EXECUTIVE VAULT CARD
               Container(
@@ -746,9 +753,9 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
               // IMPORTANT NOTICE CARD
               Container(
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: theme.cardColor,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(color: theme.dividerColor),
                   boxShadow: [
                     BoxShadow(
                       color: const Color(0xFF0F172A).withValues(alpha: 0.02),
@@ -766,35 +773,35 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                         Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
+                            color: theme.scaffoldBackgroundColor,
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.info_outline_rounded,
                             size: 18,
-                            color: Color(0xFF0F172A),
+                            color: onSurface,
                           ),
                         ),
                         const SizedBox(width: 10),
-                        const Text(
+                        Text(
                           'Enterprise Safety Protocols',
                           style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
+                            color: onSurface,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       '• Export periodic backups before major tax filing deadlines.\n'
                       '• Store your .pstcbackup file securely in Google Drive or encrypted storage.\n'
                       '• Database restore replaces active SQLite records with the backup snapshot.\n'
                       '• Cloud Firestore sync automatically mirrors data when internet is available.',
                       style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF64748B),
+                        color: onSurface.withValues(alpha: 0.68),
                         height: 1.6,
                       ),
                     ),
@@ -803,6 +810,8 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
               ),
             ],
           ),
+        ),
+      ),
           if (_isBusy)
             Container(
               color: Colors.black45,
@@ -810,7 +819,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: theme.cardColor,
                     borderRadius: BorderRadius.circular(18),
                     boxShadow: [
                       BoxShadow(
@@ -820,17 +829,20 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                       ),
                     ],
                   ),
-                  child: const Column(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      CircularProgressIndicator(color: primaryRed, strokeWidth: 2.8),
-                      SizedBox(height: 16),
+                      CircularProgressIndicator(
+                        color: theme.colorScheme.primary,
+                        strokeWidth: 2.8,
+                      ),
+                      const SizedBox(height: 16),
                       Text(
                         'Processing Enterprise Backup...',
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
+                          color: onSurface,
                         ),
                       ),
                     ],

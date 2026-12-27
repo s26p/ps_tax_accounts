@@ -5,16 +5,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Architecture: ~88% Obsidian/Pearl/Platinum surfaces + ~12% subtle semantic luxury accents.
 class AppColors {
   // Architectural Neutrals
-  static const Color deepInk = Color(0xFF090D16);
-  static const Color obsidian = Color(0xFF0F172A);
-  static const Color charcoal = Color(0xFF1E293B);
+  static const Color deepInk = Color(0xFF070C18);
+  static const Color obsidian = Color(0xFF0B132B);
+  static const Color charcoal = Color(0xFF16203A);
   static const Color slate = Color(0xFF334155);
   static const Color textPrimary = Color(0xFF0F172A);
   static const Color textSecondary = Color(0xFF475569);
   static const Color textMuted = Color(0xFF64748B);
   static const Color border = Color(0xFFE2E8F0);
   static const Color divider = Color(0xFFF1F5F9);
-  static const Color canvas = Color(0xFFF8FAFC);
+  static const Color canvas = Color(0xFFF4F6FA);
   static const Color surfaceWhite = Color(0xFFFFFFFF);
 
   // Subtle Semantic Luxury Accents
@@ -222,9 +222,9 @@ class AppTheme {
   }
 
   static ThemeData darkTheme() {
-    const darkBg = Color(0xFF0B1120);
-    const darkCard = Color(0xFF131C31);
-    const darkBorder = Color(0xFF26334D);
+    const darkBg = Color(0xFF080E1A);
+    const darkCard = Color(0xFF111A2E);
+    const darkBorder = Color(0xFF22304A);
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
@@ -247,7 +247,7 @@ class AppTheme {
       ),
       scaffoldBackgroundColor: darkBg,
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF0F172A),
+        backgroundColor: Color(0xFF0B132B),
         foregroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -267,6 +267,41 @@ class AppTheme {
         thickness: 1,
         space: 1,
       ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: AppColors.sapphireBright,
+        foregroundColor: const Color(0xFF080E1A),
+        elevation: 3,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.sapphire,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: darkBorder, width: 1.2),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        side: const BorderSide(color: darkBorder),
+      ),
       dialogTheme: DialogThemeData(
         backgroundColor: darkCard,
         surfaceTintColor: Colors.transparent,
@@ -283,7 +318,7 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF182238),
+        fillColor: const Color(0xFF16213B),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),

@@ -36,8 +36,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // Monochrome MNC Executive Palette
   static const Color primaryRed = Color(0xFF0F172A); // Obsidian Midnight
   static const Color darkSlate = Color(0xFF0F172A); // Midnight Slate
-  static const Color background = Color(0xFFF8FAFC); // Clean Canvas
-  static const Color cardBorder = Color(0xFFE2E8F0); // Subtle Micro-border
   static const Color goldAccent = AppColors.champagneGold; // Champagne Gold Accent
 
   String businessName = 'PS Tax Consultancy';
@@ -339,7 +337,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     showAboutDialog(
       context: context,
       applicationName: 'PS Tax Consultancy Enterprise ERP',
-      applicationVersion: '1.0.0 (Enterprise Edition)',
+      applicationVersion: 'v${AppUpdateService.currentVersion} (Enterprise Edition)',
       applicationIcon: Container(
         width: 52,
         height: 52,
@@ -706,14 +704,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     IconData sectionIcon = Icons.layers_rounded,
     String? badgeLabel,
   }) {
+    final theme = Theme.of(context);
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 24),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        color: Colors.white,
+        color: theme.cardColor,
         border: Border.all(
-          color: cardBorder,
+          color: theme.dividerColor,
           width: 1.15,
         ),
         boxShadow: [
@@ -821,11 +820,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: items.length,
-              separatorBuilder: (context, index) => const Divider(
+              separatorBuilder: (context, index) => Divider(
                 height: 1,
                 thickness: 0.8,
                 indent: 72,
-                color: Color(0xFFF1F5F9),
+                color: theme.dividerColor.withValues(alpha: 0.6),
               ),
               itemBuilder: (_, index) => items[index],
             ),
@@ -843,6 +842,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required VoidCallback onTap,
     Widget? trailingWidget,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -870,19 +871,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
-                        color: darkSlate,
+                        color: onSurface,
                         letterSpacing: -0.2,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       subtitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: Color(0xFF64748B),
+                        color: onSurface.withValues(alpha: 0.65),
                         height: 1.3,
                       ),
                     ),
@@ -895,13 +896,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     width: 28,
                     height: 28,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: theme.scaffoldBackgroundColor,
                       shape: BoxShape.circle,
-                      border: Border.all(color: cardBorder),
+                      border: Border.all(color: theme.dividerColor),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.chevron_right_rounded,
-                      color: Color(0xFF475569),
+                      color: onSurface.withValues(alpha: 0.7),
                       size: 18,
                     ),
                   ),
@@ -917,8 +918,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ============================================================
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -936,20 +939,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'PS Tax Consultancy • Office & Accounting Engine',
                 'PS Tax Consultancy • அலுவலகம் & கணக்கு அமைப்புகள்',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 10.5,
-                color: Color(0xFF64748B),
+                color: onSurface.withValues(alpha: 0.65),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ],
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: darkSlate,
+        backgroundColor: theme.cardColor,
+        foregroundColor: onSurface,
         elevation: 0,
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: cardBorder),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: theme.dividerColor),
         ),
         actions: [
           IconButton(
@@ -961,11 +964,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
       body: SafeArea(
-        child: RefreshIndicator(
-          color: primaryRed,
-          onRefresh: _loadBusinessDetails,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: RefreshIndicator(
+              color: theme.colorScheme.primary,
+              onRefresh: _loadBusinessDetails,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 30),
             children: [
               // 1. EXECUTIVE MNC CORPORATE BANNER
               _buildMncExecutiveProfileCard(),
@@ -1191,7 +1197,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: Icons.info_outline_rounded,
                     iconColor: AppColors.sapphire,
                     title: 'About PS Tax Enterprise Platform',
-                    subtitle: 'System version 1.0.0, architecture, and developer support',
+                    subtitle:
+                        'System v${AppUpdateService.currentVersion}, architecture, and developer support',
                     onTap: _showAbout,
                   ),
                   _corporateTile(
@@ -1228,41 +1235,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE2E8F0).withValues(alpha: 0.6),
+                        color: theme.cardColor,
                         borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: theme.dividerColor),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.shield_outlined, size: 12, color: Color(0xFF475569)),
-                          SizedBox(width: 5),
+                          Icon(
+                            Icons.shield_outlined,
+                            size: 12,
+                            color: onSurface.withValues(alpha: 0.7),
+                          ),
+                          const SizedBox(width: 5),
                           Text(
                             '256-Bit Encrypted Offline-First ERP Architecture',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFF475569),
+                              color: onSurface.withValues(alpha: 0.7),
                             ),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 8),
-                    const Text(
+                    Text(
                       'PS TAX CONSULTANCY • ENTERPRISE EDITION',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF64748B),
+                        color: onSurface.withValues(alpha: 0.65),
                         letterSpacing: 0.8,
                       ),
                     ),
                     const SizedBox(height: 3),
-                    const Text(
+                    Text(
                       'Sendurai, Ariyalur Dt. Tamil Nadu 621714',
                       style: TextStyle(
                         fontSize: 10,
-                        color: AppColors.textMuted,
+                        color: onSurface.withValues(alpha: 0.55),
                       ),
                     ),
                   ],
@@ -1270,6 +1282,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 16),
             ],
+          ),
+        ),
           ),
         ),
       ),
