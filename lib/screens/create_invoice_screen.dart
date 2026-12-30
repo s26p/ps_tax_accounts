@@ -39,7 +39,6 @@ class _CreateInvoiceScreenState
 
   static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   // =====================================================
   // SERVICE ITEMS
@@ -73,6 +72,7 @@ class _CreateInvoiceScreenState
   String instantPaymentMode = 'UPI';
   List<String> availablePaymentModes = ['UPI', 'Cash', 'Bank Transfer', 'Card'];
   bool isLoadingNextNumber = false;
+  bool _hasLoadedInitialContext = false;
   double _customerAdvanceCredit = 0.0;
   double _customerGovtFeeRecoverable = 0.0;
   bool _applyAdvanceOnSave = false;
@@ -230,7 +230,7 @@ class _CreateInvoiceScreenState
       defFirmId ??=
           firms.isNotEmpty ? (firms.first['id'] as num?)?.toInt() : null;
 
-      if (!isEditMode && widget.invoice == null) {
+      if (!_hasLoadedInitialContext && !isEditMode && widget.invoice == null) {
         final activeStaff = await db.getActiveStaffName();
         if (activeStaff.isNotEmpty && mounted) {
           preparedByController.text = activeStaff;
@@ -240,7 +240,11 @@ class _CreateInvoiceScreenState
       setState(() {
         _customerAdvanceCredit = adv;
         _customerGovtFeeRecoverable = govtFeeBal;
-        _applyAdvanceOnSave = !isEditMode && docType == 'INVOICE' && adv > 0.01;
+        if (!_hasLoadedInitialContext) {
+          _applyAdvanceOnSave =
+              !isEditMode && docType == 'INVOICE' && adv > 0.01;
+        }
+        _hasLoadedInitialContext = true;
         _firmProfiles = firms;
         _selectedFirmId = defFirmId;
       });
@@ -864,6 +868,7 @@ class _CreateInvoiceScreenState
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
+        final pTheme = Theme.of(ctx);
         return Container(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.of(ctx).size.height * 0.75,
@@ -876,12 +881,12 @@ class _CreateInvoiceScreenState
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
+                  Text(
                     'Select Service & SAC Code',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: darkBlack,
+                      color: pTheme.colorScheme.onSurface,
                     ),
                   ),
                   IconButton(
@@ -903,8 +908,12 @@ class _CreateInvoiceScreenState
                     return ListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       leading: CircleAvatar(
-                        backgroundColor: primaryRed.withValues(alpha: 0.1),
-                        child: const Icon(Icons.business_center_rounded, color: primaryRed, size: 20),
+                        backgroundColor: pTheme.colorScheme.primary.withValues(alpha: 0.12),
+                        child: Icon(
+                          Icons.business_center_rounded,
+                          color: pTheme.colorScheme.primary,
+                          size: 20,
+                        ),
                       ),
                       title: Text(
                         sName,
@@ -914,14 +923,17 @@ class _CreateInvoiceScreenState
                         padding: const EdgeInsets.only(top: 3),
                         child: Text(
                           'SAC Code: $sac',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: primaryRed,
+                            color: pTheme.colorScheme.primary,
                           ),
                         ),
                       ),
-                      trailing: const Icon(Icons.add_circle_outline_rounded, color: primaryRed),
+                      trailing: Icon(
+                        Icons.add_circle_outline_rounded,
+                        color: pTheme.colorScheme.primary,
+                      ),
                       onTap: () {
                         Navigator.pop(ctx);
                         addServiceItem(
@@ -1226,6 +1238,26 @@ class _CreateInvoiceScreenState
 
     // Calculate once before saving
     calculateTotal();
+
+    if (!isEditMode &&
+        docType == 'INVOICE' &&
+        instantPaidController.text.trim().isNotEmpty) {
+      final parsedInstant = double.tryParse(instantPaidController.text.trim());
+      if (parsedInstant == null || parsedInstant < 0) {
+        showMessage(
+          'Received counter-bill amount must be 0 or greater.',
+          Colors.red,
+        );
+        return;
+      }
+      if (parsedInstant > total + 0.01) {
+        showMessage(
+          'Received amount cannot exceed invoice total (₹${total.toStringAsFixed(2)}). Record advance receipts under Payments.',
+          Colors.red,
+        );
+        return;
+      }
+    }
 
     if (!mounted) return;
 
@@ -1604,7 +1636,7 @@ class _CreateInvoiceScreenState
           ? (double.tryParse(instantPaidController.text.trim()) ?? 0.0)
           : 0.0;
       final effectiveInstantPaid =
-          instantPaidRaw > total ? total : instantPaidRaw;
+          instantPaidRaw.clamp(0.0, total).toDouble();
 
       final invoiceId =
           await DatabaseHelper.instance.insertInvoiceWithItems(
@@ -1734,22 +1766,24 @@ class _CreateInvoiceScreenState
           labelText: label,
           prefixIcon: Icon(
             icon,
-            color: primaryRed,
+            color: Theme.of(context)
+                .colorScheme
+                .onSurface
+                .withValues(alpha: 0.72),
           ),
           prefixText: prefixText,
           suffixText: suffixText,
           filled: true,
           fillColor: enabled
-              ? Colors.white
-              : Colors.grey.shade100,
+              ? Theme.of(context).cardColor
+              : Theme.of(context).scaffoldBackgroundColor,
           border:
               OutlineInputBorder(
             borderRadius:
                 BorderRadius.circular(14),
             borderSide:
                 BorderSide(
-              color:
-                  Colors.grey.shade300,
+              color: Theme.of(context).dividerColor,
             ),
           ),
           enabledBorder:
@@ -1758,19 +1792,18 @@ class _CreateInvoiceScreenState
                 BorderRadius.circular(14),
             borderSide:
                 BorderSide(
-              color:
-                  Colors.grey.shade300,
+              color: Theme.of(context).dividerColor,
             ),
           ),
           focusedBorder:
-              const OutlineInputBorder(
+              OutlineInputBorder(
             borderRadius:
-                BorderRadius.all(
+                const BorderRadius.all(
               Radius.circular(14),
             ),
             borderSide:
                 BorderSide(
-              color: primaryRed,
+              color: Theme.of(context).colorScheme.primary,
               width: 1.5,
             ),
           ),
@@ -1780,8 +1813,7 @@ class _CreateInvoiceScreenState
                 BorderRadius.circular(14),
             borderSide:
                 BorderSide(
-              color:
-                  Colors.grey.shade300,
+              color: Theme.of(context).dividerColor,
             ),
           ),
         ),
@@ -1794,6 +1826,10 @@ class _CreateInvoiceScreenState
   // =====================================================
 
   Widget _buildInvoiceDetailsCard() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final selectedBg =
+        isDark ? AppColors.sapphireBright : darkBlack;
     final dateStr =
         '${selectedInvoiceDate.day.toString().padLeft(2, '0')}-${selectedInvoiceDate.month.toString().padLeft(2, '0')}-${selectedInvoiceDate.year}';
 
@@ -1801,12 +1837,12 @@ class _CreateInvoiceScreenState
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),
@@ -1821,14 +1857,14 @@ class _CreateInvoiceScreenState
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
+                  color: theme.scaffoldBackgroundColor,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.receipt_long_rounded,
-                    color: Color(0xFF0F172A), size: 20),
+                child: Icon(Icons.receipt_long_rounded,
+                    color: theme.colorScheme.onSurface, size: 20),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1837,12 +1873,15 @@ class _CreateInvoiceScreenState
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
-                        color: darkBlack,
+                        color: theme.colorScheme.onSurface,
                       ),
                     ),
                     Text(
                       'Tax Invoice, Quotation, Proforma or Credit Note',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                      ),
                     ),
                   ],
                 ),
@@ -1872,12 +1911,12 @@ class _CreateInvoiceScreenState
                             fontWeight: FontWeight.w700,
                             color: docType == v.$1
                                 ? Colors.white
-                                : darkBlack,
+                                : theme.colorScheme.onSurface,
                           ),
                         ),
                         selected: docType == v.$1,
-                        selectedColor: darkBlack,
-                        backgroundColor: const Color(0xFFF8FAFC),
+                        selectedColor: selectedBg,
+                        backgroundColor: theme.scaffoldBackgroundColor,
                         showCheckmark: false,
                         visualDensity: VisualDensity.compact,
                         onSelected: (_) {
@@ -1898,35 +1937,38 @@ class _CreateInvoiceScreenState
             decoration: InputDecoration(
               labelText: 'Invoice Number *',
               hintText: 'e.g. PSTC-INV-0001, PSTC/26-27/001',
-              labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-              prefixIcon: const Icon(Icons.tag_rounded, color: Color(0xFF0F172A)),
+              labelStyle: TextStyle(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                fontSize: 13,
+              ),
+              prefixIcon: Icon(Icons.tag_rounded, color: theme.colorScheme.onSurface),
               suffixIcon: IconButton(
                 tooltip: 'Reset to Auto Sequential Number',
                 icon: isLoadingNextNumber
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Color(0xFF0F172A)),
+                            strokeWidth: 2, color: theme.colorScheme.primary),
                       )
-                    : const Icon(Icons.sync_rounded, color: Color(0xFF0F172A)),
+                    : Icon(Icons.sync_rounded, color: theme.colorScheme.onSurface),
                 onPressed:
                     isSaving ? null : () => _initAutoInvoiceNumber(force: true),
               ),
               filled: true,
-              fillColor: const Color(0xFFF8FAFC),
+              fillColor: theme.scaffoldBackgroundColor,
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                borderSide: BorderSide(color: theme.dividerColor),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                borderSide: BorderSide(color: theme.dividerColor),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.8),
+                borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.8),
               ),
             ),
             style: const TextStyle(
@@ -1947,34 +1989,38 @@ class _CreateInvoiceScreenState
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 12),
                     decoration: BoxDecoration(
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: theme.dividerColor),
                       borderRadius: BorderRadius.circular(12),
-                      color: const Color(0xFFF8FAFC),
+                      color: theme.scaffoldBackgroundColor,
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.calendar_month_rounded,
-                            color: Color(0xFF0F172A), size: 20),
+                        Icon(Icons.calendar_month_rounded,
+                            color: theme.colorScheme.onSurface, size: 20),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Invoice Date',
+                              Text('Invoice Date',
                                   style: TextStyle(
                                       fontSize: 10,
-                                      color: Color(0xFF64748B),
+                                      color: theme.colorScheme.onSurface
+                                          .withValues(alpha: 0.65),
                                       fontWeight: FontWeight.bold)),
                               const SizedBox(height: 2),
                               Text(dateStr,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.bold,
-                                      color: darkBlack)),
+                                      color: theme.colorScheme.onSurface)),
                             ],
                           ),
                         ),
-                        const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
+                        Icon(
+                          Icons.arrow_drop_down,
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                        ),
                       ],
                     ),
                   ),
@@ -1988,21 +2034,28 @@ class _CreateInvoiceScreenState
                   controller: preparedByController,
                   decoration: InputDecoration(
                     labelText: 'Prepared by',
-                    labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                    prefixIcon: const Icon(Icons.person_pin_rounded, size: 20, color: Color(0xFF64748B)),
+                    labelStyle: TextStyle(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                      fontSize: 13,
+                    ),
+                    prefixIcon: Icon(
+                      Icons.person_pin_rounded,
+                      size: 20,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                    ),
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                        borderSide: BorderSide(color: theme.dividerColor)),
                     enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                        borderSide: BorderSide(color: theme.dividerColor)),
                     focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.8)),
+                        borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.8)),
                     contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 12),
                     filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
+                    fillColor: theme.scaffoldBackgroundColor,
                   ),
                   style: const TextStyle(
                       fontSize: 13, fontWeight: FontWeight.w600),
@@ -2213,18 +2266,20 @@ class _CreateInvoiceScreenState
 
     final amount =
         getServiceAmount(item);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.04),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),
@@ -2258,13 +2313,13 @@ class _CreateInvoiceScreenState
                 ),
               ),
               const SizedBox(width: 10),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Service / Item Details',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
+                    color: theme.colorScheme.onSurface,
                     letterSpacing: -0.2,
                   ),
                 ),
@@ -2279,10 +2334,9 @@ class _CreateInvoiceScreenState
                                 index,
                               );
                             },
-                  icon: const Icon(
-                    Icons
-                        .delete_outline_rounded,
-                    color: Color(0xFF334155),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.72),
                     size: 20,
                   ),
                   tooltip: 'Remove Item',
@@ -2541,30 +2595,32 @@ class _CreateInvoiceScreenState
             ),
             decoration:
                 BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: theme.scaffoldBackgroundColor,
               borderRadius:
                   BorderRadius.circular(
                 12,
               ),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: theme.dividerColor),
             ),
             child: Row(
               mainAxisAlignment:
                   MainAxisAlignment
                       .spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.calculate_outlined, size: 16, color: Color(0xFF64748B)),
-                    SizedBox(width: 6),
+                    Icon(
+                      Icons.calculate_outlined,
+                      size: 16,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                    ),
+                    const SizedBox(width: 6),
                     Text(
                       'Item Subtotal',
-                      style:
-                          TextStyle(
-                        fontWeight:
-                            FontWeight.w600,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
                         fontSize: 13,
-                        color: Color(0xFF475569),
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
                       ),
                     ),
                   ],
@@ -2592,15 +2648,15 @@ class _CreateInvoiceScreenState
   // =====================================================
 
   Widget gstTypeSelector() {
+    final theme = Theme.of(context);
     return Container(
       decoration:
           BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius:
             BorderRadius.circular(18),
         border: Border.all(
-          color:
-              Colors.grey.shade200,
+          color: theme.dividerColor,
         ),
       ),
       child: Column(
@@ -2616,8 +2672,7 @@ class _CreateInvoiceScreenState
           ),
           Divider(
             height: 1,
-            color:
-                Colors.grey.shade200,
+            color: theme.dividerColor,
           ),
           gstOption(
             value: 'INTERSTATE',
@@ -2631,8 +2686,7 @@ class _CreateInvoiceScreenState
           ),
           Divider(
             height: 1,
-            color:
-                Colors.grey.shade200,
+            color: theme.dividerColor,
           ),
           gstOption(
             value: 'WITHOUT_GST',
@@ -2661,6 +2715,10 @@ class _CreateInvoiceScreenState
   }) {
     final selected =
         gstType == value;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final activeAccent =
+        isDark ? AppColors.sapphireBright : primaryRed;
 
     return InkWell(
       onTap: isSaving
@@ -2678,10 +2736,8 @@ class _CreateInvoiceScreenState
         decoration:
             BoxDecoration(
           color: selected
-              ? const Color(
-                  0xFFF1F5F9,
-                )
-              : Colors.white,
+              ? activeAccent.withValues(alpha: isDark ? 0.14 : 0.06)
+              : theme.cardColor,
           borderRadius:
               BorderRadius.circular(16),
         ),
@@ -2693,8 +2749,8 @@ class _CreateInvoiceScreenState
               decoration:
                   BoxDecoration(
                 color: selected
-                    ? primaryRed
-                    : Colors.grey.shade100,
+                    ? activeAccent
+                    : theme.scaffoldBackgroundColor,
                 borderRadius:
                     BorderRadius.circular(
                   13,
@@ -2704,7 +2760,7 @@ class _CreateInvoiceScreenState
                 icon,
                 color: selected
                     ? Colors.white
-                    : Colors.grey.shade700,
+                    : theme.colorScheme.onSurface.withValues(alpha: 0.72),
                 size: 22,
               ),
             ),
@@ -2724,10 +2780,8 @@ class _CreateInvoiceScreenState
                       fontWeight:
                           FontWeight.w700,
                       color: selected
-                          ? primaryRed
-                          : const Color(
-                              0xFF222222,
-                            ),
+                          ? activeAccent
+                          : theme.colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -2736,8 +2790,8 @@ class _CreateInvoiceScreenState
                     style:
                         TextStyle(
                       fontSize: 12,
-                      color:
-                          Colors.grey.shade600,
+                      color: theme.colorScheme.onSurface
+                          .withValues(alpha: 0.65),
                     ),
                   ),
                 ],
@@ -2756,12 +2810,12 @@ class _CreateInvoiceScreenState
                 shape:
                     BoxShape.circle,
                 color: selected
-                    ? primaryRed
+                    ? activeAccent
                     : Colors.transparent,
                 border: Border.all(
                   color: selected
-                      ? primaryRed
-                      : Colors.grey.shade400,
+                      ? activeAccent
+                      : theme.dividerColor,
                   width: 2,
                 ),
               ),
@@ -2789,6 +2843,7 @@ class _CreateInvoiceScreenState
     String amount, {
     bool bold = false,
   }) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
     return Row(
       mainAxisAlignment:
           MainAxisAlignment.spaceBetween,
@@ -2802,8 +2857,7 @@ class _CreateInvoiceScreenState
                 bold
                     ? FontWeight.bold
                     : FontWeight.w500,
-            color:
-                const Color(0xFF222222),
+            color: onSurface,
           ),
         ),
         Text(
@@ -2815,8 +2869,7 @@ class _CreateInvoiceScreenState
                 bold
                     ? FontWeight.bold
                     : FontWeight.w600,
-            color:
-                darkBlack,
+            color: onSurface,
           ),
         ),
       ],
@@ -2831,6 +2884,11 @@ class _CreateInvoiceScreenState
   Widget build(
     BuildContext context,
   ) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accentBtnBg =
+        isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
+
     final gstPercent =
         double.tryParse(
               gstController.text.trim(),
@@ -2845,7 +2903,7 @@ class _CreateInvoiceScreenState
 
     return Scaffold(
       backgroundColor:
-          background,
+          theme.scaffoldBackgroundColor,
 
       // =================================================
       // APP BAR
@@ -2904,10 +2962,9 @@ class _CreateInvoiceScreenState
       // =================================================
 
       body: isLoadingEdit
-          ? const Center(
-              child:
-                  CircularProgressIndicator(
-                color: primaryRed,
+          ? Center(
+              child: CircularProgressIndicator(
+                color: theme.colorScheme.primary,
               ),
             )
           : SingleChildScrollView(
@@ -2934,15 +2991,12 @@ class _CreateInvoiceScreenState
                   // CUSTOMER
                   // =================================================
 
-                  const Text(
+                  Text(
                     'Customer',
-                    style:
-                        TextStyle(
+                    style: TextStyle(
                       fontSize: 19,
-                      fontWeight:
-                          FontWeight.bold,
-                      color:
-                          darkBlack,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onSurface,
                     ),
                   ),
 
@@ -2962,12 +3016,12 @@ class _CreateInvoiceScreenState
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      const Text(
+                      Text(
                         'Services',
                         style: TextStyle(
                           fontSize: 19,
                           fontWeight: FontWeight.bold,
-                          color: darkBlack,
+                          color: theme.colorScheme.onSurface,
                         ),
                       ),
                       Wrap(
@@ -2977,7 +3031,7 @@ class _CreateInvoiceScreenState
                           ElevatedButton.icon(
                             onPressed: isSaving ? null : _pickFromCatalog,
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0F172A),
+                              backgroundColor: accentBtnBg,
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
@@ -2994,8 +3048,8 @@ class _CreateInvoiceScreenState
                           OutlinedButton.icon(
                             onPressed: isSaving ? null : showServicePicker,
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
-                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              foregroundColor: theme.colorScheme.onSurface,
+                              side: BorderSide(color: theme.dividerColor),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
@@ -3010,9 +3064,9 @@ class _CreateInvoiceScreenState
                           OutlinedButton.icon(
                             onPressed: isSaving ? null : addServiceItem,
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
-                              side: const BorderSide(
-                                color: Color(0xFFCBD5E1),
+                              foregroundColor: theme.colorScheme.onSurface,
+                              side: BorderSide(
+                                color: theme.dividerColor,
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
@@ -3054,15 +3108,12 @@ class _CreateInvoiceScreenState
                   // GST INFORMATION
                   // =================================================
 
-                  const Text(
+                  Text(
                     'GST Information',
-                    style:
-                        TextStyle(
+                    style: TextStyle(
                       fontSize: 19,
-                      fontWeight:
-                          FontWeight.bold,
-                      color:
-                          darkBlack,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onSurface,
                     ),
                   ),
 
@@ -3105,13 +3156,14 @@ class _CreateInvoiceScreenState
                               child: ChoiceChip(
                                 label: Text('$slab% GST'),
                                 selected: isSel,
-                                selectedColor: const Color(0xFF0F172A),
+                                selectedColor: accentBtnBg,
+                                backgroundColor: theme.cardColor,
                                 labelStyle: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
                                   color: isSel
                                       ? Colors.white
-                                      : const Color(0xFF0F172A),
+                                      : theme.colorScheme.onSurface,
                                 ),
                                 showCheckmark: false,
                                 visualDensity: VisualDensity.compact,
@@ -3130,18 +3182,18 @@ class _CreateInvoiceScreenState
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: theme.cardColor,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        border: Border.all(color: theme.dividerColor),
                       ),
                       child: SwitchListTile.adaptive(
                         dense: true,
-                        title: const Text(
+                        title: Text(
                           'Rate Includes GST (Tax Inclusive)',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: theme.colorScheme.onSurface,
                           ),
                         ),
                         subtitle: const Text(
@@ -3149,7 +3201,7 @@ class _CreateInvoiceScreenState
                           style: TextStyle(fontSize: 11),
                         ),
                         value: taxInclusive,
-                        activeTrackColor: const Color(0xFF0F172A),
+                        activeTrackColor: accentBtnBg,
                         onChanged: isSaving
                             ? null
                             : (v) {
@@ -3174,38 +3226,34 @@ class _CreateInvoiceScreenState
                       ),
                       decoration:
                           BoxDecoration(
-                        color:
-                            const Color(
-                          0xFFE8F5E9,
-                        ),
+                        color: isDark
+                            ? Colors.green.withValues(alpha: 0.14)
+                            : const Color(0xFFE8F5E9),
                         borderRadius:
                             BorderRadius
                                 .circular(
                           12,
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         children: [
                           Icon(
-                            Icons
-                                .check_circle_outline,
-                            color:
-                                Colors.green,
+                            Icons.check_circle_outline,
+                            color: isDark ? Colors.green.shade300 : Colors.green,
                             size: 20,
                           ),
-                          SizedBox(
+                          const SizedBox(
                             width: 8,
                           ),
                           Expanded(
                             child: Text(
                               'GST is not applicable. GST rate has been set to 0%.',
-                              style:
-                                  TextStyle(
-                                color:
-                                    Colors.green,
+                              style: TextStyle(
+                                color: isDark
+                                    ? Colors.green.shade300
+                                    : Colors.green,
                                 fontSize: 12,
-                                fontWeight:
-                                    FontWeight.w600,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
@@ -3217,15 +3265,12 @@ class _CreateInvoiceScreenState
                   // GST TYPE
                   // =================================================
 
-                  const Text(
+                  Text(
                     'GST Type',
-                    style:
-                        TextStyle(
+                    style: TextStyle(
                       fontSize: 19,
-                      fontWeight:
-                          FontWeight.bold,
-                      color:
-                          darkBlack,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onSurface,
                     ),
                   ),
 
@@ -3239,15 +3284,12 @@ class _CreateInvoiceScreenState
                   // AMOUNT DETAILS
                   // =================================================
 
-                  const Text(
+                  Text(
                     'Amount Details',
-                    style:
-                        TextStyle(
+                    style: TextStyle(
                       fontSize: 19,
-                      fontWeight:
-                          FontWeight.bold,
-                      color:
-                          darkBlack,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onSurface,
                     ),
                   ),
 
@@ -3262,22 +3304,20 @@ class _CreateInvoiceScreenState
                     ),
                     decoration:
                         BoxDecoration(
-                      color:
-                          Colors.white,
+                      color: theme.cardColor,
                       borderRadius:
                           BorderRadius.circular(
                         18,
                       ),
                       border:
                           Border.all(
-                        color:
-                            Colors.grey.shade200,
+                        color: theme.dividerColor,
                       ),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black
                               .withValues(
-                            alpha: 0.04,
+                            alpha: isDark ? 0.16 : 0.04,
                           ),
                           blurRadius: 10,
                           offset:
@@ -3574,17 +3614,17 @@ class _CreateInvoiceScreenState
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: theme.cardColor,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: theme.dividerColor),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.event_available_rounded,
-                                size: 18, color: AppColors.obsidian),
+                            Icon(Icons.event_available_rounded,
+                                size: 18, color: theme.colorScheme.onSurface),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -3624,13 +3664,13 @@ class _CreateInvoiceScreenState
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Expanded(
+                              Expanded(
                                 child: Text(
                                   'Payment Received Now (Counter Bill)',
                                   style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 12.5,
-                                    color: AppColors.obsidian,
+                                    color: theme.colorScheme.onSurface,
                                   ),
                                 ),
                               ),
@@ -3774,12 +3814,12 @@ class _CreateInvoiceScreenState
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: theme.cardColor,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: theme.dividerColor),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                          color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.03),
                           blurRadius: 8,
                           offset: const Offset(0, 2),
                         ),
@@ -3787,15 +3827,15 @@ class _CreateInvoiceScreenState
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.verified_user_rounded,
-                            color: Color(0xFF0F172A), size: 20),
+                        Icon(Icons.verified_user_rounded,
+                            color: theme.colorScheme.onSurface, size: 20),
                         const SizedBox(width: 10),
-                        const Text(
+                        Text(
                           'Prepared by:',
                           style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
-                              color: Color(0xFF64748B)),
+                              color: theme.colorScheme.onSurface.withValues(alpha: 0.65)),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -3831,9 +3871,9 @@ class _CreateInvoiceScreenState
                                   ? null
                                   : () => saveInvoice(openDetailsAfterSave: false),
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFF0F172A),
-                                side: const BorderSide(
-                                  color: Color(0xFF0F172A),
+                                foregroundColor: theme.colorScheme.onSurface,
+                                side: BorderSide(
+                                  color: theme.dividerColor,
                                   width: 1.4,
                                 ),
                                 shape: RoundedRectangleBorder(
@@ -3861,7 +3901,7 @@ class _CreateInvoiceScreenState
                                   ? null
                                   : () => saveInvoice(openDetailsAfterSave: true),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
+                                backgroundColor: accentBtnBg,
                                 foregroundColor: Colors.white,
                                 disabledBackgroundColor: Colors.grey.shade400,
                                 shape: RoundedRectangleBorder(
@@ -3907,7 +3947,7 @@ class _CreateInvoiceScreenState
                         onPressed:
                             isSaving || isLoadingEdit ? null : saveInvoice,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
+                          backgroundColor: accentBtnBg,
                           foregroundColor: Colors.white,
                           disabledBackgroundColor: Colors.grey.shade400,
                           shape: RoundedRectangleBorder(

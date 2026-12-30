@@ -45,6 +45,7 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
   final _pmtItcCtrl = TextEditingController(text: '22000');
 
   // Tab 2: ITR 234 & TDS Lookup
+  final _itrGtiCtrl = TextEditingController(text: '900000');
   final _itrTaxCtrl = TextEditingController(text: '120000');
   final _itrTdsCtrl = TextEditingController(text: '40000');
   final _itrAdvCtrl = TextEditingController(text: '20000');
@@ -108,6 +109,7 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
     _pmtPrevCashCtrl.dispose();
     _pmtOutCtrl.dispose();
     _pmtItcCtrl.dispose();
+    _itrGtiCtrl.dispose();
     _itrTaxCtrl.dispose();
     _itrTdsCtrl.dispose();
     _itrAdvCtrl.dispose();
@@ -253,10 +255,16 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
                       final bytes =
                           await TaxCalculatorService.buildTaxComparisonPdf(
                         clientName: _clientCtrl.text.trim(),
-                        financialYear: 'FY 2026-27',
+                        financialYear: FinancialYear.current == FinancialYear.allTime
+                            ? 'FY 2026-27'
+                            : FinancialYear.current,
                         result: res,
+                        isSalaried: _isSalaried,
                       );
-                      await Printing.layoutPdf(onLayout: (_) async => bytes);
+                      if (!mounted) return;
+                      await AppLockGate.runWithoutLock(
+                        () => Printing.layoutPdf(onLayout: (_) async => bytes),
+                      );
                     },
                     icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
                     label: const Text('Export / Share Estimate PDF'),
@@ -661,7 +669,7 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
       advanceTaxPaid: _val(_itrAdvCtrl),
       monthsDelay234A: _val(_itrMaCtrl).round(),
       monthsDelay234B: _val(_itrMbCtrl).round(),
-      grossTotalIncome: _val(_grossCtrl),
+      grossTotalIncome: _val(_itrGtiCtrl),
     );
 
     final sections = TaxCalculatorService.tdsSections.where((s) {
@@ -687,6 +695,16 @@ class _TaxCalculatorsScreenState extends State<TaxCalculatorsScreen>
                 const SizedBox(height: 10),
                 Row(
                   children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _itrGtiCtrl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                            labelText: 'Gross Total Income (₹)'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: TextField(
                         controller: _itrTaxCtrl,

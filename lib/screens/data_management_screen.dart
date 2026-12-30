@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class DataManagementScreen extends StatefulWidget {
   const DataManagementScreen({super.key});
@@ -99,12 +100,14 @@ class _DataManagementScreenState
 
   @override
   Widget build(BuildContext context) {
-    const primaryRed = Color(0xFF0F172A);
-    const darkBlack = Color(0xFF0F172A);
-    const background = Color(0xFFF8FAFC);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text(
           'Data Management',
@@ -113,7 +116,7 @@ class _DataManagementScreenState
             fontWeight: FontWeight.bold,
           ),
         ),
-        backgroundColor: darkBlack,
+        backgroundColor: const Color(0xFF0F172A),
         iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           IconButton(
@@ -124,56 +127,58 @@ class _DataManagementScreenState
         ],
       ),
       body: _isLoading
-          ? const Center(
+          ? Center(
               child: CircularProgressIndicator(
-                color: primaryRed,
+                color: accent,
               ),
             )
           : _errorMessage != null
-              ? _buildError(primaryRed)
+              ? _buildError(accent)
               : RefreshIndicator(
-                  color: primaryRed,
+                  color: accent,
                   onRefresh: _loadData,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
-                      const Text(
+                      Text(
                         'Database Summary',
                         style: TextStyle(
                           fontSize: 21,
                           fontWeight: FontWeight.bold,
-                          color: darkBlack,
+                          color: onSurface,
                         ),
                       ),
                       const SizedBox(height: 6),
-                      const Text(
+                      Text(
                         'Your customers, invoices and payment records.',
                         style: TextStyle(
-                          color: Colors.black54,
+                          color: muted,
                         ),
                       ),
                       const SizedBox(height: 20),
 
-                      _buildSectionTitle('Record Counts'),
+                      _buildSectionTitle(context, 'Record Counts'),
                       const SizedBox(height: 10),
 
                       Row(
                         children: [
                           Expanded(
                             child: _buildCountCard(
+                              context: context,
                               title: 'Customers',
                               count: _customerCount,
                               icon: Icons.people_alt_outlined,
-                              color: const Color(0xFF0F172A),
+                              color: accent,
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: _buildCountCard(
+                              context: context,
                               title: 'Invoices',
                               count: _invoiceCount,
                               icon: Icons.receipt_long_outlined,
-                              color: const Color(0xFF0F172A),
+                              color: accent,
                             ),
                           ),
                         ],
@@ -181,50 +186,54 @@ class _DataManagementScreenState
                       const SizedBox(height: 12),
 
                       _buildCountCard(
+                        context: context,
                         title: 'Payment Records',
                         count: _paymentCount,
                         icon: Icons.payments_outlined,
-                        color: const Color(0xFF0F172A),
+                        color: accent,
                       ),
 
                       const SizedBox(height: 24),
-                      _buildSectionTitle('Billing Summary'),
+                      _buildSectionTitle(context, 'Billing Summary'),
                       const SizedBox(height: 10),
 
                       _buildAmountCard(
+                        context: context,
                         title: 'Total Billing',
                         amount: _formatAmount(_totalBilling),
                         icon: Icons.account_balance_wallet_outlined,
-                        color: const Color(0xFF0F172A),
+                        color: accent,
                       ),
                       _buildAmountCard(
+                        context: context,
                         title: 'Total Paid',
                         amount: _formatAmount(_totalPaid),
                         icon: Icons.check_circle_outline,
-                        color: const Color(0xFF0F172A),
+                        color: AppColors.emerald,
                       ),
                       _buildAmountCard(
+                        context: context,
                         title: 'Outstanding Amount',
                         amount: _formatAmount(_outstanding),
                         icon: Icons.pending_actions_outlined,
-                        color: const Color(0xFF334155),
+                        color: AppColors.amber,
                       ),
 
                       const SizedBox(height: 20),
                       Card(
                         elevation: 0,
-                        color: Colors.white,
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
+                        color: theme.cardColor,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
                           child: Row(
                             crossAxisAlignment:
                                 CrossAxisAlignment.start,
                             children: [
                               Icon(
                                 Icons.info_outline,
-                                color: primaryRed,
+                                color: accent,
                               ),
-                              SizedBox(width: 12),
+                              const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
                                   'This screen displays a summary of '
@@ -233,7 +242,7 @@ class _DataManagementScreenState
                                   'records.',
                                   style: TextStyle(
                                     height: 1.5,
-                                    color: darkBlack,
+                                    color: onSurface,
                                   ),
                                 ),
                               ),
@@ -284,26 +293,29 @@ class _DataManagementScreenState
     );
   }
 
-  Widget _buildSectionTitle(String title) {
+  Widget _buildSectionTitle(BuildContext context, String title) {
     return Text(
       title,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 17,
         fontWeight: FontWeight.bold,
-        color: Color(0xFF0F172A),
+        color: Theme.of(context).colorScheme.onSurface,
       ),
     );
   }
 
   Widget _buildCountCard({
+    required BuildContext context,
     required String title,
     required int count,
     required IconData icon,
     required Color color,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: theme.cardColor,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -313,17 +325,17 @@ class _DataManagementScreenState
             const SizedBox(height: 12),
             Text(
               '$count',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 25,
                 fontWeight: FontWeight.bold,
-                color: Color(0xFF0F172A),
+                color: onSurface,
               ),
             ),
             const SizedBox(height: 4),
             Text(
               title,
-              style: const TextStyle(
-                color: Colors.black54,
+              style: TextStyle(
+                color: onSurface.withValues(alpha: 0.65),
                 fontSize: 13,
               ),
             ),
@@ -334,27 +346,34 @@ class _DataManagementScreenState
   }
 
   Widget _buildAmountCard({
+    required BuildContext context,
     required String title,
     required String amount,
     required IconData icon,
     required Color color,
   }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: theme.cardColor,
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
         leading: CircleAvatar(
-          backgroundColor: color.withValues(alpha: 0.12),
+          backgroundColor: color.withValues(alpha: 0.14),
           child: Icon(icon, color: color),
         ),
         title: Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.w500,
+            color: onSurface,
           ),
         ),
-        subtitle: const Text('Based on saved records'),
+        subtitle: Text(
+          'Based on saved records',
+          style: TextStyle(color: onSurface.withValues(alpha: 0.62)),
+        ),
         trailing: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 140),
           child: FittedBox(
@@ -363,10 +382,10 @@ class _DataManagementScreenState
             child: Text(
               amount,
               maxLines: 1,
-              style: const TextStyle(
+              style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 15,
-                color: Color(0xFF0F172A),
+                color: onSurface,
               ),
             ),
           ),

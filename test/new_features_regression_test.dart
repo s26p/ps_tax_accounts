@@ -461,6 +461,7 @@ Txn Date,Narration,Ref No,Withdrawal,Deposit,Balance
         AppUpdateService.isReleaseNewer(
           tagName: 'v1.0.0-latest',
           publishedAt: '2026-12-27T01:00:00Z',
+          localVersion: '1.0.0',
           buildCutoffUtc: DateTime.utc(2026, 12, 26),
         ),
         isTrue,
@@ -469,6 +470,16 @@ Txn Date,Narration,Ref No,Withdrawal,Deposit,Balance
         AppUpdateService.isReleaseNewer(
           tagName: 'v1.0.0-latest',
           publishedAt: '2026-12-09T07:50:22Z',
+          localVersion: '1.0.0',
+          buildCutoffUtc: DateTime.utc(2026, 12, 26),
+        ),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.isReleaseNewer(
+          tagName: 'v1.1.0',
+          publishedAt: '2026-12-30T10:00:00Z',
+          localVersion: '1.2.1',
           buildCutoffUtc: DateTime.utc(2026, 12, 26),
         ),
         isFalse,
@@ -477,21 +488,21 @@ Txn Date,Narration,Ref No,Withdrawal,Deposit,Balance
       final client = MockClient((req) async {
         return http.Response(
           jsonEncode({
-            'tag_name': 'v1.1.0',
-            'name': 'v1.1.0 Feature Release',
+            'tag_name': 'v1.2.2',
+            'name': 'v1.2.2 Feature Release',
             'published_at': '2026-12-30T10:00:00Z',
-            'html_url': 'https://github.com/s26p/ps_tax_accounts/releases/tag/v1.1.0',
+            'html_url': 'https://github.com/s26p/ps_tax_accounts/releases/tag/v1.2.2',
             'body': 'Added Client Vault and Tally XML',
             'assets': [
               {
                 'name': 'PS_Tax_Consultancy_Windows_Release.zip',
                 'browser_download_url':
-                    'https://github.com/s26p/ps_tax_accounts/releases/download/v1.1.0/PS_Tax_Consultancy_Windows_Release.zip',
+                    'https://github.com/s26p/ps_tax_accounts/releases/download/v1.2.2/PS_Tax_Consultancy_Windows_Release.zip',
               },
               {
                 'name': 'app-release.apk',
                 'browser_download_url':
-                    'https://github.com/s26p/ps_tax_accounts/releases/download/v1.1.0/app-release.apk',
+                    'https://github.com/s26p/ps_tax_accounts/releases/download/v1.2.2/app-release.apk',
               },
             ],
           }),
@@ -501,8 +512,8 @@ Txn Date,Narration,Ref No,Withdrawal,Deposit,Balance
 
       final upd = await AppUpdateService.checkForUpdate(client: client);
       expect(upd, isNotNull);
-      expect(upd!.versionTag, 'v1.1.0');
-      expect(upd.downloadUrl, contains('v1.1.0'));
+      expect(upd!.versionTag, 'v1.2.2');
+      expect(upd.downloadUrl, contains('v1.2.2'));
 
       await AppUpdateService.dismissUpdate(upd);
       final suppressed = await AppUpdateService.checkForUpdate(client: client);

@@ -230,7 +230,9 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
-                    initialValue: portal,
+                    initialValue: _portalDefaults.containsKey(portal)
+                        ? portal
+                        : 'OTHER',
                     decoration: const InputDecoration(labelText: 'Govt Portal'),
                     items: _portalDefaults.keys
                         .map((k) => DropdownMenuItem(value: k, child: Text(k)))
@@ -312,11 +314,13 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
         await _loadData();
       }
     } finally {
-      idCtrl.dispose();
-      passCtrl.dispose();
-      urlCtrl.dispose();
-      hintCtrl.dispose();
-      notesCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        idCtrl.dispose();
+        passCtrl.dispose();
+        urlCtrl.dispose();
+        hintCtrl.dispose();
+        notesCtrl.dispose();
+      });
     }
   }
 
@@ -330,8 +334,17 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
     int custId = (existing?['customer_id'] as num?)?.toInt() ??
         widget.initialCustomerId ??
         (_customers.first['id'] as num).toInt();
-    String authority = (existing?['authority'] ?? 'INCOME_TAX').toString();
-    String status = (existing?['status'] ?? 'RECEIVED').toString();
+    String authority =
+        (existing?['authority'] ?? 'INCOME_TAX').toString().toUpperCase();
+    if (!const {'INCOME_TAX', 'GST', 'TDS', 'ROC'}.contains(authority)) {
+      authority = 'INCOME_TAX';
+    }
+    String status =
+        (existing?['status'] ?? 'RECEIVED').toString().toUpperCase();
+    if (!const {'RECEIVED', 'DRAFTING', 'REPLIED', 'CLOSED'}
+        .contains(status)) {
+      status = 'RECEIVED';
+    }
     final secCtrl = TextEditingController(
       text: (existing?['section_code'] ?? '').toString(),
     );
@@ -506,19 +519,23 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
         await _loadData();
       }
     } finally {
-      secCtrl.dispose();
-      dinCtrl.dispose();
-      demandCtrl.dispose();
-      noticeDateCtrl.dispose();
-      dueDateCtrl.dispose();
-      notesCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        secCtrl.dispose();
+        dinCtrl.dispose();
+        demandCtrl.dispose();
+        noticeDateCtrl.dispose();
+        dueDateCtrl.dispose();
+        notesCtrl.dispose();
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -541,7 +558,8 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
       floatingActionButton: AnimatedBuilder(
         animation: _tabController,
         builder: (_, _) => FloatingActionButton.extended(
-          backgroundColor: AppColors.obsidian,
+          backgroundColor:
+              isDark ? AppColors.sapphireBright : AppColors.obsidian,
           foregroundColor: Colors.white,
           onPressed: () => _tabController.index == 0
               ? _openCredentialDialog()
@@ -589,11 +607,16 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
         ),
         Expanded(
           child: visible.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
                     'No portal logins stored yet. Save Income Tax, GST, TRACES or DSC PIN securely.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withValues(alpha: 0.68),
+                    ),
                   ),
                 )
               : ListView.builder(
@@ -631,10 +654,41 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
                                   IconButton(
                                     tooltip: 'Open Portal Website',
                                     icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                                    onPressed: () {
-                                      final u = Uri.tryParse(url);
-                                      if (u != null) {
-                                        launchUrl(u, mode: LaunchMode.externalApplication);
+                                    onPressed: () async {
+                                      final normalized = url.contains('://')
+                                          ? url
+                                          : 'https://$url';
+                                      final u = Uri.tryParse(normalized);
+                                      if (u == null) return;
+                                      try {
+                                        final ok =
+                                            await AppLockGate.runWithoutLock(
+                                          () => launchUrl(
+                                            u,
+                                            mode:
+                                                LaunchMode.externalApplication,
+                                          ),
+                                        );
+                                        if (!ok && mounted) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Could not open $normalized',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      } catch (e) {
+                                        if (!mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Failed to open link: $e',
+                                            ),
+                                          ),
+                                        );
                                       }
                                     },
                                   ),
@@ -651,9 +705,12 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
                             const SizedBox(height: 4),
                             Text(
                               'Secret: ${revealed ? plainPass : '••••••••••••'}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
-                                color: AppColors.textSecondary,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.68),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -679,10 +736,21 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
                                   onPressed: () => _toggleReveal(id),
                                 ),
                                 ActionChip(
-                                  backgroundColor: AppColors.sapphireSoft,
-                                  label: const Text(
+                                  backgroundColor:
+                                      (Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? AppColors.sapphireBright
+                                              : AppColors.sapphire)
+                                          .withValues(alpha: 0.14),
+                                  label: Text(
                                     'Copy Password',
-                                    style: TextStyle(fontSize: 11, color: AppColors.sapphire),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Theme.of(context).brightness ==
+                                              Brightness.dark
+                                          ? AppColors.sapphireBright
+                                          : AppColors.sapphire,
+                                    ),
                                   ),
                                   onPressed: () => _copyPassword(cred),
                                 ),
@@ -726,10 +794,15 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
         ),
         Expanded(
           child: _notices.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
                     'No Income Tax or GST scrutiny notices logged.',
-                    style: TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withValues(alpha: 0.68),
+                    ),
                   ),
                 )
               : ListView.builder(
@@ -787,8 +860,10 @@ class _PortalLockerNoticesScreenState extends State<PortalLockerNoticesScreen>
                         trailing: ActionChip(
                           label: Text(status, style: const TextStyle(fontSize: 10.5)),
                           onPressed: () async {
+                            final id = (n['id'] as num?)?.toInt();
+                            if (id == null) return;
                             await DatabaseHelper.instance.saveTaxNotice({
-                              ...n,
+                              'id': id,
                               'status': nextStage,
                             });
                             FirestoreSyncService.instance.triggerBackgroundSync();

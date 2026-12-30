@@ -158,6 +158,40 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
   String _rs(double val) => '₹${val.toStringAsFixed(2)}';
 
   Future<void> _deleteContra(int id) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!canDel) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delete permission is restricted for this Staff role.'),
+            backgroundColor: AppColors.crimson,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Delete Contra Transfer?'),
+        content: const Text(
+          'Are you sure you want to permanently remove this Cash/Bank contra transfer?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.crimson),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     await DatabaseHelper.instance.deleteContraTransfer(id);
     FirestoreSyncService.instance.triggerBackgroundSync();
     if (!mounted) return;
@@ -222,10 +256,10 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                   existing == null
                       ? 'Contra Transfer (Cash ↔ Bank)'
                       : 'Edit Contra Transfer',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
+                    color: Theme.of(ctx).colorScheme.onSurface,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -373,6 +407,12 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
       ),
     );
 
+    Future.delayed(const Duration(milliseconds: 350), () {
+      amountCtrl.dispose();
+      refCtrl.dispose();
+      notesCtrl.dispose();
+    });
+
     if (saved == true && mounted) {
       await _loadData();
     }
@@ -462,10 +502,10 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                           existing == null
                               ? 'Record Business Expense'
                               : 'Edit Expense',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.obsidian,
+                            color: Theme.of(ctx).colorScheme.onSurface,
                           ),
                         ),
                         IconButton(
@@ -660,6 +700,7 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                           await dest.writeAsBytes(bytes, flush: true);
                           targetPath = dest.path;
                         }
+                        if (!ctx.mounted) return;
                         setModalState(() {
                           receiptName = pf.name;
                           receiptPath = targetPath;
@@ -896,7 +937,11 @@ class _ExpensesCashbookScreenState extends State<ExpensesCashbookScreen> {
                     child: Row(
                       children: [
                         if (fy == _selectedFy)
-                          const Icon(Icons.check_rounded, size: 16, color: AppColors.obsidian)
+                          Icon(
+                            Icons.check_rounded,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary,
+                          )
                         else
                           const SizedBox(width: 16),
                         const SizedBox(width: 8),

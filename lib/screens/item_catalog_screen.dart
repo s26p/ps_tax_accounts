@@ -116,7 +116,7 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     final adjusted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -136,18 +136,21 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                 children: [
                   Text(
                     'Adjust Stock • ${item['name']}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.obsidian,
+                      color: Theme.of(ctx).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     'Current Stock: ${currentStock == currentStock.roundToDouble() ? currentStock.toInt() : currentStock.toStringAsFixed(2)} $unit',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
-                      color: AppColors.textSecondary,
+                      color: Theme.of(ctx)
+                          .colorScheme
+                          .onSurface
+                          .withValues(alpha: 0.65),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -159,8 +162,11 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                           label: const Center(child: Text('+ Add Stock (In)')),
                           selected: isAdd,
                           selectedColor: AppColors.emerald,
+                          backgroundColor: Theme.of(ctx).scaffoldBackgroundColor,
                           labelStyle: TextStyle(
-                            color: isAdd ? Colors.white : AppColors.obsidian,
+                            color: isAdd
+                                ? Colors.white
+                                : Theme.of(ctx).colorScheme.onSurface,
                             fontWeight: FontWeight.w700,
                           ),
                           showCheckmark: false,
@@ -173,8 +179,11 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                           label: const Center(child: Text('- Reduce (Out)')),
                           selected: !isAdd,
                           selectedColor: AppColors.crimson,
+                          backgroundColor: Theme.of(ctx).scaffoldBackgroundColor,
                           labelStyle: TextStyle(
-                            color: !isAdd ? Colors.white : AppColors.obsidian,
+                            color: !isAdd
+                                ? Colors.white
+                                : Theme.of(ctx).colorScheme.onSurface,
                             fontWeight: FontWeight.w700,
                           ),
                           showCheckmark: false,
@@ -308,13 +317,15 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            final sheetTheme = Theme.of(ctx);
+            final onSurface = sheetTheme.colorScheme.onSurface;
             return Padding(
               padding: EdgeInsets.only(
                 left: 18,
@@ -334,10 +345,10 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                           existing == null
                               ? 'Add Service / Item'
                               : 'Edit Service / Item',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.obsidian,
+                            color: onSurface,
                           ),
                         ),
                         IconButton(
@@ -374,10 +385,11 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                             label: const Center(child: Text('Service (SAC)')),
                             selected: itemType == 'SERVICE',
                             selectedColor: AppColors.obsidian,
+                            backgroundColor: sheetTheme.scaffoldBackgroundColor,
                             labelStyle: TextStyle(
                               color: itemType == 'SERVICE'
                                   ? Colors.white
-                                  : AppColors.obsidian,
+                                  : onSurface,
                               fontWeight: FontWeight.w700,
                             ),
                             showCheckmark: false,
@@ -391,10 +403,11 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                             label: const Center(child: Text('Product / Good (HSN)')),
                             selected: itemType == 'PRODUCT',
                             selectedColor: AppColors.obsidian,
+                            backgroundColor: sheetTheme.scaffoldBackgroundColor,
                             labelStyle: TextStyle(
                               color: itemType == 'PRODUCT'
                                   ? Colors.white
-                                  : AppColors.obsidian,
+                                  : onSurface,
                               fontWeight: FontWeight.w700,
                             ),
                             showCheckmark: false,
@@ -664,6 +677,24 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
                                     }
                                     await DatabaseHelper.instance
                                         .updateCatalogItem(id, payload);
+                                    final oldName =
+                                        (existing['name'] ?? '').toString().trim();
+                                    final oldType =
+                                        (existing['item_type'] ?? 'SERVICE')
+                                            .toString()
+                                            .toUpperCase();
+                                    if (oldType == 'SERVICE' &&
+                                        oldName.isNotEmpty) {
+                                      await DatabaseHelper.instance
+                                          .syncRenamedServiceToPrefs(
+                                        oldName: oldName,
+                                        newName: itemType == 'SERVICE'
+                                            ? cleanName
+                                            : null,
+                                        sacCode: payload['hsn_sac']?.toString() ??
+                                            '998233',
+                                      );
+                                    }
                                   }
                                   FirestoreSyncService.instance
                                       .triggerBackgroundSync();
@@ -704,6 +735,19 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
   }
 
   Future<void> _deleteItem(Map<String, dynamic> item) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!canDel) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delete permission is restricted for this Staff role.'),
+            backgroundColor: AppColors.crimson,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     final id = (item['id'] as num?)?.toInt() ?? 0;
     if (id <= 0) return;
     final confirmed = await showDialog<bool>(
@@ -726,6 +770,14 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
+      final itemType = (item['item_type'] ?? 'SERVICE').toString().toUpperCase();
+      final itemName = (item['name'] ?? '').toString().trim();
+      if (itemType == 'SERVICE' && itemName.isNotEmpty) {
+        await DatabaseHelper.instance.syncRenamedServiceToPrefs(
+          oldName: itemName,
+          newName: null,
+        );
+      }
       await DatabaseHelper.instance.deleteCatalogItem(id);
       FirestoreSyncService.instance.triggerBackgroundSync();
       await _loadItems();
@@ -742,7 +794,7 @@ class _ItemCatalogScreenState extends State<ItemCatalogScreen> {
     final list = _filteredItems;
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,

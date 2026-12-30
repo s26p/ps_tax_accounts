@@ -3,6 +3,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../theme/app_theme.dart';
+
 class AccountSettingsScreen extends StatefulWidget {
   const AccountSettingsScreen({super.key});
 
@@ -15,7 +17,6 @@ class _AccountSettingsScreenState
     extends State<AccountSettingsScreen> {
   static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   final TextEditingController currentPasswordController =
       TextEditingController();
@@ -181,10 +182,14 @@ class _AccountSettingsScreenState
   }
 
   InputDecoration _inputDecoration({
+    required BuildContext context,
     required String hint,
     required IconData icon,
     Widget? suffixIcon,
   }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = isDark ? AppColors.sapphireBright : primaryRed;
     return InputDecoration(
       hintText: hint,
       prefixIcon: Icon(icon),
@@ -195,13 +200,13 @@ class _AccountSettingsScreenState
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(
-          color: Colors.grey.shade300,
+          color: theme.dividerColor,
         ),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(
-          color: primaryRed,
+        borderSide: BorderSide(
+          color: accent,
           width: 1.5,
         ),
       ),
@@ -210,15 +215,22 @@ class _AccountSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryRed;
+    final btnBg = isDark ? AppColors.sapphire : primaryRed;
+
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text(
           'Cloud Account Credentials',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: darkBlack,
+        backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+        foregroundColor: isDark ? Colors.white : darkBlack,
         elevation: 0,
       ),
       body: isLoading
@@ -236,9 +248,9 @@ class _AccountSettingsScreenState
                           width: double.infinity,
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: theme.cardColor,
                             borderRadius: BorderRadius.circular(22),
-                            border: Border.all(color: Colors.grey.shade300),
+                            border: Border.all(color: theme.dividerColor),
                           ),
                           child: Column(
                             children: [
@@ -246,7 +258,7 @@ class _AccountSettingsScreenState
                                 width: 68,
                                 height: 68,
                                 decoration: BoxDecoration(
-                                  color: primaryRed.withValues(alpha: 0.10),
+                                  color: accent.withValues(alpha: 0.12),
                                   shape: BoxShape.circle,
                                 ),
                                 child: Icon(
@@ -254,7 +266,7 @@ class _AccountSettingsScreenState
                                       ? Icons.verified_user_rounded
                                       : Icons.cloud_off_rounded,
                                   size: 34,
-                                  color: primaryRed,
+                                  color: accent,
                                 ),
                               ),
                               const SizedBox(height: 12),
@@ -263,10 +275,10 @@ class _AccountSettingsScreenState
                                     ? _cloudEmail!
                                     : 'Not Signed In to Cloud',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
-                                  color: darkBlack,
+                                  color: onSurface,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -275,9 +287,9 @@ class _AccountSettingsScreenState
                                     ? 'Active Multi-Device Cloud Account${_cloudUid != null ? ' • UID: ${_cloudUid!.substring(0, _cloudUid!.length > 8 ? 8 : _cloudUid!.length)}...' : ''}'
                                     : 'Sign in with your Email & Password on Login screen to sync across devices.',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
-                                  color: Colors.black54,
+                                  color: muted,
                                 ),
                               ),
                             ],
@@ -288,21 +300,21 @@ class _AccountSettingsScreenState
                           width: double.infinity,
                           padding: const EdgeInsets.all(18),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
+                            color: theme.cardColor,
                             borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                            border: Border.all(color: theme.dividerColor),
                           ),
-                          child: const Row(
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(Icons.devices_rounded, color: primaryRed),
-                              SizedBox(width: 12),
+                              Icon(Icons.devices_rounded, color: accent),
+                              const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
                                   'Use the same Email ID and Password when signing in on Windows or another Android phone. Customers, invoices, TDS payments, expenses, catalog items, compliance filings, retainers, firms, profile, bank details, settings, and branding assets sync automatically via Cloud.',
                                   style: TextStyle(
                                     fontSize: 12.5,
-                                    color: Colors.black87,
+                                    color: onSurface.withValues(alpha: 0.85),
                                     height: 1.45,
                                   ),
                                 ),
@@ -316,19 +328,19 @@ class _AccountSettingsScreenState
                             width: double.infinity,
                             padding: const EdgeInsets.all(20),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: theme.cardColor,
                               borderRadius: BorderRadius.circular(22),
-                              border: Border.all(color: Colors.grey.shade300),
+                              border: Border.all(color: theme.dividerColor),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
+                                Text(
                                   'Current Password',
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.bold,
-                                    color: darkBlack,
+                                    color: onSurface,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -337,6 +349,7 @@ class _AccountSettingsScreenState
                                   obscureText: obscureCurrentPassword,
                                   textInputAction: TextInputAction.next,
                                   decoration: _inputDecoration(
+                                    context: context,
                                     hint: 'Enter current Cloud password',
                                     icon: Icons.lock_outline_rounded,
                                     suffixIcon: allowPasswordVisibilityToggle
@@ -357,12 +370,12 @@ class _AccountSettingsScreenState
                                   ),
                                 ),
                                 const SizedBox(height: 18),
-                                const Text(
+                                Text(
                                   'New Password (min 6 chars)',
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.bold,
-                                    color: darkBlack,
+                                    color: onSurface,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -371,6 +384,7 @@ class _AccountSettingsScreenState
                                   obscureText: obscureNewPassword,
                                   textInputAction: TextInputAction.next,
                                   decoration: _inputDecoration(
+                                    context: context,
                                     hint: 'Enter new password',
                                     icon: Icons.vpn_key_outlined,
                                     suffixIcon: allowPasswordVisibilityToggle
@@ -391,12 +405,12 @@ class _AccountSettingsScreenState
                                   ),
                                 ),
                                 const SizedBox(height: 18),
-                                const Text(
+                                Text(
                                   'Confirm New Password',
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.bold,
-                                    color: darkBlack,
+                                    color: onSurface,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -405,6 +419,7 @@ class _AccountSettingsScreenState
                                   obscureText: obscureConfirmPassword,
                                   textInputAction: TextInputAction.done,
                                   decoration: _inputDecoration(
+                                    context: context,
                                     hint: 'Re-enter new password',
                                     icon: Icons.lock_reset_rounded,
                                     suffixIcon: allowPasswordVisibilityToggle
@@ -449,7 +464,7 @@ class _AccountSettingsScreenState
                                       ),
                                     ),
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: primaryRed,
+                                      backgroundColor: btnBg,
                                       foregroundColor: Colors.white,
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(14),
@@ -470,8 +485,8 @@ class _AccountSettingsScreenState
                                       style: TextStyle(fontWeight: FontWeight.bold),
                                     ),
                                     style: OutlinedButton.styleFrom(
-                                      foregroundColor: primaryRed,
-                                      side: const BorderSide(color: primaryRed),
+                                      foregroundColor: accent,
+                                      side: BorderSide(color: accent),
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(14),
                                       ),

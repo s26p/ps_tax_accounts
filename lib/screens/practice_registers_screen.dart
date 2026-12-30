@@ -134,11 +134,65 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
     return bn.isNotEmpty ? bn : (c['name'] ?? 'Client').toString();
   }
 
+  Future<void> _confirmAndDelete(String label, Future<void> Function() action) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!canDel) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delete permission is restricted for this Staff role.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Delete $label?'),
+        content: Text('Are you sure you want to delete this $label entry?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await action();
+    FirestoreSyncService.instance.triggerBackgroundSync();
+    await _loadData();
+  }
+
   Future<void> _openLicenseDialog([Map<String, dynamic>? existing]) async {
-    if (_customers.isEmpty) return;
+    if (_customers.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please add a client first before creating a register entry.'),
+            backgroundColor: AppColors.amber,
+          ),
+        );
+      }
+      return;
+    }
     int custId = (existing?['customer_id'] as num?)?.toInt() ??
         _custFilterId ??
         (_customers.first['id'] as num).toInt();
+    if (!_customers.any((c) => (c['id'] as num?)?.toInt() == custId)) {
+      custId = (_customers.first['id'] as num).toInt();
+    }
     String licType = (existing?['license_type'] ?? 'FSSAI').toString();
     if (!_licenseTypes.contains(licType)) licType = 'OTHER';
     final numCtrl = TextEditingController(
@@ -162,121 +216,145 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
               .toStringAsFixed(0)
           : '2000',
     );
+    const allowedLicStatuses = ['ACTIVE', 'RENEWAL_DUE', 'EXPIRED', 'RENEWED'];
     String status = (existing?['status'] ?? 'ACTIVE').toString();
+    if (!allowedLicStatuses.contains(status)) status = 'ACTIVE';
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing == null ? 'Add License / Registration' : 'Update License'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<int>(
-                  initialValue: custId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Client *'),
-                  items: _customers
-                      .map((c) => DropdownMenuItem(
-                            value: (c['id'] as num).toInt(),
-                            child: Text(_custDisplayName(c),
-                                overflow: TextOverflow.ellipsis),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => custId = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: licType,
-                  decoration: const InputDecoration(labelText: 'License Type'),
-                  items: _licenseTypes
-                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => licType = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: numCtrl,
-                  decoration: const InputDecoration(labelText: 'License / Reg Number'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: authCtrl,
-                  decoration: const InputDecoration(labelText: 'Issuing Authority (e.g. Corp / State)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: expCtrl,
-                  decoration: const InputDecoration(labelText: 'Expiry Date (YYYY-MM-DD) *'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: feeCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Renewal Fee (₹)'),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: Text(existing == null ? 'Add License / Registration' : 'Update License'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: custId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Client *'),
+                    items: _customers
+                        .map((c) => DropdownMenuItem(
+                              value: (c['id'] as num).toInt(),
+                              child: Text(_custDisplayName(c),
+                                  overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => custId = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: licType,
+                    decoration: const InputDecoration(labelText: 'License Type'),
+                    items: _licenseTypes
+                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => licType = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: numCtrl,
+                    decoration: const InputDecoration(labelText: 'License / Reg Number'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: authCtrl,
+                    decoration: const InputDecoration(labelText: 'Issuing Authority (e.g. Corp / State)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: expCtrl,
+                    decoration: const InputDecoration(labelText: 'Expiry Date (YYYY-MM-DD) *'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: feeCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Renewal Fee (₹)'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: status,
-                        decoration: const InputDecoration(labelText: 'Status'),
-                        items: const ['ACTIVE', 'RENEWAL_DUE', 'EXPIRED', 'RENEWED']
-                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) setDlg(() => status = v);
-                        },
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: status,
+                          decoration: const InputDecoration(labelText: 'Status'),
+                          items: allowedLicStatuses
+                              .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setDlg(() => status = v);
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () {
+                  if (expCtrl.text.trim().isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Save'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                if (expCtrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Save'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
 
-    if (ok == true) {
-      await DatabaseHelper.instance.saveClientLicense({
-        if (existing?['id'] != null) 'id': existing!['id'],
-        'customer_id': custId,
-        'license_type': licType,
-        'license_number': numCtrl.text.trim(),
-        'issuing_authority': authCtrl.text.trim(),
-        'expiry_date': expCtrl.text.trim(),
-        'renewal_fee': double.tryParse(feeCtrl.text.trim()) ?? 0.0,
-        'status': status,
+      if (ok == true) {
+        await DatabaseHelper.instance.saveClientLicense({
+          if (existing?['id'] != null) 'id': existing!['id'],
+          'customer_id': custId,
+          'license_type': licType,
+          'license_number': numCtrl.text.trim(),
+          'issuing_authority': authCtrl.text.trim(),
+          'expiry_date': expCtrl.text.trim(),
+          'renewal_fee': double.tryParse(feeCtrl.text.trim()) ?? 0.0,
+          'status': status,
+        });
+        FirestoreSyncService.instance.triggerBackgroundSync();
+        await _loadData();
+      }
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        numCtrl.dispose();
+        authCtrl.dispose();
+        expCtrl.dispose();
+        feeCtrl.dispose();
       });
-      FirestoreSyncService.instance.triggerBackgroundSync();
-      await _loadData();
     }
   }
 
   Future<void> _openGovtFeeDialog([Map<String, dynamic>? existing]) async {
-    if (_customers.isEmpty) return;
+    if (_customers.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please add a client first before recording a Govt Fee.'),
+            backgroundColor: AppColors.amber,
+          ),
+        );
+      }
+      return;
+    }
     int custId = (existing?['customer_id'] as num?)?.toInt() ??
         _custFilterId ??
         (_customers.first['id'] as num).toInt();
+    if (!_customers.any((c) => (c['id'] as num?)?.toInt() == custId)) {
+      custId = (_customers.first['id'] as num).toInt();
+    }
     String feeType = (existing?['fee_type'] ?? 'GST_CHALLAN').toString();
     if (!_feeTypes.contains(feeType)) feeType = 'OTHER_GOVT_FEE';
     final descCtrl = TextEditingController(
@@ -302,114 +380,137 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
           .toString(),
     );
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing == null ? 'Govt Fee Entry (Rule 33)' : 'Edit Govt Fee'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<int>(
-                  initialValue: custId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Client *'),
-                  items: _customers
-                      .map((c) => DropdownMenuItem(
-                            value: (c['id'] as num).toInt(),
-                            child: Text(_custDisplayName(c),
-                                overflow: TextOverflow.ellipsis),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => custId = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: feeType,
-                  decoration: const InputDecoration(labelText: 'Govt Fee Category'),
-                  items: _feeTypes
-                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => feeType = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: descCtrl,
-                  decoration: const InputDecoration(labelText: 'Description *'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: refCtrl,
-                  decoration: const InputDecoration(labelText: 'CPIN / Challan / SRN Ref'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: paidCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Paid by Office (₹)'),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: Text(existing == null ? 'Govt Fee Entry (Rule 33)' : 'Edit Govt Fee'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: custId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Client *'),
+                    items: _customers
+                        .map((c) => DropdownMenuItem(
+                              value: (c['id'] as num).toInt(),
+                              child: Text(_custDisplayName(c),
+                                  overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => custId = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: feeType,
+                    decoration: const InputDecoration(labelText: 'Govt Fee Category'),
+                    items: _feeTypes
+                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => feeType = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: descCtrl,
+                    decoration: const InputDecoration(labelText: 'Description *'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: refCtrl,
+                    decoration: const InputDecoration(labelText: 'CPIN / Challan / SRN Ref'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: paidCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Paid by Office (₹)'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: recCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Recovered (₹)'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: recCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Recovered (₹)'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: dateCtrl,
-                  decoration: const InputDecoration(labelText: 'Date (YYYY-MM-DD)'),
-                ),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: dateCtrl,
+                    decoration: const InputDecoration(labelText: 'Date (YYYY-MM-DD)'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () {
+                  if (descCtrl.text.trim().isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Save'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                if (descCtrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Save'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
 
-    if (ok == true) {
-      await DatabaseHelper.instance.saveGovtFeeEntry({
-        if (existing?['id'] != null) 'id': existing!['id'],
-        'customer_id': custId,
-        'fee_type': feeType,
-        'description': descCtrl.text.trim(),
-        'challan_ref': refCtrl.text.trim(),
-        'paid_by_office': double.tryParse(paidCtrl.text.trim()) ?? 0.0,
-        'recovered_from_client': double.tryParse(recCtrl.text.trim()) ?? 0.0,
-        'fee_date': dateCtrl.text.trim(),
+      if (ok == true) {
+        await DatabaseHelper.instance.saveGovtFeeEntry({
+          if (existing?['id'] != null) 'id': existing!['id'],
+          'customer_id': custId,
+          'fee_type': feeType,
+          'description': descCtrl.text.trim(),
+          'challan_ref': refCtrl.text.trim(),
+          'paid_by_office': double.tryParse(paidCtrl.text.trim()) ?? 0.0,
+          'recovered_from_client': double.tryParse(recCtrl.text.trim()) ?? 0.0,
+          'fee_date': dateCtrl.text.trim(),
+        });
+        FirestoreSyncService.instance.triggerBackgroundSync();
+        await _loadData();
+      }
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        descCtrl.dispose();
+        refCtrl.dispose();
+        paidCtrl.dispose();
+        recCtrl.dispose();
+        dateCtrl.dispose();
       });
-      FirestoreSyncService.instance.triggerBackgroundSync();
-      await _loadData();
     }
   }
 
   Future<void> _openPhysicalDocDialog([Map<String, dynamic>? existing]) async {
-    if (_customers.isEmpty) return;
+    if (_customers.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please add a client first before receiving a physical file.'),
+            backgroundColor: AppColors.amber,
+          ),
+        );
+      }
+      return;
+    }
     int custId = (existing?['customer_id'] as num?)?.toInt() ??
         _custFilterId ??
         (_customers.first['id'] as num).toInt();
+    if (!_customers.any((c) => (c['id'] as num?)?.toInt() == custId)) {
+      custId = (_customers.first['id'] as num).toInt();
+    }
     String cat = (existing?['doc_category'] ?? 'ORIGINAL_DOCS').toString();
     if (!_docCategories.contains(cat)) cat = 'OTHER';
     final itemCtrl = TextEditingController(
@@ -428,100 +529,111 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
     );
     String status = (existing?['status'] ?? 'IN_OFFICE').toString();
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing == null ? 'Receive Physical File / Token' : 'Update Register'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<int>(
-                  initialValue: custId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Client *'),
-                  items: _customers
-                      .map((c) => DropdownMenuItem(
-                            value: (c['id'] as num).toInt(),
-                            child: Text(_custDisplayName(c),
-                                overflow: TextOverflow.ellipsis),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => custId = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: cat,
-                  decoration: const InputDecoration(labelText: 'Document / Asset Type'),
-                  items: _docCategories
-                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => cat = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: itemCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Item Description (e.g. SBI Passbook, DSC USB) *',
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: Text(existing == null ? 'Receive Physical File / Token' : 'Update Register'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: custId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Client *'),
+                    items: _customers
+                        .map((c) => DropdownMenuItem(
+                              value: (c['id'] as num).toInt(),
+                              child: Text(_custDisplayName(c),
+                                  overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => custId = v);
+                    },
                   ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: rackCtrl,
-                  decoration: const InputDecoration(labelText: 'Rack / Shelf / Box No.'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: handedCtrl,
-                  decoration: const InputDecoration(labelText: 'Handed Over By (Name)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: recDateCtrl,
-                  decoration: const InputDecoration(labelText: 'Received Date (YYYY-MM-DD)'),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: cat,
+                    decoration: const InputDecoration(labelText: 'Document / Asset Type'),
+                    items: _docCategories
+                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => cat = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: itemCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Item Description (e.g. SBI Passbook, DSC USB) *',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: rackCtrl,
+                    decoration: const InputDecoration(labelText: 'Rack / Shelf / Box No.'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: handedCtrl,
+                    decoration: const InputDecoration(labelText: 'Handed Over By (Name)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: recDateCtrl,
+                    decoration: const InputDecoration(labelText: 'Received Date (YYYY-MM-DD)'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () {
+                  if (itemCtrl.text.trim().isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Save'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                if (itemCtrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Save'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
 
-    if (ok == true) {
-      await DatabaseHelper.instance.savePhysicalDocument({
-        if (existing?['id'] != null) 'id': existing!['id'],
-        'customer_id': custId,
-        'doc_category': cat,
-        'doc_item': itemCtrl.text.trim(),
-        'rack_location': rackCtrl.text.trim(),
-        'handed_by': handedCtrl.text.trim(),
-        'received_date': recDateCtrl.text.trim(),
-        'status': status,
+      if (ok == true) {
+        await DatabaseHelper.instance.savePhysicalDocument({
+          if (existing?['id'] != null) 'id': existing!['id'],
+          'customer_id': custId,
+          'doc_category': cat,
+          'doc_item': itemCtrl.text.trim(),
+          'rack_location': rackCtrl.text.trim(),
+          'handed_by': handedCtrl.text.trim(),
+          'received_date': recDateCtrl.text.trim(),
+          'status': status,
+        });
+        FirestoreSyncService.instance.triggerBackgroundSync();
+        await _loadData();
+      }
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        itemCtrl.dispose();
+        rackCtrl.dispose();
+        handedCtrl.dispose();
+        recDateCtrl.dispose();
       });
-      FirestoreSyncService.instance.triggerBackgroundSync();
-      await _loadData();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text(
           AppStrings.t(
@@ -531,9 +643,9 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
         ),
         bottom: TabBar(
           controller: _tabController,
-          labelColor: AppColors.obsidian,
-          unselectedLabelColor: AppColors.textMuted,
-          indicatorColor: AppColors.obsidian,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: AppColors.champagneGold,
           isScrollable: true,
           tabs: [
             Tab(text: 'Licenses (${_licenses.length})'),
@@ -543,7 +655,7 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: () {
           if (_tabController.index == 0) {
@@ -569,7 +681,10 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
               child: DropdownButtonFormField<int?>(
-                initialValue: _custFilterId,
+                initialValue: _customers.any(
+                        (c) => (c['id'] as num?)?.toInt() == _custFilterId)
+                    ? _custFilterId
+                    : null,
                 isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Filter by Client',
@@ -697,12 +812,13 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
                       IconButton(
                         tooltip: 'Delete',
                         icon: const Icon(Icons.delete_outline_rounded, color: AppColors.crimson),
-                        onPressed: () async {
+                        onPressed: () {
                           final id = (l['id'] as num?)?.toInt();
                           if (id == null) return;
-                          await DatabaseHelper.instance.deleteClientLicense(id);
-                          FirestoreSyncService.instance.triggerBackgroundSync();
-                          await _loadData();
+                          _confirmAndDelete(
+                            'License',
+                            () => DatabaseHelper.instance.deleteClientLicense(id),
+                          );
                         },
                       ),
                     ],
@@ -812,12 +928,13 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
                       IconButton(
                         icon: const Icon(Icons.delete_outline_rounded,
                             size: 18, color: AppColors.crimson),
-                        onPressed: () async {
+                        onPressed: () {
                           final id = (gf['id'] as num?)?.toInt();
                           if (id == null) return;
-                          await DatabaseHelper.instance.deleteGovtFeeEntry(id);
-                          FirestoreSyncService.instance.triggerBackgroundSync();
-                          await _loadData();
+                          _confirmAndDelete(
+                            'Govt Fee Entry',
+                            () => DatabaseHelper.instance.deleteGovtFeeEntry(id),
+                          );
                         },
                       ),
                     ],
@@ -921,9 +1038,12 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
                         '${d['doc_category']}${rack.isNotEmpty ? ' • Loc: $rack' : ''}'
                         ' • Rec: ${d['received_date']}'
                         '${!inOffice && (d['returned_date'] ?? '').toString().isNotEmpty ? ' • Ret: ${d['returned_date']}' : ''}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.textSecondary,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.68),
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -972,12 +1092,13 @@ class _PracticeRegistersScreenState extends State<PracticeRegistersScreen>
                             tooltip: 'Delete Record',
                             icon: const Icon(Icons.delete_outline_rounded,
                                 size: 18, color: AppColors.crimson),
-                            onPressed: () async {
+                            onPressed: () {
                               final id = (d['id'] as num?)?.toInt();
                               if (id == null) return;
-                              await DatabaseHelper.instance.deletePhysicalDocument(id);
-                              FirestoreSyncService.instance.triggerBackgroundSync();
-                              await _loadData();
+                              _confirmAndDelete(
+                                'Physical File Record',
+                                () => DatabaseHelper.instance.deletePhysicalDocument(id),
+                              );
                             },
                           ),
                         ],

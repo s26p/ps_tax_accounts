@@ -49,8 +49,15 @@ class _PurchaseBillsScreenState extends State<PurchaseBillsScreen> {
         _bills = rows;
         _isLoading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unable to load purchase bills: $e'),
+          backgroundColor: AppColors.crimson,
+        ),
+      );
     }
   }
 
@@ -256,8 +263,24 @@ class _PurchaseBillsScreenState extends State<PurchaseBillsScreen> {
               ),
               ElevatedButton(
                 onPressed: () {
-                  final taxBase = double.tryParse(taxableCtrl.text.trim()) ?? 0;
-                  if (vendorCtrl.text.trim().isEmpty || taxBase <= 0) return;
+                  final taxBase = double.tryParse(taxableCtrl.text.trim()) ?? -1;
+                  final gstVal = double.tryParse(gstCtrl.text.trim()) ?? 0.0;
+                  final parsedDate = FinancialYear.parseDate(dateCtrl.text.trim());
+                  if (vendorCtrl.text.trim().isEmpty ||
+                      billNoCtrl.text.trim().isEmpty ||
+                      parsedDate == null ||
+                      taxBase <= 0 ||
+                      gstVal < 0) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Enter valid Vendor, Bill No, YYYY-MM-DD Date, positive Taxable Base & non-negative GST.',
+                        ),
+                        backgroundColor: AppColors.crimson,
+                      ),
+                    );
+                    return;
+                  }
                   Navigator.pop(ctx, true);
                 },
                 child: const Text('Save Bill'),
@@ -311,12 +334,14 @@ class _PurchaseBillsScreenState extends State<PurchaseBillsScreen> {
       taxableCtrl.dispose();
       gstCtrl.dispose();
       paidCtrl.dispose();
+      msmeUdyamCtrl.dispose();
       notesCtrl.dispose();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final totalPurchase = _bills.fold<double>(
       0.0,
       (s, b) =>
@@ -332,11 +357,12 @@ class _PurchaseBillsScreenState extends State<PurchaseBillsScreen> {
     });
     final totalRcm = _bills.fold<double>(0.0, (s, b) {
       if (((b['is_rcm'] as num?)?.toInt() ?? 0) != 1) return s;
-      return s + ((b['gst_amount'] as num?)?.toDouble() ?? 0.0);
-    });
+      final sign = b['doc_type'] == 'DEBIT_NOTE' ? -1.0 : 1.0;
+      return s + sign * ((b['gst_amount'] as num?)?.toDouble() ?? 0.0);
+    }).clamp(0.0, double.infinity);
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -524,10 +550,16 @@ class _PurchaseBillsScreenState extends State<PurchaseBillsScreen> {
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w700,
                                             color: is43bOverdue
-                                                ? Colors.red.shade800
+                                                ? (isDark
+                                                    ? AppColors.crimsonBright
+                                                    : Colors.red.shade800)
                                                 : is43bWarning
-                                                    ? Colors.orange.shade900
-                                                    : Colors.teal.shade800,
+                                                    ? (isDark
+                                                        ? AppColors.champagneGold
+                                                        : Colors.orange.shade900)
+                                                    : (isDark
+                                                        ? AppColors.emeraldBright
+                                                        : Colors.teal.shade800),
                                           ),
                                         ),
                                       ),
@@ -555,10 +587,48 @@ class _PurchaseBillsScreenState extends State<PurchaseBillsScreen> {
                                 ],
                               ),
                               onLongPress: () async {
-                                if (!await DatabaseHelper.instance.canActiveStaffDelete()) {
+                                final canDel = await DatabaseHelper.instance
+                                    .canActiveStaffDelete();
+                                if (!context.mounted) return;
+                                if (!canDel) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                          'Delete permission is restricted for this Staff role.'),
+                                      backgroundColor: AppColors.crimson,
+                                    ),
+                                  );
                                   return;
                                 }
-                                await DatabaseHelper.instance.deletePurchaseBill(id);
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Delete Purchase Bill?'),
+                                    content: Text(
+                                        'Permanently delete ${b['vendor_name']} (${b['bill_number']})?'),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dCtx, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                            backgroundColor: AppColors.crimson),
+                                        onPressed: () =>
+                                            Navigator.pop(dCtx, true),
+                                        child: const Text('Delete',
+                                            style:
+                                                TextStyle(color: Colors.white)),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirm != true || !mounted) return;
+                                await DatabaseHelper.instance
+                                    .deletePurchaseBill(id);
+                                FirestoreSyncService.instance
+                                    .triggerBackgroundSync();
                                 _loadData();
                               },
                             ),

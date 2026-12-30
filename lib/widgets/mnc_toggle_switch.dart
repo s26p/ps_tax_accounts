@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/app_theme.dart';
+
 /// MNC Corporate Enterprise Animated Toggle Switch
 /// Follows Apple iOS & Fortune 500 Enterprise Design Guidelines.
 class MncSwitch extends StatelessWidget {
@@ -25,10 +27,19 @@ class MncSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final Color resolvedActive = (isDark && activeColor == const Color(0xFF0F172A))
+        ? AppColors.sapphire
+        : activeColor;
+    final Color resolvedInactive =
+        (isDark && inactiveColor == const Color(0xFFCBD5E1))
+            ? Colors.white24
+            : inactiveColor;
     final bool isInteractive = enabled && onChanged != null;
     final Color currentBg = !isInteractive
-        ? const Color(0xFFE2E8F0)
-        : (value ? activeColor : inactiveColor);
+        ? (isDark ? Colors.white12 : const Color(0xFFE2E8F0))
+        : (value ? resolvedActive : resolvedInactive);
 
     return GestureDetector(
       onTap: isInteractive
@@ -83,7 +94,7 @@ class MncSwitch extends StatelessWidget {
                         Icons.check_rounded,
                         key: const ValueKey('check'),
                         size: (height - 5) * 0.58,
-                        color: activeColor,
+                        color: resolvedActive,
                       )
                     : Container(
                         key: const ValueKey('off_dot'),
@@ -133,20 +144,32 @@ class MncSwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveIconColor = iconColor ?? const Color(0xFF0F172A);
-    final effectiveActiveColor = activeColor ?? const Color(0xFF0F172A);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.68);
+    final rawIconColor = iconColor ?? const Color(0xFF0F172A);
+    final rawActiveColor = activeColor ?? const Color(0xFF0F172A);
+    final effectiveIconColor =
+        (isDark && rawIconColor == const Color(0xFF0F172A))
+            ? AppColors.sapphireBright
+            : rawIconColor;
+    final effectiveActiveColor =
+        (isDark && rawActiveColor == const Color(0xFF0F172A))
+            ? AppColors.sapphire
+            : rawActiveColor;
     final String statusLabel = badgeText ?? (value ? 'ACTIVE' : 'OFF');
 
     return Container(
       margin: margin ?? const EdgeInsets.only(bottom: 11),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: value
               ? effectiveActiveColor.withValues(alpha: 0.45)
-              : const Color(0xFFE2E8F0),
+              : theme.dividerColor,
           width: 1.2,
         ),
         boxShadow: [
@@ -168,18 +191,20 @@ class MncSwitchTile extends StatelessWidget {
             height: 44,
             decoration: BoxDecoration(
               gradient: value
-                  ? const LinearGradient(
-                      colors: [Color(0xFF0F172A), Color(0xFF334155)],
+                  ? LinearGradient(
+                      colors: isDark
+                          ? [AppColors.sapphire, AppColors.sapphireBright]
+                          : const [Color(0xFF0F172A), Color(0xFF334155)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     )
                   : null,
-              color: value ? null : const Color(0xFFF1F5F9),
+              color: value ? null : theme.scaffoldBackgroundColor,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: value
-                    ? const Color(0xFF0F172A)
-                    : const Color(0xFFE2E8F0),
+                    ? effectiveActiveColor
+                    : theme.dividerColor,
                 width: 1,
               ),
             ),
@@ -202,10 +227,10 @@ class MncSwitchTile extends StatelessWidget {
                     Flexible(
                       child: Text(
                         title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
+                          color: onSurface,
                           letterSpacing: -0.2,
                         ),
                       ),
@@ -218,13 +243,13 @@ class MncSwitchTile extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: value
-                            ? const Color(0xFF0F172A)
-                            : const Color(0xFFF1F5F9),
+                            ? effectiveActiveColor
+                            : theme.scaffoldBackgroundColor,
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(
                           color: value
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFFCBD5E1),
+                              ? effectiveActiveColor
+                              : theme.dividerColor,
                         ),
                       ),
                       child: Text(
@@ -232,9 +257,7 @@ class MncSwitchTile extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w800,
-                          color: value
-                              ? Colors.white
-                              : const Color(0xFF64748B),
+                          color: value ? Colors.white : muted,
                           letterSpacing: 0.4,
                         ),
                       ),
@@ -244,9 +267,9 @@ class MncSwitchTile extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: Color(0xFF64748B),
+                    color: muted,
                     height: 1.25,
                   ),
                 ),
@@ -295,14 +318,19 @@ class MncButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final resolvedBg = (isDark && backgroundColor == const Color(0xFF0F172A))
+        ? AppColors.sapphire
+        : backgroundColor;
     return SizedBox(
       height: height,
       width: width,
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
-          backgroundColor: backgroundColor,
+          backgroundColor: resolvedBg,
           foregroundColor: textColor,
-          disabledBackgroundColor: const Color(0xFFCBD5E1),
+          disabledBackgroundColor:
+              isDark ? Colors.white12 : const Color(0xFFCBD5E1),
           disabledForegroundColor: Colors.white70,
           elevation: 0,
           padding: padding ?? const EdgeInsets.symmetric(horizontal: 20),

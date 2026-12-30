@@ -153,7 +153,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
     if (entityType === 'customers') {
       fields = [
         'name', 'business_name', 'mobile', 'email', 'address', 'gstin', 'pan',
-        'dsc_expiry_date', 'dob',
+        'dsc_expiry_date', 'dob', 'gst_scheme',
       ];
       values = [
         readText(data.name, 'name', 200, true, false),
@@ -165,6 +165,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         readText(data.pan, 'pan', 10)?.toUpperCase() ?? null,
         readText(data.dsc_expiry_date, 'dsc_expiry_date', 40),
         readText(data.dob, 'dob', 40),
+        readText(data.gst_scheme, 'gst_scheme', 40),
       ];
     } else if (entityType === 'invoices') {
       const customerId = await findCustomerId(
@@ -186,7 +187,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
       fields = [
         'invoice_number', 'invoice_date', 'customer_id', 'service',
         'quantity', 'rate', 'gst_percent', 'gst_type', 'subtotal',
-        'cgst', 'sgst', 'igst', 'gst_amount', 'total',
+        'cgst', 'sgst', 'igst', 'gst_amount', 'govt_fee_reimbursement', 'total',
         'payment_status', 'paid_amount', 'payment_date', 'payment_mode',
         'doc_type', 'discount_amount', 'discount_percent', 'round_off',
         'tax_inclusive', 'due_date', 'notes', 'converted_from_id', 'prepared_by',
@@ -207,6 +208,7 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         readNumber(data.sgst, 'sgst'),
         readNumber(data.igst, 'igst'),
         readNumber(data.gst_amount, 'gst_amount'),
+        readNumber(data.govt_fee_reimbursement, 'govt_fee_reimbursement'),
         readNumber(data.total, 'total'),
         readText(data.payment_status, 'payment_status', 30, false) || 'PENDING',
         readNumber(data.paid_amount, 'paid_amount'),
@@ -348,15 +350,24 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
       return cloudId;
     }
 
-    // A retry or older edit can legitimately produce no UPDATE. Return the
-    // already-existing cloud ID so the matching local queue item can be acked.
-    const existingId = await findIdBySyncId(
-      client, entityType, organizationId, syncId,
+    // A retry or older edit can legitimately produce no UPDATE ONLY if the row
+    // is still active. Do NOT silently acknowledge if the cloud row is archived.
+    const rowCheck = await client.query(
+      `SELECT id, deleted_at FROM ${entityType}
+       WHERE organization_id = $1 AND sync_id = $2
+       LIMIT 1`,
+      [organizationId, syncId],
     );
-    if (existingId === null) {
+    if (!rowCheck.rowCount) {
       throw new SyncRequestError(409, 'Cloud record was not found after upsert.');
     }
-    return existingId;
+    if (rowCheck.rows[0].deleted_at !== null) {
+      throw new SyncRequestError(
+        409,
+        'Cloud record is archived at a newer or equal version. Refresh and resolve before retrying.',
+      );
+    }
+    return rowCheck.rows[0].id;
   }
 
   async function applyDelete(client, organizationId, entityType, syncId, sourceVersion, userId) {
@@ -425,10 +436,16 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
     const archivedId = archived.rows[0].id;
     const cascadeTables = [];
     if (entityType === 'invoices') {
-      cascadeTables.push({
-        table: 'invoice_items',
-        whereSql: 'organization_id = $1 AND invoice_id = $2 AND deleted_at IS NULL',
-      });
+      cascadeTables.push(
+        {
+          table: 'invoice_items',
+          whereSql: 'organization_id = $1 AND invoice_id = $2 AND deleted_at IS NULL',
+        },
+        {
+          table: 'payments',
+          whereSql: 'organization_id = $1 AND invoice_id = $2 AND deleted_at IS NULL',
+        },
+      );
     } else if (entityType === 'customers') {
       cascadeTables.push(
         {
@@ -482,7 +499,12 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
       await client.query('BEGIN');
 
       const results = [];
-      for (const record of records) {
+      let acceptedCount = 0;
+      let firstFailureStatus = null;
+      let firstFailureMsg = null;
+
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
         if (!record || typeof record !== 'object' || Array.isArray(record)) {
           throw new SyncRequestError(400, 'Invalid queue item.');
         }
@@ -504,35 +526,82 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
           throw new SyncRequestError(400, 'Invalid sync_id.');
         }
 
-        let cloudId;
-        if (operation === 'delete') {
-          cloudId = await applyDelete(
-            client, req.user.organizationId, entityType, syncId, recordVersion, req.user.uid,
-          );
-        } else {
-          cloudId = await upsertRecord(
-            client, req.user.organizationId, entityType, syncId, record.data,
-          );
-        }
+        const spName = `sp_sync_item_${i}`;
+        await client.query(`SAVEPOINT ${spName}`);
+        try {
+          let cloudId;
+          if (operation === 'delete') {
+            cloudId = await applyDelete(
+              client, req.user.organizationId, entityType, syncId, recordVersion, req.user.uid,
+            );
+          } else {
+            cloudId = await upsertRecord(
+              client, req.user.organizationId, entityType, syncId, record.data,
+            );
+          }
 
-        const numericCloudId = cloudId === null ? null : Number(cloudId);
-        if (numericCloudId !== null && !Number.isSafeInteger(numericCloudId)) {
-          throw new SyncRequestError(500, 'Cloud record ID exceeds the supported integer range.');
-        }
+          const numericCloudId = cloudId === null ? null : Number(cloudId);
+          if (numericCloudId !== null && !Number.isSafeInteger(numericCloudId)) {
+            throw new SyncRequestError(500, 'Cloud record ID exceeds the supported integer range.');
+          }
 
-        results.push({
-          queue_id: queueId,
-          entity_type: entityType,
-          local_id: localId,
-          sync_id: syncId,
-          operation,
-          record_version: recordVersion,
-          cloud_id: numericCloudId,
+          await client.query(`RELEASE SAVEPOINT ${spName}`);
+          acceptedCount++;
+          results.push({
+            ok: true,
+            queue_id: queueId,
+            entity_type: entityType,
+            local_id: localId,
+            sync_id: syncId,
+            operation,
+            record_version: recordVersion,
+            cloud_id: numericCloudId,
+          });
+        } catch (itemErr) {
+          await client.query(`ROLLBACK TO SAVEPOINT ${spName}`).catch(() => {});
+          await client.query(`RELEASE SAVEPOINT ${spName}`).catch(() => {});
+          let errStatus = 500;
+          let errMessage = 'Unable to sync record.';
+          if (itemErr instanceof SyncRequestError) {
+            errStatus = itemErr.status;
+            errMessage = itemErr.message;
+          } else if (itemErr?.code === '23505') {
+            errStatus = 409;
+            errMessage = 'A conflicting record already exists. Check invoice numbering and sync dependencies.';
+          } else if (itemErr?.code === '23503') {
+            errStatus = 409;
+            errMessage = 'A related customer or invoice must sync first. Retry the queue in order.';
+          } else if (itemErr?.code === '22003' || itemErr?.code === '22P02') {
+            errStatus = 400;
+            errMessage = 'Invalid numeric or format value in record.';
+          }
+          firstFailureStatus ??= errStatus;
+          firstFailureMsg ??= errMessage;
+          results.push({
+            ok: false,
+            queue_id: queueId,
+            entity_type: entityType,
+            local_id: localId,
+            sync_id: syncId,
+            operation,
+            record_version: recordVersion,
+            cloud_id: null,
+            error_status: errStatus,
+            error: errMessage,
+          });
+        }
+      }
+
+      if (acceptedCount === 0 && firstFailureMsg !== null) {
+        await client.query('ROLLBACK').catch(() => {});
+        return res.status(firstFailureStatus || 400).json({
+          success: false,
+          error: firstFailureMsg,
         });
       }
 
       await client.query('COMMIT');
-      return res.json({ success: true, accepted: results.length, results });
+      return res.json({ success: true, accepted: acceptedCount, results });
     } catch (error) {
       if (client) await client.query('ROLLBACK').catch(() => {});
       if (error instanceof SyncRequestError) {
@@ -550,6 +619,12 @@ function createSyncRouter({ pool, requireFirebaseAuth }) {
         return res.status(409).json({
           success: false,
           error: 'A related customer or invoice must sync first. Retry the queue in order.',
+        });
+      }
+      if (error.code === '22003' || error.code === '22P02') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid numeric or format value in sync payload.',
         });
       }
       return res.status(500).json({ success: false, error: 'Unable to sync records.' });

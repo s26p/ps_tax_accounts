@@ -127,6 +127,14 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
     DateTime depositDate =
         FinancialYear.parseDate(existing?['deposit_date']) ?? DateTime.now();
     String status = (existing?['status'] ?? 'PENDING').toString().toUpperCase();
+    const allowedChqStatuses = [
+      'PENDING',
+      'DEPOSITED',
+      'CLEARED',
+      'BOUNCED',
+      'CANCELLED',
+    ];
+    if (!allowedChqStatuses.contains(status)) status = 'PENDING';
 
     try {
       final ok = await showDialog<bool>(
@@ -286,7 +294,15 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      initialValue: status,
+                      initialValue: const [
+                        'PENDING',
+                        'DEPOSITED',
+                        'CLEARED',
+                        'BOUNCED',
+                        'CANCELLED',
+                      ].contains(status)
+                          ? status
+                          : 'PENDING',
                       decoration: const InputDecoration(
                         labelText: 'Status',
                         border: OutlineInputBorder(),
@@ -440,7 +456,15 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          initialValue: quarter,
+                          initialValue: const [
+                            'Q1_JUN15',
+                            'Q2_SEP15',
+                            'Q3_DEC15',
+                            'Q4_MAR15',
+                            'SELF_ASSESSMENT',
+                          ].contains(quarter)
+                              ? quarter
+                              : 'Q1_JUN15',
                           decoration: const InputDecoration(
                             labelText: 'Installment',
                             border: OutlineInputBorder(),
@@ -460,7 +484,9 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          initialValue: status,
+                          initialValue: const ['PLANNED', 'PAID'].contains(status)
+                              ? status
+                              : 'PLANNED',
                           decoration: const InputDecoration(
                             labelText: 'Status',
                             border: OutlineInputBorder(),
@@ -578,8 +604,10 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -602,7 +630,7 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
       floatingActionButton: AnimatedBuilder(
         animation: _tabController,
         builder: (_, _) => FloatingActionButton.extended(
-          backgroundColor: AppColors.obsidian,
+          backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
           foregroundColor: Colors.white,
           onPressed: () => _tabController.index == 0
               ? _openAddChequeDialog()
@@ -634,10 +662,13 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
         .fold<double>(0.0, (s, c) => s + ((c['amount'] as num?)?.toDouble() ?? 0.0));
     final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
 
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
     return Column(
       children: [
         Container(
-          color: Colors.white,
+          color: theme.cardColor,
           padding: const EdgeInsets.all(12),
           child: Column(
             children: [
@@ -690,10 +721,12 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
         ),
         Expanded(
           child: _cheques.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
                     'No Cheques or Post-Dated Cheques (PDC) recorded.',
-                    style: TextStyle(color: AppColors.textSecondary),
+                    style: TextStyle(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                    ),
                   ),
                 )
               : ListView.builder(
@@ -739,10 +772,12 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                                 ),
                                 Text(
                                   '₹${amt.toStringAsFixed(2)}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontWeight: FontWeight.w900,
                                     fontSize: 15,
-                                    color: AppColors.obsidian,
+                                    color: isDark
+                                        ? AppColors.sapphireBright
+                                        : AppColors.obsidian,
                                   ),
                                 ),
                               ],
@@ -751,9 +786,10 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                             Text(
                               'Bank: ${(c['bank_name'] ?? '').toString().isNotEmpty ? c['bank_name'] : '-'} • Deposit Date: ${c['deposit_date'] ?? '-'}'
                               '${c['invoice_number'] != null ? ' • Inv: ${c['invoice_number']}' : ''}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
-                                color: AppColors.textSecondary,
+                                color: theme.colorScheme.onSurface
+                                    .withValues(alpha: 0.68),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -804,7 +840,7 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                                     label: const Text('Deposit', style: TextStyle(fontSize: 11)),
                                     onPressed: () async {
                                       await DatabaseHelper.instance.saveChequePdcEntry({
-                                        ...c,
+                                        'id': id,
                                         'status': 'DEPOSITED',
                                       });
                                       FirestoreSyncService.instance.triggerBackgroundSync();
@@ -849,7 +885,7 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                                     ),
                                     onPressed: () async {
                                       await DatabaseHelper.instance.saveChequePdcEntry({
-                                        ...c,
+                                        'id': id,
                                         'status': 'BOUNCED',
                                       });
                                       FirestoreSyncService.instance.triggerBackgroundSync();
@@ -875,18 +911,25 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
 
   Widget _buildAdvanceTaxTab() {
     final estTax = double.tryParse(_annualTaxCtrl.text.trim()) ?? 0.0;
-    final paidAlready =
+    final tdsCredit =
         double.tryParse(_alreadyPaidTaxCtrl.text.trim()) ?? 0.0;
+    final paidChallans = _challans
+        .where((c) => (c['status'] ?? '').toString().toUpperCase() == 'PAID')
+        .fold<double>(
+            0.0, (s, c) => s + ((c['challan_amount'] as num?)?.toDouble() ?? 0.0));
     final schedule = DatabaseHelper.buildAdvanceTaxSchedule(
       estTax,
-      alreadyPaidCumulative: paidAlready,
+      tdsCredit: tdsCredit,
+      alreadyPaidCumulative: paidChallans,
     );
 
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
       children: [
         Card(
-          color: Colors.white,
+          color: theme.cardColor,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -947,7 +990,7 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                         ),
                         onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
-                          labelText: 'TDS/Tax Paid (₹)',
+                          labelText: 'TDS / TCS Credit (₹)',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
@@ -971,10 +1014,12 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
                         ),
                         Text(
                           'Net Payable: ₹${(row['balance_payable'] as double).toStringAsFixed(0)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.obsidian,
+                            color: isDark
+                                ? AppColors.sapphireBright
+                                : AppColors.obsidian,
                           ),
                         ),
                       ],
@@ -992,13 +1037,15 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
         ),
         const SizedBox(height: 8),
         if (_challans.isEmpty)
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(20),
+              padding: const EdgeInsets.all(20),
               child: Text(
                 'No Advance Tax / Self-Assessment Challans recorded for this FY.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textSecondary),
+                style: TextStyle(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                ),
               ),
             ),
           )
@@ -1071,7 +1118,13 @@ class _AdvanceTaxChequesScreenState extends State<AdvanceTaxChequesScreen>
         children: [
           Text(
             label,
-            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            style: TextStyle(
+              fontSize: 11,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.68),
+            ),
           ),
           const SizedBox(height: 2),
           Text(

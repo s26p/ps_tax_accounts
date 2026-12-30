@@ -684,8 +684,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
             );
           }
-          if (result.status == ShareResultStatus.unavailable &&
-              (kIsWeb || !Platform.isWindows)) {
+          if (result.status == ShareResultStatus.unavailable) {
             await saveViaPicker();
           }
         } on UnimplementedError {
@@ -1367,8 +1366,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ),
         );
       }
-      if (result.status == ShareResultStatus.unavailable &&
-          (kIsWeb || !Platform.isWindows)) {
+      if (result.status == ShareResultStatus.unavailable) {
         await AppLockGate.runWithoutLock(
           () => Printing.sharePdf(bytes: bytes, filename: fileName),
         );
@@ -1639,15 +1637,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).cardColor,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.grey.shade300),
+                  border: Border.all(color: Theme.of(context).dividerColor),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Taxable Value',
-                        style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    Text(
+                      'Taxable Value',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.65),
+                      ),
+                    ),
                     const SizedBox(height: 4),
                     Text(_money(totalTaxable),
                         style: const TextStyle(
@@ -1661,21 +1667,34 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Theme.of(context).cardColor,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.grey.shade300),
+                  border: Border.all(color: Theme.of(context).dividerColor),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Total GST Tax',
-                        style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    Text(
+                      'Total GST Tax',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.65),
+                      ),
+                    ),
                     const SizedBox(height: 4),
-                    Text(_money(totalTax),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                            color: _primaryRed)),
+                    Text(
+                      _money(totalTax),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? AppColors.sapphireBright
+                            : _primaryRed,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1691,7 +1710,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.obsidian,
+                  backgroundColor:
+                      Theme.of(context).brightness == Brightness.dark
+                          ? AppColors.sapphireBright
+                          : AppColors.obsidian,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
@@ -1741,8 +1763,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  side: const BorderSide(color: Color(0xFF1E3A8A)),
-                  foregroundColor: const Color(0xFF1E3A8A),
+                  side: BorderSide(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? AppColors.sapphireBright
+                        : const Color(0xFF1E3A8A),
+                  ),
+                  foregroundColor:
+                      Theme.of(context).brightness == Brightness.dark
+                          ? AppColors.sapphireBright
+                          : const Color(0xFF1E3A8A),
                 ),
                 onPressed: _exportTallyXml,
                 icon: const Icon(Icons.code_rounded, size: 18),
@@ -1767,8 +1796,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: Colors.grey.shade200,
+                color: Theme.of(context).cardColor,
                 borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Theme.of(context).dividerColor),
               ),
               child: Text(_monthLabel,
                   style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
@@ -1788,7 +1818,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             final isB2B = gstin.isNotEmpty;
 
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               elevation: 0.5,
               margin: const EdgeInsets.only(bottom: 8),
               child: Padding(
@@ -1808,7 +1838,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 decoration: BoxDecoration(
                                   color: isB2B
                                       ? AppColors.emeraldSoft
-                                      : AppColors.divider,
+                                      : Theme.of(context)
+                                          .scaffoldBackgroundColor,
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
@@ -1818,7 +1849,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     fontWeight: FontWeight.bold,
                                     color: isB2B
                                         ? AppColors.emerald
-                                        : AppColors.textSecondary,
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurface
+                                            .withValues(alpha: 0.7),
                                   ),
                                 ),
                               ),
@@ -1839,8 +1873,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         const SizedBox(width: 8),
                         Text(
                           _money(_number(invoice['total'])),
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, color: _primaryRed),
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? AppColors.sapphireBright
+                                    : _primaryRed,
+                          ),
                         ),
                       ],
                     ),
@@ -1893,7 +1932,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             final isB2B = gstin.isNotEmpty;
 
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               elevation: 0.5,
               margin: const EdgeInsets.only(bottom: 8),
               child: Padding(
@@ -2026,11 +2065,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         else
           ...invoices.map((invoice) {
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               child: ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.description_outlined,
-                  color: _primaryRed,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? AppColors.sapphireBright
+                      : _primaryRed,
                 ),
                 title: Text(
                   (invoice['invoice_number'] ?? 'Invoice').toString(),
@@ -2089,7 +2130,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 (payment['payment_mode'] ?? '-').toString();
 
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               child: ListTile(
                 isThreeLine: true,
                 leading: const Icon(
@@ -2135,7 +2176,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         final outstanding = _customerOutstanding(id);
 
         return Card(
-          color: Colors.white,
+          color: Theme.of(context).cardColor,
           child: ListTile(
             leading: const CircleAvatar(
               child: Icon(Icons.person_outline),
@@ -2201,11 +2242,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
             final outVal = (row['outstanding'] as num?)?.toDouble() ?? 0.0;
 
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               child: ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.warning_amber_rounded,
-                  color: _primaryRed,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? AppColors.amber
+                      : _primaryRed,
                 ),
                 title: Text(row['name'] as String),
                 subtitle: mobile.isNotEmpty
@@ -2220,8 +2263,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   children: [
                     Text(
                       _money(outVal),
-                      style: const TextStyle(
-                        color: _primaryRed,
+                      style: TextStyle(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? AppColors.amber
+                            : _primaryRed,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -2341,7 +2386,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.obsidian,
+                  backgroundColor:
+                      Theme.of(context).brightness == Brightness.dark
+                          ? AppColors.sapphireBright
+                          : AppColors.obsidian,
                   foregroundColor: Colors.white,
                 ),
                 onPressed: () {
@@ -2399,7 +2447,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             final itc = (r['itcClaimed'] as num?)?.toDouble() ?? 0.0;
             final rcm = (r['rcmLiability'] as num?)?.toDouble() ?? 0.0;
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               margin: const EdgeInsets.only(bottom: 8),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               child: Padding(
@@ -2419,10 +2467,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ),
                         Text(
                           'Taxable: ${_money(outTaxable)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 13,
-                            color: AppColors.obsidian,
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? AppColors.sapphireBright
+                                : AppColors.obsidian,
                           ),
                         ),
                       ],
@@ -2431,9 +2481,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     Text(
                       'Out Tax: ${_money(outTax)}  •  ITC: ${_money(itc)}  •  RCM: ${_money(rcm)}'
                       '${cn > 0 ? '  •  Cr Note: ${_money(cn)}' : ''}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.textSecondary,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.68),
                       ),
                     ),
                   ],
@@ -2478,13 +2531,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _exportGstr1Json() async {
     final fp =
         '${_selectedMonth.month.toString().padLeft(2, '0')}${_selectedMonth.year}';
+    final monthlyHsn =
+        await _database.getHsnSacSummaryReport(month: _selectedMonth);
+    if (!mounted) return;
     final jsonText = GstTallyExportService.buildGstr1Json(
       supplierGstin: _supplierGstin,
       returnPeriodMmYyyy: fp,
       invoices: _monthlyInvoices,
       creditNotes: _monthlyCreditNotes,
       customersById: _customersByIdMap,
-      hsnRows: _hsnSummary,
+      hsnRows: monthlyHsn,
       homeStateCode: _homeStateCode,
     );
     await GstTallyExportService.exportTextFile(
@@ -2642,7 +2698,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.obsidian,
+                  backgroundColor:
+                      Theme.of(context).brightness == Brightness.dark
+                          ? AppColors.sapphireBright
+                          : AppColors.obsidian,
                   foregroundColor: Colors.white,
                 ),
                 onPressed: () {
@@ -2697,7 +2756,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             final mobile = (c['mobile'] ?? '').toString().trim();
             final name = (c['customer_name'] ?? 'Client').toString();
             return Card(
-              color: Colors.white,
+              color: Theme.of(context).cardColor,
               margin: const EdgeInsets.only(bottom: 8),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -2765,7 +2824,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             _ => AppColors.sapphire,
           };
           return Card(
-            color: Colors.white,
+            color: Theme.of(context).cardColor,
             margin: const EdgeInsets.only(bottom: 8),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             child: ListTile(
@@ -2832,7 +2891,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Expanded(
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0F172A),
+                    backgroundColor:
+                        Theme.of(context).brightness == Brightness.dark
+                            ? AppColors.sapphireBright
+                            : const Color(0xFF0F172A),
                     foregroundColor: Colors.white,
                   ),
                   onPressed: () {
@@ -2891,9 +2953,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
               trailing: Text(
                 '₹${tot.toStringAsFixed(2)}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? AppColors.sapphireBright
+                      : const Color(0xFF0F172A),
                 ),
               ),
             ),
@@ -3192,6 +3256,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               'GSTR-9 Annual Summary',
                             ].map((rep) {
                               final isSel = _selectedReport == rep;
+                              final isDark = theme.brightness == Brightness.dark;
+                              final selBg = isDark
+                                  ? AppColors.sapphireBright
+                                  : const Color(0xFF0F172A);
                               return Padding(
                                 padding: const EdgeInsets.only(right: 6),
                                 child: ChoiceChip(
@@ -3201,18 +3269,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                         : rep,
                                   ),
                                   selected: isSel,
-                                  selectedColor: const Color(0xFF0F172A),
-                                  backgroundColor: const Color(0xFFF1F5F9),
+                                  selectedColor: selBg,
+                                  backgroundColor: theme.scaffoldBackgroundColor,
                                   side: BorderSide(
-                                    color: isSel
-                                        ? const Color(0xFF0F172A)
-                                        : const Color(0xFFCBD5E1),
+                                    color: isSel ? selBg : theme.dividerColor,
                                     width: isSel ? 1 : 0.8,
                                   ),
                                   labelStyle: TextStyle(
-                                    color: isSel
-                                        ? Colors.white
-                                        : const Color(0xFF334155),
+                                    color: isSel ? Colors.white : onSurface,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 11.5,
                                   ),
@@ -3232,22 +3296,22 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           initialValue: _selectedFy,
                           decoration: InputDecoration(
                             filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
+                            fillColor: theme.scaffoldBackgroundColor,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                              borderSide: BorderSide(color: theme.dividerColor),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                              borderSide: BorderSide(color: theme.dividerColor),
                             ),
-                            focusedBorder: const OutlineInputBorder(
-                              borderRadius: BorderRadius.all(Radius.circular(12)),
-                              borderSide: BorderSide(color: Color(0xFF0F172A), width: 1.5),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: const BorderRadius.all(Radius.circular(12)),
+                              borderSide: BorderSide(color: theme.colorScheme.primary, width: 1.5),
                             ),
                             labelText: 'Financial Year (FY)',
-                            prefixIcon: const Icon(Icons.date_range_rounded,
-                                color: Color(0xFF0F172A), size: 20),
+                            prefixIcon: Icon(Icons.date_range_rounded,
+                                color: onSurface, size: 20),
                             contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 10),
                           ),
@@ -3304,40 +3368,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 14, vertical: 12),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
+                                color: theme.scaffoldBackgroundColor,
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                                border: Border.all(color: theme.dividerColor),
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.calendar_month_rounded,
-                                      color: Color(0xFF0F172A), size: 20),
+                                  Icon(Icons.calendar_month_rounded,
+                                      color: onSurface, size: 20),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
                                       'Tax Month: $_monthLabel',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
-                                        color: Color(0xFF0F172A),
+                                        color: onSurface,
                                       ),
                                     ),
                                   ),
-                                  const Icon(Icons.arrow_drop_down,
-                                      color: Color(0xFF64748B)),
+                                  Icon(Icons.arrow_drop_down,
+                                      color: onSurface.withValues(alpha: 0.65)),
                                 ],
                               ),
                             ),
                           ),
 
                         if (_selectedReport == 'Payment Collection') ...[
-                          const Text(
+                          Text(
                             'PAYMENT DATE RANGE',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 0.6,
-                              color: Color(0xFF64748B),
+                              color: onSurface.withValues(alpha: 0.65),
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -3347,14 +3411,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 child: OutlinedButton.icon(
                                   onPressed: _chooseFromDate,
                                   style: OutlinedButton.styleFrom(
-                                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                    foregroundColor: onSurface,
+                                    side: BorderSide(color: theme.dividerColor),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     padding: const EdgeInsets.symmetric(vertical: 10),
                                   ),
-                                  icon: const Icon(Icons.date_range,
-                                      size: 16, color: Color(0xFF0F172A)),
+                                  icon: Icon(Icons.date_range,
+                                      size: 16, color: onSurface),
                                   label: Text(
                                     'From\n${_date(_fromDate)}',
                                     textAlign: TextAlign.center,
@@ -3368,14 +3433,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 child: OutlinedButton.icon(
                                   onPressed: _chooseToDate,
                                   style: OutlinedButton.styleFrom(
-                                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                    foregroundColor: onSurface,
+                                    side: BorderSide(color: theme.dividerColor),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     padding: const EdgeInsets.symmetric(vertical: 10),
                                   ),
-                                  icon: const Icon(Icons.event,
-                                      size: 16, color: Color(0xFF0F172A)),
+                                  icon: Icon(Icons.event,
+                                      size: 16, color: onSurface),
                                   label: Text(
                                     'To\n${_date(_toDate)}',
                                     textAlign: TextAlign.center,
@@ -3389,8 +3455,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           const SizedBox(height: 4),
                           Text(
                             'Selected Range: $_dateRangeLabel',
-                            style: const TextStyle(
-                              color: Color(0xFF64748B),
+                            style: TextStyle(
+                              color: onSurface.withValues(alpha: 0.65),
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
                             ),
@@ -3415,12 +3481,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                         fontWeight: FontWeight.bold, fontSize: 13),
                                   ),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0F172A),
+                                    backgroundColor:
+                                        theme.brightness == Brightness.dark
+                                            ? AppColors.sapphireBright
+                                            : const Color(0xFF0F172A),
                                     foregroundColor: Colors.white,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12),
-                                      side: const BorderSide(
-                                          color: Color(0xFF334155), width: 0.8),
                                     ),
                                     elevation: 2,
                                   ),
@@ -3459,28 +3526,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               child: OutlinedButton.icon(
                                 onPressed: _isExporting ? null : _exportPdf,
                                 icon: _isExporting
-                                    ? const SizedBox(
+                                    ? SizedBox(
                                         width: 16,
                                         height: 16,
                                         child: CircularProgressIndicator(
                                           strokeWidth: 2,
-                                          color: Color(0xFF0F172A),
+                                          color: onSurface,
                                         ),
                                       )
-                                    : const Icon(Icons.print_rounded,
-                                        size: 18, color: Color(0xFF0F172A)),
+                                    : Icon(Icons.print_rounded,
+                                        size: 18, color: onSurface),
                                 label: Text(
                                   _isExporting
                                       ? 'Preparing PDF...'
                                       : 'Preview / Print',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 12.5,
-                                    color: Color(0xFF0F172A),
+                                    color: onSurface,
                                   ),
                                 ),
                                 style: OutlinedButton.styleFrom(
-                                  side: const BorderSide(color: Color(0xFF0F172A)),
+                                  side: BorderSide(color: theme.dividerColor),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),
@@ -3492,21 +3559,29 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             Expanded(
                               child: OutlinedButton.icon(
                                 onPressed: _exportTallyXml,
-                                icon: const Icon(
+                                icon: Icon(
                                   Icons.code_rounded,
                                   size: 18,
-                                  color: Color(0xFF1E3A8A),
+                                  color: theme.brightness == Brightness.dark
+                                      ? AppColors.sapphireBright
+                                      : const Color(0xFF1E3A8A),
                                 ),
-                                label: const Text(
+                                label: Text(
                                   'Tally XML',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 12.5,
-                                    color: Color(0xFF1E3A8A),
+                                    color: theme.brightness == Brightness.dark
+                                        ? AppColors.sapphireBright
+                                        : const Color(0xFF1E3A8A),
                                   ),
                                 ),
                                 style: OutlinedButton.styleFrom(
-                                  side: const BorderSide(color: Color(0xFF1E3A8A)),
+                                  side: BorderSide(
+                                    color: theme.brightness == Brightness.dark
+                                        ? AppColors.sapphireBright
+                                        : const Color(0xFF1E3A8A),
+                                  ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/database_helper.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class InvoiceSettingsScreen extends StatefulWidget {
   const InvoiceSettingsScreen({super.key});
@@ -16,7 +17,6 @@ class _InvoiceSettingsScreenState
     extends State<InvoiceSettingsScreen> {
   static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   final TextEditingController gstController =
       TextEditingController();
@@ -262,12 +262,14 @@ class _InvoiceSettingsScreenState
   Widget settingCard({
     required Widget child,
   }) {
+    final theme = Theme.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: theme.dividerColor),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.05),
@@ -291,10 +293,10 @@ class _InvoiceSettingsScreenState
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w700,
-          color: darkBlack,
+          color: Theme.of(context).colorScheme.onSurface,
         ),
       ),
     );
@@ -306,8 +308,15 @@ class _InvoiceSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryRed;
+    final btnBg = isDark ? AppColors.sapphire : primaryRed;
+
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       appBar: AppBar(
         backgroundColor: darkBlack,
@@ -322,9 +331,9 @@ class _InvoiceSettingsScreenState
       ),
 
       body: isLoading
-          ? const Center(
+          ? Center(
               child: CircularProgressIndicator(
-                color: primaryRed,
+                color: accent,
               ),
             )
           : SafeArea(
@@ -338,12 +347,12 @@ class _InvoiceSettingsScreenState
                     // INVOICE NUMBER
                     // ==================================================
 
-                    const Text(
+                    Text(
                       'INVOICE NUMBER',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: primaryRed,
+                        color: accent,
                         letterSpacing: 0.8,
                       ),
                     ),
@@ -361,37 +370,37 @@ class _InvoiceSettingsScreenState
                                 width: 46,
                                 height: 46,
                                 decoration: BoxDecoration(
-                                  color: primaryRed
-                                      .withValues(alpha: 0.10),
+                                  color: accent.withValues(alpha: 0.12),
                                   borderRadius:
                                       BorderRadius.circular(12),
                                 ),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.receipt_long,
-                                  color: primaryRed,
+                                  color: accent,
                                 ),
                               ),
 
                               const SizedBox(width: 14),
 
-                              const Expanded(
+                              Expanded(
                                 child: Text(
                                   'Invoice Prefix',
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight:
                                         FontWeight.w700,
+                                    color: onSurface,
                                   ),
                                 ),
                               ),
 
                               Text(
                                 _invoicePrefixDisplay,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 15,
                                   fontWeight:
                                       FontWeight.w800,
-                                  color: darkBlack,
+                                  color: onSurface,
                                 ),
                               ),
                             ],
@@ -405,31 +414,32 @@ class _InvoiceSettingsScreenState
 
                           Row(
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.numbers,
-                                color: primaryRed,
+                                color: accent,
                               ),
 
                               const SizedBox(width: 12),
 
-                              const Expanded(
+                              Expanded(
                                 child: Text(
                                   'Next Invoice Number',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight:
                                         FontWeight.w600,
+                                    color: onSurface,
                                   ),
                                 ),
                               ),
 
                               Text(
                                 nextInvoiceNumber,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 15,
                                   fontWeight:
                                       FontWeight.w800,
-                                  color: primaryRed,
+                                  color: accent,
                                 ),
                               ),
                             ],
@@ -439,30 +449,32 @@ class _InvoiceSettingsScreenState
 
                           Text(
                             'Active prefix is $_invoicePrefixDisplay (configured in Business Profile). You can edit, customize, or backdate invoice numbers on the Create Invoice screen.',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: Colors.grey,
+                              color: muted,
                             ),
                           ),
                           const Divider(height: 22),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             value: fySeriesEnabled,
-                            activeThumbColor: primaryRed,
-                            title: const Text(
+                            activeThumbColor: accent,
+                            title: Text(
                               'FY-Wise Invoice Number Series',
                               style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w700,
+                                color: onSurface,
                               ),
                             ),
                             subtitle: Text(
                               'Auto-reset 0001 per Financial Year (e.g. PSTC/${DatabaseHelper.currentShortFyTag()}/0001)',
-                              style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                              style: TextStyle(fontSize: 11.5, color: muted),
                             ),
                             onChanged: (val) async {
                               final prefs = await SharedPreferences.getInstance();
                               await prefs.setBool('invoice_fy_series_enabled', val);
+                              FirestoreSyncService.markAppSettingsDirtyAndSync();
                               if (!mounted) return;
                               setState(() => fySeriesEnabled = val);
                               await loadNextInvoiceNumber();
@@ -476,12 +488,12 @@ class _InvoiceSettingsScreenState
                     // GST SETTINGS
                     // ==================================================
 
-                    const Text(
+                    Text(
                       'GST SETTINGS',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: primaryRed,
+                        color: accent,
                         letterSpacing: 0.8,
                       ),
                     ),
@@ -507,13 +519,13 @@ class _InvoiceSettingsScreenState
                               hintText: '18',
                               suffixText: '%',
                               prefixIcon:
-                                  const Icon(
+                                  Icon(
                                 Icons.percent,
-                                color: primaryRed,
+                                color: accent,
                               ),
                               filled: true,
                               fillColor:
-                                  background,
+                                  theme.scaffoldBackgroundColor,
                               border:
                                   OutlineInputBorder(
                                 borderRadius:
@@ -543,13 +555,13 @@ class _InvoiceSettingsScreenState
                             decoration:
                                 InputDecoration(
                               prefixIcon:
-                                  const Icon(
+                                  Icon(
                                 Icons.account_balance,
-                                color: primaryRed,
+                                color: accent,
                               ),
                               filled: true,
                               fillColor:
-                                  background,
+                                  theme.scaffoldBackgroundColor,
                               border:
                                   OutlineInputBorder(
                                 borderRadius:
@@ -610,12 +622,12 @@ class _InvoiceSettingsScreenState
                     // DATE FORMAT
                     // ==================================================
 
-                    const Text(
+                    Text(
                       'DATE FORMAT',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: primaryRed,
+                        color: accent,
                         letterSpacing: 0.8,
                       ),
                     ),
@@ -636,13 +648,13 @@ class _InvoiceSettingsScreenState
                             decoration:
                                 InputDecoration(
                               prefixIcon:
-                                  const Icon(
+                                  Icon(
                                 Icons.calendar_month,
-                                color: primaryRed,
+                                color: accent,
                               ),
                               filled: true,
                               fillColor:
-                                  background,
+                                  theme.scaffoldBackgroundColor,
                               border:
                                   OutlineInputBorder(
                                 borderRadius:
@@ -698,8 +710,7 @@ class _InvoiceSettingsScreenState
                                 : saveSettings,
                         style:
                             ElevatedButton.styleFrom(
-                          backgroundColor:
-                              primaryRed,
+                          backgroundColor: btnBg,
                           foregroundColor:
                               Colors.white,
                           shape:

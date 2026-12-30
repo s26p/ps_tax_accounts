@@ -20,7 +20,6 @@ class AddPaymentScreen extends StatefulWidget {
 class _AddPaymentScreenState extends State<AddPaymentScreen> {
   static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   final TextEditingController amountController =
       TextEditingController();
@@ -47,9 +46,11 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
   bool isSaving = false;
   bool isLoading = true;
+  bool _hasLoadedInitialMode = false;
 
   double totalInvoiced = 0.0;
   double totalPaid = 0.0;
+  double totalTds = 0.0;
   double outstanding = 0.0;
   double advanceCredit = 0.0;
   double creditNotesTotal = 0.0;
@@ -97,6 +98,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       final paid =
           await database.getCustomerTotalPaid(customerId);
 
+      final tdsTotal =
+          await database.getCustomerTotalTds(customerId);
+
       final netOutstanding =
           await database.getCustomerNetBalance(customerId);
 
@@ -134,11 +138,16 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
       setState(() {
         availablePaymentModes = enabledModes;
-        selectedPaymentMode = enabledModes.contains(defaultMode)
-            ? defaultMode
-            : enabledModes.first;
+        if (!_hasLoadedInitialMode ||
+            !enabledModes.contains(selectedPaymentMode)) {
+          selectedPaymentMode = enabledModes.contains(defaultMode)
+              ? defaultMode
+              : enabledModes.first;
+        }
+        _hasLoadedInitialMode = true;
         totalInvoiced = invoiced;
         totalPaid = paid;
+        totalTds = tdsTotal;
         outstanding = netOutstanding < 0 ? 0 : netOutstanding;
         advanceCredit = netOutstanding < -0.005 ? -netOutstanding : 0.0;
         creditNotesTotal = crTotal;
@@ -322,6 +331,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
       final updatedPaid =
           await database.getCustomerTotalPaid(customerId);
 
+      final updatedTds =
+          await database.getCustomerTotalTds(customerId);
+
       final updatedOutstanding =
           await database.getCustomerNetBalance(customerId);
 
@@ -329,6 +341,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
       setState(() {
         totalPaid = updatedPaid;
+        totalTds = updatedTds;
         outstanding =
             updatedOutstanding < 0 ? 0 : updatedOutstanding;
         advanceCredit =
@@ -403,6 +416,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final customerName =
         (widget.customer['business_name'] ??
                 widget.customer['name'] ??
@@ -413,7 +428,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         (widget.customer['mobile'] ?? '').toString();
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       // ========================================================
       // APP BAR
@@ -615,28 +630,63 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       ],
                     ),
 
-                    if (creditNotesTotal > 0.005 || advanceCredit > 0.005) ...[
+                    if (totalTds > 0.005 ||
+                        creditNotesTotal > 0.005 ||
+                        advanceCredit > 0.005) ...[
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
                         children: [
+                          if (totalTds > 0.005)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F766E)
+                                    .withValues(alpha: isDark ? 0.22 : 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF0F766E)
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Text(
+                                'TDS Credited (26AS): ${_money(totalTds)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDark
+                                      ? const Color(0xFF5EEAD4)
+                                      : const Color(0xFF0F766E),
+                                ),
+                              ),
+                            ),
                           if (creditNotesTotal > 0.005)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 6),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFECFDF5),
+                                color: isDark
+                                    ? const Color(0xFF065F46)
+                                        .withValues(alpha: 0.28)
+                                    : const Color(0xFFECFDF5),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                    color: const Color(0xFFA7F3D0)),
+                                  color: isDark
+                                      ? const Color(0xFF34D399)
+                                          .withValues(alpha: 0.4)
+                                      : const Color(0xFFA7F3D0),
+                                ),
                               ),
                               child: Text(
                                 'Credit Notes Applied: ${_money(creditNotesTotal)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  color: Color(0xFF065F46),
+                                  color: isDark
+                                      ? const Color(0xFF6EE7B7)
+                                      : const Color(0xFF065F46),
                                 ),
                               ),
                             ),
@@ -645,17 +695,26 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 6),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
+                                color: isDark
+                                    ? const Color(0xFF1E40AF)
+                                        .withValues(alpha: 0.28)
+                                    : const Color(0xFFEFF6FF),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                    color: const Color(0xFFBFDBFE)),
+                                  color: isDark
+                                      ? const Color(0xFF60A5FA)
+                                          .withValues(alpha: 0.4)
+                                      : const Color(0xFFBFDBFE),
+                                ),
                               ),
                               child: Text(
                                 'Advance Credit: ${_money(advanceCredit)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  color: Color(0xFF1E40AF),
+                                  color: isDark
+                                      ? const Color(0xFF93C5FD)
+                                      : const Color(0xFF1E40AF),
                                 ),
                               ),
                             ),
@@ -673,16 +732,16 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                         isExpanded: true,
                         decoration: InputDecoration(
                           filled: true,
-                          fillColor: Colors.white,
+                          fillColor: theme.cardColor,
                           contentPadding: const EdgeInsets.symmetric(
                               horizontal: 14, vertical: 14),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide(color: Colors.grey.shade300),
+                            borderSide: BorderSide(color: theme.dividerColor),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide(color: Colors.grey.shade300),
+                            borderSide: BorderSide(color: theme.dividerColor),
                           ),
                         ),
                         items: [
@@ -721,12 +780,12 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                     // PAYMENT DETAILS TITLE
                     // ==========================================
 
-                    const Text(
+                    Text(
                       'Payment Details',
                       style: TextStyle(
                         fontSize: 21,
                         fontWeight: FontWeight.bold,
-                        color: darkBlack,
+                        color: theme.colorScheme.onSurface,
                       ),
                     ),
 
@@ -748,21 +807,21 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       ),
 
                       decoration: InputDecoration(
-                        prefixIcon: const Icon(
+                        prefixIcon: Icon(
                           Icons.currency_rupee_rounded,
-                          color: Color(0xFF0F172A),
+                          color: theme.colorScheme.onSurface,
                         ),
 
                         hintText: 'Enter payment amount',
 
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: theme.cardColor,
 
                         border: OutlineInputBorder(
                           borderRadius:
                               BorderRadius.circular(14),
                           borderSide: BorderSide(
-                            color: Colors.grey.shade300,
+                            color: theme.dividerColor,
                           ),
                         ),
 
@@ -771,7 +830,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                           borderRadius:
                               BorderRadius.circular(14),
                           borderSide: BorderSide(
-                            color: Colors.grey.shade300,
+                            color: theme.dividerColor,
                           ),
                         ),
 
@@ -779,9 +838,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                             OutlineInputBorder(
                           borderRadius:
                               BorderRadius.circular(14),
-                          borderSide:
-                              const BorderSide(
-                            color: Color(0xFF0F172A),
+                          borderSide: BorderSide(
+                            color: theme.colorScheme.primary,
                             width: 1.5,
                           ),
                         ),
@@ -811,14 +869,14 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                         ),
                         hintText: '0.00 (Credited to invoice & 26AS tracker)',
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: theme.cardColor,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.grey.shade300),
+                          borderSide: BorderSide(color: theme.dividerColor),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: Colors.grey.shade300),
+                          borderSide: BorderSide(color: theme.dividerColor),
                         ),
                       ),
                     ),
@@ -860,19 +918,19 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                         ),
 
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: theme.cardColor,
                           borderRadius:
                               BorderRadius.circular(14),
                           border: Border.all(
-                            color: Colors.grey.shade300,
+                            color: theme.dividerColor,
                           ),
                         ),
 
                         child: Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.calendar_month_rounded,
-                              color: Color(0xFF0F172A),
+                              color: theme.colorScheme.onSurface,
                               size: 23,
                             ),
 
@@ -883,9 +941,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                                 _formatDate(
                                   selectedDate,
                                 ),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 15,
-                                  color: darkBlack,
+                                  color: theme.colorScheme.onSurface,
                                   fontWeight:
                                       FontWeight.w500,
                                 ),
@@ -921,11 +979,11 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       ),
 
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: theme.cardColor,
                         borderRadius:
                             BorderRadius.circular(14),
                         border: Border.all(
-                          color: Colors.grey.shade300,
+                          color: theme.dividerColor,
                         ),
                       ),
 
@@ -986,16 +1044,16 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                             'Enter payment notes if needed...',
 
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: theme.cardColor,
 
                         alignLabelWithHint: true,
 
-                        prefixIcon: const Padding(
+                        prefixIcon: Padding(
                           padding:
-                              EdgeInsets.only(bottom: 60),
+                              const EdgeInsets.only(bottom: 60),
                           child: Icon(
                             Icons.notes_rounded,
-                            color: Color(0xFF0F172A),
+                            color: theme.colorScheme.onSurface,
                           ),
                         ),
 
@@ -1003,7 +1061,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                           borderRadius:
                               BorderRadius.circular(14),
                           borderSide: BorderSide(
-                            color: Colors.grey.shade300,
+                            color: theme.dividerColor,
                           ),
                         ),
 
@@ -1012,7 +1070,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                           borderRadius:
                               BorderRadius.circular(14),
                           borderSide: BorderSide(
-                            color: Colors.grey.shade300,
+                            color: theme.dividerColor,
                           ),
                         ),
 
@@ -1020,9 +1078,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                             OutlineInputBorder(
                           borderRadius:
                               BorderRadius.circular(14),
-                          borderSide:
-                              const BorderSide(
-                            color: Color(0xFF0F172A),
+                          borderSide: BorderSide(
+                            color: theme.colorScheme.primary,
                             width: 1.5,
                           ),
                         ),
@@ -1091,11 +1148,13 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                       padding: const EdgeInsets.all(14),
 
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
+                        color: isDark
+                            ? theme.cardColor
+                            : const Color(0xFFF1F5F9),
                         borderRadius:
                             BorderRadius.circular(13),
                         border: Border.all(
-                          color: const Color(0xFFE2E8F0),
+                          color: theme.dividerColor,
                         ),
                       ),
 
@@ -1104,9 +1163,9 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                             CrossAxisAlignment.start,
 
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.info_outline_rounded,
-                            color: Color(0xFF0F172A),
+                            color: theme.colorScheme.onSurface,
                             size: 20,
                           ),
 
@@ -1117,8 +1176,8 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                               'Payments automatically settle unpaid invoices oldest-first (FIFO), or apply directly to a chosen invoice. Any excess stays as customer advance credit.',
                               style: TextStyle(
                                 fontSize: 12,
-                                color:
-                                    Colors.grey.shade700,
+                                color: theme.colorScheme.onSurface
+                                    .withValues(alpha: 0.72),
                                 height: 1.4,
                               ),
                             ),
@@ -1140,10 +1199,10 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   Widget _sectionLabel(String title) {
     return Text(
       title,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.bold,
-        color: darkBlack,
+        color: Theme.of(context).colorScheme.onSurface,
       ),
     );
   }

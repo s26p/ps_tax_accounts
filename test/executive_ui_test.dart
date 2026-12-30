@@ -5,13 +5,13 @@ import 'package:ps_tax_accounts/theme/app_theme.dart';
 import 'package:ps_tax_accounts/widgets/executive_ui.dart';
 
 void main() {
-  group('Executive UI Components & Release Metadata v1.2.1', () {
-    test('AppUpdateService targets v1.2.1 and upgrades from v1.2.0 cleanly', () {
-      expect(AppUpdateService.currentVersion, '1.2.1');
+  group('Executive UI Components & Release Metadata v1.2.2', () {
+    test('AppUpdateService targets v1.2.2 and upgrades from v1.2.1 cleanly', () {
+      expect(AppUpdateService.currentVersion, '1.2.2');
       expect(
         AppUpdateService.isReleaseNewer(
-          tagName: 'v1.2.1-latest',
-          localVersion: '1.2.0',
+          tagName: 'v1.2.2-latest',
+          localVersion: '1.2.1',
         ),
         isTrue,
       );

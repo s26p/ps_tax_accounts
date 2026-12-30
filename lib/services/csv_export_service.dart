@@ -71,16 +71,23 @@ class CsvExportService {
       'Outflow (-)',
     ]));
     for (final e in entries) {
-      final isIn = (e['type'] ?? '').toString().toUpperCase() == 'IN';
+      final entryType = (e['type'] ?? '').toString().trim().toUpperCase();
       final amt = (e['amount'] as num?)?.toDouble() ?? 0.0;
+      final isIn = entryType == 'IN';
+      final isContra = entryType == 'CONTRA';
+      final typeLabel = isContra
+          ? 'CONTRA'
+          : (isIn ? 'CASH IN' : 'CASH OUT');
+      final inflowStr = isIn ? amt.toStringAsFixed(2) : '0.00';
+      final outflowStr = (isIn || isContra) ? '0.00' : amt.toStringAsFixed(2);
       buf.writeln(_row([
         e['date'] ?? '',
-        isIn ? 'CASH IN' : 'CASH OUT',
+        typeLabel,
         e['title'] ?? '',
         e['subtitle'] ?? '',
         e['mode'] ?? '',
-        isIn ? amt.toStringAsFixed(2) : '0.00',
-        isIn ? '0.00' : amt.toStringAsFixed(2),
+        inflowStr,
+        outflowStr,
       ]));
     }
     return buf.toString();

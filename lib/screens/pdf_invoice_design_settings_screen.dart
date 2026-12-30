@@ -986,11 +986,11 @@ class _PdfInvoiceDesignSettingsScreenState
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       if (bytes.isEmpty) {
-        _showMessage('Unable to read image bytes. Choose a PNG or JPG under 1 MB.');
+        _showMessage('Unable to read image bytes. Choose a PNG or JPG under 180 KB.');
         return;
       }
-      if (bytes.length > 1024 * 1024) {
-        _showMessage('Image is too large (${(bytes.length / 1024).toStringAsFixed(0)} KB). Keep under 1 MB.');
+      if (bytes.length > 180 * 1024) {
+        _showMessage('Image is too large (${(bytes.length / 1024).toStringAsFixed(0)} KB). Keep under 180 KB so Cloud Sync preserves it.');
         return;
       }
       final b64 = base64Encode(bytes);

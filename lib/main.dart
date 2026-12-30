@@ -110,12 +110,13 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
     });
   }
 
-  Widget _loadingScaffold() {
-    return const Scaffold(
-      backgroundColor: Color(0xFFF8FAFC),
+  Widget _loadingScaffold(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: Center(
         child: CircularProgressIndicator(
-          color: Color(0xFF0F172A),
+          color: theme.colorScheme.primary,
         ),
       ),
     );
@@ -145,7 +146,7 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
               future: _localLoginFuture,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
-                  return _loadingScaffold();
+                  return _loadingScaffold(context);
                 }
                 if (snapshot.data == true) {
                   _scheduleSessionState(true);
@@ -155,18 +156,25 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                 return const LoginScreen(isFirebaseAvailable: false);
               },
             )
-          : StreamBuilder<User?>(
+          : ValueListenableBuilder<bool>(
+              valueListenable: LoginScreen.authFlowInProgress,
+              builder: (context, authInProgress, _) => StreamBuilder<User?>(
               stream: FirebaseAuth.instance.authStateChanges(),
               builder: (context, snapshot) {
+                if (authInProgress) {
+                  return const LoginScreen(isFirebaseAvailable: true);
+                }
                 if (snapshot.connectionState == ConnectionState.waiting) {
-                  return _loadingScaffold();
+                  return _loadingScaffold(context);
                 }
 
                 if (snapshot.hasError) {
+                  final errTheme = Theme.of(context);
+                  final onSurface = errTheme.colorScheme.onSurface;
                   return ValueListenableBuilder<String>(
                     valueListenable: AppStrings.locale,
                     builder: (context, _, _) => Scaffold(
-                      backgroundColor: const Color(0xFFF8FAFC),
+                      backgroundColor: errTheme.scaffoldBackgroundColor,
                       body: Center(
                         child: Padding(
                           padding: const EdgeInsets.all(28.0),
@@ -177,14 +185,14 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                                 width: 80,
                                 height: 80,
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF0F172A)
-                                      .withValues(alpha: 0.08),
+                                  color: errTheme.colorScheme.primary
+                                      .withValues(alpha: 0.10),
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.cloud_off_rounded,
                                   size: 40,
-                                  color: Color(0xFF0F172A),
+                                  color: errTheme.colorScheme.primary,
                                 ),
                               ),
                               const SizedBox(height: 20),
@@ -193,10 +201,10 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                                   'Cloud Connection Notice',
                                   'மேகக்கணி இணைப்பு தகவல்',
                                 ),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0F172A),
+                                  color: onSurface,
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -206,8 +214,10 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                                   'இணைய நிலையைச் சரிபார்க்க முடியவில்லை. உங்கள் உள்ளூர் கணக்குகளில் தொடரலாம்.',
                                 ),
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                    fontSize: 13, color: Colors.black54),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: onSurface.withValues(alpha: 0.65),
+                                ),
                               ),
                               const SizedBox(height: 24),
                               SizedBox(
@@ -307,7 +317,7 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                   future: _offlineLoginFuture,
                   builder: (context, offlineSnap) {
                     if (offlineSnap.connectionState == ConnectionState.waiting) {
-                      return _loadingScaffold();
+                      return _loadingScaffold(context);
                     }
                     if (offlineSnap.data == true) {
                       _scheduleSessionState(true);
@@ -318,6 +328,7 @@ class _PSTaxAccountsAppState extends State<PSTaxAccountsApp> {
                   },
                 );
               },
+            ),
             ),
         );
       },

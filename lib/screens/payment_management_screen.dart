@@ -102,8 +102,12 @@ class _PaymentManagementScreenState
       final summary = accountSummaries[id];
       final totalInvoiced = summary?['invoiced'] ?? 0.0;
       final totalPaid = summary?['paid'] ?? 0.0;
+      final totalSettled = totalPaid +
+          (summary?['tds'] ?? 0.0) +
+          (summary?['credit_notes'] ?? 0.0);
       final outstanding = summary?['outstanding'] ?? 0.0;
-      final status = statusText(totalInvoiced, outstanding, totalPaid: totalPaid);
+      final status =
+          statusText(totalInvoiced, outstanding, totalPaid: totalSettled);
 
       if (_selectedStatus != 'ALL' && status != _selectedStatus) {
         return false;
@@ -175,8 +179,9 @@ class _PaymentManagementScreenState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       // ========================================================
       // APP BAR
@@ -389,8 +394,10 @@ class _PaymentManagementScreenState
       'NO INVOICE',
     ];
 
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Container(
-      color: Colors.white,
+      color: theme.cardColor,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
       child: Column(
         children: [
@@ -428,12 +435,18 @@ class _PaymentManagementScreenState
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: selected ? Colors.white : const Color(0xFF0F172A),
+                      color: selected
+                          ? Colors.white
+                          : theme.colorScheme.onSurface,
                     ),
                   ),
                   selected: selected,
-                  selectedColor: const Color(0xFF0F172A),
-                  backgroundColor: const Color(0xFFF1F5F9),
+                  selectedColor: isDark
+                      ? AppColors.sapphireBright
+                      : const Color(0xFF0F172A),
+                  backgroundColor: isDark
+                      ? theme.scaffoldBackgroundColor
+                      : const Color(0xFFF1F5F9),
                   onSelected: (_) {
                     setState(() => _selectedStatus = status);
                   },
@@ -470,11 +483,16 @@ class _PaymentManagementScreenState
     final summary = accountSummaries[customerId];
     final totalInvoiced = summary?['invoiced'] ?? 0.0;
     final totalPaid = summary?['paid'] ?? 0.0;
+    final totalSettled = totalPaid +
+        (summary?['tds'] ?? 0.0) +
+        (summary?['credit_notes'] ?? 0.0);
     final outstanding = summary?['outstanding'] ?? 0.0;
     final netBalance = summary?['net_balance'] ?? outstanding;
 
-    final color = statusColor(totalInvoiced, outstanding, totalPaid: totalPaid);
-    final status = statusText(totalInvoiced, outstanding, totalPaid: totalPaid);
+    final color =
+        statusColor(totalInvoiced, outstanding, totalPaid: totalSettled);
+    final status =
+        statusText(totalInvoiced, outstanding, totalPaid: totalSettled);
 
     return Card(
           margin: const EdgeInsets.only(bottom: 14),
@@ -530,12 +548,11 @@ class _PaymentManagementScreenState
                                 ? 'Customer'
                                 : customerName,
 
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 17,
                               fontWeight:
                                   FontWeight.bold,
-                              color:
-                                  Color(0xFF0F172A),
+                              color: Theme.of(context).colorScheme.onSurface,
                             ),
                           ),
 
@@ -690,10 +707,10 @@ class _PaymentManagementScreenState
                     style:
                         OutlinedButton.styleFrom(
                       foregroundColor:
-                          const Color(0xFF0F172A),
+                          Theme.of(context).colorScheme.onSurface,
 
-                      side: const BorderSide(
-                        color: Color(0xFFCBD5E1),
+                      side: BorderSide(
+                        color: Theme.of(context).dividerColor,
                       ),
 
                       shape:
@@ -720,17 +737,19 @@ class _PaymentManagementScreenState
     required IconData icon,
     Color accentColor = const Color(0xFF0F172A),
   }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final effectiveAccent =
+        (isDark && accentColor == const Color(0xFF0F172A))
+            ? AppColors.sapphireBright
+            : accentColor;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Colors.white, Color(0xFFF8FAFC)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: const Color(0xFFE2E8F0),
+          color: theme.dividerColor,
         ),
       ),
       child: Column(
@@ -739,23 +758,23 @@ class _PaymentManagementScreenState
           Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: accentColor.withValues(alpha: 0.12),
+              color: effectiveAccent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(7),
             ),
             child: Icon(
               icon,
               size: 16,
-              color: accentColor,
+              color: effectiveAccent,
             ),
           ),
           const SizedBox(height: 6),
           Text(
             title.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 9.5,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.4,
-              color: Color(0xFF64748B),
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
             ),
           ),
           const SizedBox(height: 2),
@@ -767,7 +786,7 @@ class _PaymentManagementScreenState
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                color: accentColor,
+                color: effectiveAccent,
               ),
             ),
           ),
@@ -792,7 +811,7 @@ class _PaymentManagementScreenState
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
 
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
@@ -967,18 +986,22 @@ class _PaymentManagementScreenState
           Text(
             title,
 
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
-              color: Colors.black87,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.78),
             ),
           ),
 
           Text(
             money(amount),
 
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.bold,
+              color: Theme.of(context).colorScheme.onSurface,
             ),
           ),
         ],

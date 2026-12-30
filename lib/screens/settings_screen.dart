@@ -257,15 +257,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _logout() async {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final btnBg = isDark ? AppColors.sapphire : primaryRed;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.logout_rounded, color: primaryRed, size: 24),
-            SizedBox(width: 10),
-            Text(
+            Icon(
+              Icons.logout_rounded,
+              color: isDark ? AppColors.crimson : primaryRed,
+              size: 24,
+            ),
+            const SizedBox(width: 10),
+            const Text(
               'Sign Out Session',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
@@ -283,7 +290,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: primaryRed,
+              backgroundColor: btnBg,
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
@@ -311,6 +318,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final preferences = await SharedPreferences.getInstance();
       await preferences.setBool('is_offline_mode', false);
       await preferences.setBool('is_logged_in', false);
+      await preferences.remove('logged_in_email');
       AppLockGate.setSessionActive(false);
 
       if (!mounted) return;
@@ -373,18 +381,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
         ),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           'Integrated Invoicing, GSTR-1 Compliance, Digital Signatures (DSC), '
           'Festival Greetings Studio, and Real-Time Cloud Synchronization.',
-          style: TextStyle(fontSize: 12, color: Colors.black87),
+          style: TextStyle(
+            fontSize: 12,
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.85),
+          ),
         ),
         const SizedBox(height: 12),
         Text(
           '• Office: ${address.isNotEmpty ? address : 'V.V complex, Sendurai 621714'}\n'
           '• Support Phone: ${mobile.isNotEmpty ? mobile : '+91 7339533148'}\n'
           '• Email: ${email.isNotEmpty ? email : 'pstaxconsultancyoffice@gmail.com'}',
-          style: const TextStyle(
-              fontSize: 11, color: Colors.black54, height: 1.5),
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
+            height: 1.5,
+          ),
         ),
       ],
     );
@@ -843,7 +857,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Widget? trailingWidget,
   }) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final onSurface = theme.colorScheme.onSurface;
+    final effectiveIconColor =
+        (isDark && iconColor == AppColors.obsidian)
+            ? AppColors.sapphireBright
+            : iconColor;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -856,13 +875,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: iconColor.withValues(alpha: 0.10),
+                  color: effectiveIconColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: iconColor.withValues(alpha: 0.22),
+                    color: effectiveIconColor.withValues(alpha: 0.24),
                   ),
                 ),
-                child: Icon(icon, color: iconColor, size: 20),
+                child: Icon(icon, color: effectiveIconColor, size: 20),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -920,7 +939,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
-    return Scaffold(
+    return ValueListenableBuilder<String>(
+      valueListenable: AppStrings.locale,
+      builder: (context, _, _) => Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Column(
@@ -1182,8 +1203,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _corporateTile(
                     icon: Icons.inventory_2_outlined,
                     iconColor: AppColors.slate,
-                    title: 'Data Management & Records Maintenance',
-                    subtitle: 'Customer database pruning, invoice archiving, and wipe',
+                    title: 'Data Management & Records Summary',
+                    subtitle: 'Live record counts, billing totals & collection summary',
                     onTap: _openDataManagement,
                   ),
                   _corporateTile(
@@ -1210,13 +1231,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     trailingWidget: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: primaryRed.withValues(alpha: 0.1),
+                        color: AppColors.crimson.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: const Text(
                         'LOGOUT',
                         style: TextStyle(
-                          color: primaryRed,
+                          color: AppColors.crimson,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
                         ),
@@ -1287,6 +1308,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

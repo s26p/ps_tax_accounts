@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -196,6 +195,8 @@ class FinalAccountsService {
         {'side': 'LIABILITY', 'label': 'Govt Fee Client Advances', 'amount': _r2(govtFeeNetRecoverable.abs())},
       if (closingBank < 0)
         {'side': 'LIABILITY', 'label': 'Bank Overdraft', 'amount': _r2(closingBank.abs())},
+      if (closingCash < 0)
+        {'side': 'LIABILITY', 'label': 'Cash Deficit / Petty Suspense', 'amount': _r2(closingCash.abs())},
       if (fixedAssetsClosingWdv > 0.01)
         {'side': 'ASSET', 'label': 'Fixed Assets (Net WDV)', 'amount': _r2(fixedAssetsClosingWdv)},
       if (closingStock > 0.01)
@@ -247,17 +248,7 @@ class FinalAccountsService {
   }
 
   static Future<Uint8List> generateFinalAccountsPdf(FinalAccountsSummary data) async {
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final prefs = await SharedPreferences.getInstance();
     final firmName = InvoicePdfService.firstNonEmpty([
@@ -284,7 +275,7 @@ class FinalAccountsService {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (_) => [
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,

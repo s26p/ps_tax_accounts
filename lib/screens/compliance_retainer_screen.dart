@@ -362,10 +362,11 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
         .toSet();
     final sentIds = <int>{};
 
+    final sTheme = Theme.of(context);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: sTheme.cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -385,10 +386,10 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                 children: [
                   Text(
                     'Bulk Compliance Docs Reminder (${sentIds.length}/${selectedIds.length} sent)',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
+                      color: sTheme.colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -498,7 +499,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -519,10 +520,10 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                   existing == null
                       ? 'Add Compliance Task'
                       : 'Edit Compliance Task',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.obsidian,
+                    color: Theme.of(ctx).colorScheme.onSurface,
                   ),
                 ),
                 if (errorMsg != null) ...[
@@ -746,7 +747,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -767,10 +768,10 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                   existing == null
                       ? 'Add Recurring Retainer'
                       : 'Edit Recurring Retainer',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    color: AppColors.obsidian,
+                    color: Theme.of(ctx).colorScheme.onSurface,
                   ),
                 ),
                 if (errorMsg != null) ...[
@@ -1135,8 +1136,10 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
         .where((f) => (f['status'] ?? '').toString().toUpperCase() == 'FILED')
         .length;
 
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -1205,7 +1208,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded),
         label: Text(
@@ -1262,6 +1265,8 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
           child: Row(
             children: ['ALL', 'PENDING', 'DOCS_RECEIVED', 'FILED'].map((st) {
               final sel = _statusFilter == st;
+              final theme = Theme.of(context);
+              final isDark = theme.brightness == Brightness.dark;
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -1269,9 +1274,11 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                       ? 'All Status'
                       : AppStrings.complianceStatusLabel(st)),
                   selected: sel,
-                  selectedColor: AppColors.obsidian,
+                  selectedColor:
+                      isDark ? AppColors.sapphireBright : AppColors.obsidian,
+                  backgroundColor: theme.cardColor,
                   labelStyle: TextStyle(
-                    color: sel ? Colors.white : AppColors.textPrimary,
+                    color: sel ? Colors.white : theme.colorScheme.onSurface,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1319,6 +1326,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
             }
             return Column(
               children: visibleFilings.map((f) {
+            final theme = Theme.of(context);
             final st = (f['status'] ?? 'PENDING').toString().toUpperCase();
             final overdueFlag = _isOverdue(f);
             final statusColor = st == 'FILED'
@@ -1331,7 +1339,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                 side: BorderSide(
                   color: overdueFlag
                       ? AppColors.crimsonBorder
-                      : AppColors.border,
+                      : theme.dividerColor,
                 ),
               ),
               child: Padding(
@@ -1345,15 +1353,16 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: AppColors.obsidian.withValues(alpha: 0.08),
+                            color: theme.scaffoldBackgroundColor,
                             borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: theme.dividerColor),
                           ),
                           child: Text(
                             '${f['filing_type']} • ${f['period_label']}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
-                              color: AppColors.obsidian,
+                              color: theme.colorScheme.onSurface,
                             ),
                           ),
                         ),
@@ -1394,7 +1403,8 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                         fontSize: 12,
                         color: overdueFlag
                             ? AppColors.crimson
-                            : AppColors.textSecondary,
+                            : theme.colorScheme.onSurface
+                                .withValues(alpha: 0.68),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1466,6 +1476,19 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                           icon: const Icon(Icons.delete_outline,
                               color: AppColors.crimson, size: 19),
                           onPressed: () async {
+                            final canDel = await DatabaseHelper.instance
+                                .canActiveStaffDelete();
+                            if (!canDel) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Delete permission is restricted for this Staff role.'),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
+                              return;
+                            }
                             final id = (f['id'] as num?)?.toInt() ?? 0;
                             if (id <= 0) return;
                             final ok = await _confirmDeleteDialog(
@@ -1504,12 +1527,17 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
   Widget _buildRetainersTab() {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final todayIso = today.toIso8601String().split('T').first;
     final dueCount = _retainers.where((r) {
+      final isActive = (r['is_active'] as num?)?.toInt() != 0;
       final nextDt = FinancialYear.parseDate(r['next_due_date']);
-      return (r['is_active'] as num?)?.toInt() != 0 &&
-          nextDt != null &&
+      final lastBilled = (r['last_billed_date'] ?? '').toString().trim();
+      final isDue = nextDt != null &&
           !DateTime(nextDt.year, nextDt.month, nextDt.day).isAfter(today);
+      return isActive && isDue && lastBilled != todayIso;
     }).length;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
@@ -1580,10 +1608,13 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Set up monthly/quarterly GST or Accounting retainers to generate bills in 1 tap.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                    ),
                   ),
                 ],
               ),
@@ -1593,7 +1624,8 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
           ..._retainers.map((r) {
             final nextDt = FinancialYear.parseDate(r['next_due_date']);
             final isDue = nextDt != null &&
-                !DateTime(nextDt.year, nextDt.month, nextDt.day).isAfter(today);
+                !DateTime(nextDt.year, nextDt.month, nextDt.day).isAfter(today) &&
+                (r['last_billed_date'] ?? '').toString().trim() != todayIso;
             final rate = (r['rate'] as num?)?.toDouble() ?? 0.0;
             final gstPct = (r['gst_percent'] as num?)?.toDouble() ?? 0.0;
 
@@ -1602,7 +1634,7 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: BorderSide(
-                  color: isDue ? AppColors.amberBorder : AppColors.border,
+                  color: isDue ? AppColors.amberBorder : theme.dividerColor,
                 ),
               ),
               child: Padding(
@@ -1616,15 +1648,20 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: AppColors.sapphireSoft,
+                            color: (isDark
+                                    ? AppColors.sapphireBright
+                                    : AppColors.sapphire)
+                                .withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             (r['frequency'] ?? 'MONTHLY').toString(),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
-                              color: AppColors.sapphire,
+                              color: isDark
+                                  ? AppColors.sapphireBright
+                                  : AppColors.sapphire,
                             ),
                           ),
                         ),
@@ -1649,10 +1686,10 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                         const Spacer(),
                         Text(
                           '₹${rate.toStringAsFixed(0)} + ${gstPct.toStringAsFixed(0)}% GST',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.obsidian,
+                            color: theme.colorScheme.onSurface,
                           ),
                         ),
                       ],
@@ -1667,18 +1704,20 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                     ),
                     Text(
                       (r['service_name'] ?? '').toString(),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
-                        color: AppColors.textSecondary,
+                        color: theme.colorScheme.onSurface
+                            .withValues(alpha: 0.68),
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       'Next Bill Date: ${_formatDate(r['next_due_date'])}'
                       '${(r['last_billed_date']?.toString().isNotEmpty == true) ? ' • Last: ${_formatDate(r['last_billed_date'])}' : ''}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.textMuted,
+                        color: theme.colorScheme.onSurface
+                            .withValues(alpha: 0.60),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -1686,7 +1725,9 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                       children: [
                         ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.obsidian,
+                            backgroundColor: isDark
+                                ? AppColors.sapphireBright
+                                : AppColors.obsidian,
                             foregroundColor: Colors.white,
                           ),
                           icon: const Icon(Icons.bolt_rounded, size: 16),
@@ -1712,6 +1753,19 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
                           icon: const Icon(Icons.delete_outline,
                               color: AppColors.crimson, size: 19),
                           onPressed: () async {
+                            final canDel = await DatabaseHelper.instance
+                                .canActiveStaffDelete();
+                            if (!canDel) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Delete permission is restricted for this Staff role.'),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
+                              return;
+                            }
                             final id = (r['id'] as num?)?.toInt() ?? 0;
                             if (id <= 0) return;
                             final ok = await _confirmDeleteDialog(
@@ -1745,22 +1799,23 @@ class _ComplianceRetainerScreenState extends State<ComplianceRetainerScreen>
   }
 
   Widget _kpiTile(String label, String val, Color color) {
+    final theme = Theme.of(context);
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: theme.cardColor,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.border),
+          border: Border.all(color: theme.dividerColor),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: AppColors.textSecondary,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
                 fontWeight: FontWeight.w600,
               ),
             ),

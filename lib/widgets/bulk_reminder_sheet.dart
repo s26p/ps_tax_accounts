@@ -20,7 +20,7 @@ class BulkReminderSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -144,10 +144,10 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
                       'Overdue Payment Reminders (${widget.overdueInvoices.length})',
                       'நிலுவை கட்டண நினைவூட்டல் (${widget.overdueInvoices.length})',
                     ),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16.5,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.obsidian,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),
@@ -157,9 +157,14 @@ class _BulkReminderSheetState extends State<BulkReminderSheet> {
                 ),
               ],
             ),
-            const Text(
+            Text(
               'Tap WhatsApp next to each party to send invoice amount + UPI/Bank details.',
-              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurface.withValues(
+                      alpha: 0.68,
+                    ),
+              ),
             ),
             if (_statusMessage != null) ...[
               const SizedBox(height: 8),

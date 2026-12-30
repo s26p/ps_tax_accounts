@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS customers (
     pan TEXT,
     dsc_expiry_date TEXT,
     dob TEXT,
+    gst_scheme TEXT,
     sync_id UUID NOT NULL DEFAULT gen_random_uuid(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     sgst NUMERIC(18,4) NOT NULL DEFAULT 0,
     igst NUMERIC(18,4) NOT NULL DEFAULT 0,
     gst_amount NUMERIC(18,4) NOT NULL,
+    govt_fee_reimbursement NUMERIC(18,4) NOT NULL DEFAULT 0,
     total NUMERIC(18,4) NOT NULL,
     payment_status TEXT NOT NULL DEFAULT 'PENDING',
     paid_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
@@ -210,8 +212,19 @@ CREATE INDEX IF NOT EXISTS idx_payments_org_invoice_date
 -- Idempotent column & constraint migrations for existing development databases
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS dsc_expiry_date TEXT;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS dob TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS gst_scheme TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS sync_id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS deleted_by TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS tds_amount NUMERIC(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS sync_id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS deleted_by TEXT;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS doc_type TEXT NOT NULL DEFAULT 'INVOICE';
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(18,4) NOT NULL DEFAULT 0;
@@ -222,9 +235,38 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS due_date TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS converted_from_id BIGINT;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS prepared_by TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS govt_fee_reimbursement NUMERIC(18,4) NOT NULL DEFAULT 0;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sync_id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS deleted_by TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS sac_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS sync_id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS deleted_by TEXT;
+ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 
 ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_org_number_unique;
 CREATE UNIQUE INDEX IF NOT EXISTS invoices_org_active_number_unique
     ON invoices (organization_id, invoice_number)
     WHERE deleted_at IS NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'customers_org_sync_unique') THEN
+        ALTER TABLE customers ADD CONSTRAINT customers_org_sync_unique UNIQUE (organization_id, sync_id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invoices_org_sync_unique') THEN
+        ALTER TABLE invoices ADD CONSTRAINT invoices_org_sync_unique UNIQUE (organization_id, sync_id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invoice_items_org_sync_unique') THEN
+        ALTER TABLE invoice_items ADD CONSTRAINT invoice_items_org_sync_unique UNIQUE (organization_id, sync_id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payments_org_sync_unique') THEN
+        ALTER TABLE payments ADD CONSTRAINT payments_org_sync_unique UNIQUE (organization_id, sync_id);
+    END IF;
+END $$;
 

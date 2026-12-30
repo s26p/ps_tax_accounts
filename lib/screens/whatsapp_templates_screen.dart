@@ -203,18 +203,23 @@ class _WhatsappTemplatesScreenState extends State<WhatsappTemplatesScreen>
         await _loadData();
       }
     } finally {
-      titleCtrl.dispose();
-      bodyCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        titleCtrl.dispose();
+        bodyCtrl.dispose();
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final activeTpl = _templates
         .where((t) => (t['id'] as num?)?.toInt() == _selectedTplId)
         .firstOrNull;
 
     return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -246,7 +251,7 @@ class _WhatsappTemplatesScreenState extends State<WhatsappTemplatesScreen>
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: () => _openTemplateDialog(),
         icon: const Icon(Icons.add_comment_rounded),
@@ -360,15 +365,26 @@ class _WhatsappTemplatesScreenState extends State<WhatsappTemplatesScreen>
                                       onPressed: body.isEmpty
                                           ? null
                                           : () async {
-                                              await PaymentReminderService
-                                                  .sendWhatsApp(
+                                              final sent =
+                                                  await PaymentReminderService
+                                                      .sendWhatsApp(
                                                 rawPhone:
                                                     (c['mobile'] ?? '').toString(),
                                                 message: body,
                                               );
-                                              if (mounted) {
+                                              if (!context.mounted) return;
+                                              if (sent) {
                                                 setState(() =>
                                                     _sentClientIds.add(cid));
+                                              } else {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Could not open WhatsApp on this device.',
+                                                    ),
+                                                  ),
+                                                );
                                               }
                                             },
                                       icon: Icon(
@@ -408,6 +424,40 @@ class _WhatsappTemplatesScreenState extends State<WhatsappTemplatesScreen>
                           icon: const Icon(Icons.delete_outline_rounded,
                               color: AppColors.crimson),
                           onPressed: () async {
+                            final canDel = await DatabaseHelper.instance
+                                .canActiveStaffDelete();
+                            if (!context.mounted) return;
+                            if (!canDel) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Delete permission is restricted for this Staff role.'),
+                                  backgroundColor: AppColors.crimson,
+                                ),
+                              );
+                              return;
+                            }
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (dCtx) => AlertDialog(
+                                title: const Text('Delete WhatsApp Template?'),
+                                content: Text('Delete "${t['title']}"?'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(dCtx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.red.shade700,
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    onPressed: () => Navigator.pop(dCtx, true),
+                                    child: const Text('Delete'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm != true) return;
                             await DatabaseHelper.instance
                                 .deleteWhatsappTemplate(id);
                             FirestoreSyncService.instance

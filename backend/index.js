@@ -102,6 +102,10 @@ const pool = new Pool({
   idleTimeoutMillis: 30000,
 });
 
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err?.code || err?.name || 'unknown');
+});
+
 // ------------------------------------------------------------
 // FIREBASE ADMIN INITIALIZATION
 // ------------------------------------------------------------
@@ -116,7 +120,7 @@ if (getApps().length === 0) {
 app.disable('x-powered-by');
 
 app.use(express.json({
-  limit: '1mb',
+  limit: '5mb',
 }));
 
 // ------------------------------------------------------------

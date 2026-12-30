@@ -77,8 +77,13 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
         widget.initialCustomerId ??
         (_customers.first['id'] as num).toInt();
     String formType = (existing?['form_type'] ?? '26Q').toString();
+    if (!const ['24Q', '26Q', '27Q'].contains(formType)) formType = '26Q';
     String quarter = (existing?['quarter'] ?? 'Q1').toString();
+    if (!const ['Q1', 'Q2', 'Q3', 'Q4'].contains(quarter)) quarter = 'Q1';
     String status = (existing?['status'] ?? 'DRAFT').toString();
+    if (!const ['DRAFT', 'CHALLAN_PAID', 'FILED'].contains(status)) {
+      status = 'DRAFT';
+    }
     String fy = (existing?['fy_label'] ?? _selectedFy).toString();
     if (fy == FinancialYear.allTime) fy = FinancialYear.current;
 
@@ -314,6 +319,8 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final totalTds = _entries.fold<double>(
       0.0,
       (s, e) => s + ((e['tds_deducted'] as num?)?.toDouble() ?? 0.0),
@@ -325,7 +332,7 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
     final diff = totalChallan - totalTds;
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -336,7 +343,9 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
           DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               dropdownColor: AppColors.obsidian,
-              value: _selectedFy,
+              value: FinancialYear.options.contains(_selectedFy)
+                  ? _selectedFy
+                  : FinancialYear.allTime,
               style: const TextStyle(color: Colors.white, fontSize: 12),
               items: FinancialYear.options
                   .map((f) => DropdownMenuItem(value: f, child: Text(f)))
@@ -385,7 +394,7 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: () => _openEntryDialog(),
         icon: const Icon(Icons.add_rounded),
@@ -394,13 +403,19 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
       body: Column(
         children: [
           Container(
-            color: Colors.white,
+            color: theme.cardColor,
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
                 Row(
                   children: [
-                    Expanded(child: _kpi('Deductee TDS', '₹${totalTds.toStringAsFixed(0)}', AppColors.obsidian)),
+                    Expanded(
+                      child: _kpi(
+                        'Deductee TDS',
+                        '₹${totalTds.toStringAsFixed(0)}',
+                        isDark ? AppColors.sapphireBright : AppColors.obsidian,
+                      ),
+                    ),
                     const SizedBox(width: 6),
                     Expanded(child: _kpi('Challan Paid', '₹${totalChallan.toStringAsFixed(0)}', AppColors.emerald)),
                     const SizedBox(width: 6),
@@ -452,10 +467,13 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _entries.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'No 24Q / 26Q / 27Q TDS entries logged for this filter.',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.68),
+                          ),
                         ),
                       )
                     : ListView.builder(
@@ -497,10 +515,42 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
                                 ],
                               ),
                               onLongPress: () async {
-                                if (!await DatabaseHelper.instance.canActiveStaffDelete()) {
+                                final canDel = await DatabaseHelper.instance
+                                    .canActiveStaffDelete();
+                                if (!context.mounted) return;
+                                if (!canDel) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Delete permission is restricted for this Staff role.'),
+                                      backgroundColor: AppColors.crimson,
+                                    ),
+                                  );
                                   return;
                                 }
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Delete TDS Return Entry?'),
+                                    content: Text('Remove ${e['deductee_name']} (${e['form_type']} ${e['quarter']})?'),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(dCtx, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: Colors.red.shade700,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        child: const Text('Delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
                                 await DatabaseHelper.instance.deleteTdsReturn(id);
+                                FirestoreSyncService.instance.triggerBackgroundSync();
                                 _loadData();
                               },
                             ),
@@ -523,7 +573,16 @@ class _TdsWorkbenchScreenState extends State<TdsWorkbenchScreen> {
       child: Column(
         children: [
           Text(val, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: c)),
-          Text(label, style: const TextStyle(fontSize: 10.5, color: AppColors.textSecondary)),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.68),
+            ),
+          ),
         ],
       ),
     );

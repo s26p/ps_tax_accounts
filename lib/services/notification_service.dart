@@ -78,7 +78,7 @@ class NotificationService {
     final bool? permissionGranted =
         await androidPlugin?.requestNotificationsPermission();
 
-    return permissionGranted ?? true;
+    return permissionGranted ?? false;
   }
 
   // ------------------------------------------------------------

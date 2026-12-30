@@ -4,8 +4,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../utils/financial_year.dart';
 import '../widgets/app_lock_gate.dart';
@@ -89,7 +87,7 @@ class GstTallyExportService {
         .replaceAll("'", '&apos;');
   }
 
-  static ({double taxable, double cgst, double sgst, double igst, double rate, String pos, bool isInterstate})
+  static ({double taxable, double govtFee, double roundOff, double cgst, double sgst, double igst, double rate, String pos, bool isInterstate})
       _extractTaxBreakdown(
     Map<String, dynamic> inv, {
     required String customerGstin,
@@ -99,18 +97,33 @@ class GstTallyExportService {
     final gstAmt = _num(inv['gst_amount']);
     final rawSub = _num(inv['subtotal']);
     final disc = _num(inv['discount_amount']);
+    final govtFee = _round2(_num(inv['govt_fee_reimbursement']));
+    final roundOff = _round2(_num(inv['round_off']));
     final taxable = _round2(
-      (rawSub > 0 ? (rawSub - disc) : (total - gstAmt)).clamp(0.0, double.infinity),
+      (rawSub > 0
+              ? (rawSub - disc)
+              : (total - gstAmt - govtFee - roundOff))
+          .clamp(0.0, double.infinity),
     );
     var cgst = _round2(_num(inv['cgst']));
     var sgst = _round2(_num(inv['sgst']));
     var igst = _round2(_num(inv['igst']));
-    final gt = (inv['gst_type'] ?? 'LOCAL').toString().toUpperCase();
+    final gt = (inv['gst_type'] ?? '').toString().trim().toUpperCase();
     final custState = customerGstin.trim().length >= 2
         ? customerGstin.trim().substring(0, 2)
         : homeStateCode;
-    final isInter = gt.contains('INTER') ||
-        (customerGstin.trim().length >= 2 && custState != homeStateCode);
+    final bool isInter;
+    if (gt.contains('INTER')) {
+      isInter = true;
+    } else if (gt.contains('LOCAL') || gt.contains('INTRA')) {
+      isInter = false;
+    } else if (igst > 0 && cgst == 0 && sgst == 0) {
+      isInter = true;
+    } else if (cgst > 0 || sgst > 0) {
+      isInter = false;
+    } else {
+      isInter = customerGstin.trim().length >= 2 && custState != homeStateCode;
+    }
 
     if (cgst == 0 && sgst == 0 && igst == 0 && gstAmt > 0) {
       if (isInter) {
@@ -128,6 +141,8 @@ class GstTallyExportService {
 
     return (
       taxable: taxable,
+      govtFee: govtFee,
+      roundOff: roundOff,
       cgst: cgst,
       sgst: sgst,
       igst: igst,
@@ -259,6 +274,31 @@ class GstTallyExportService {
             },
           ],
         });
+      } else {
+        // Net B2C credit notes into B2CS buckets as required by GSTR-1 Table 7
+        final splyTy = taxInfo.isInterstate ? 'INTER' : 'INTRA';
+        final b2csKey = '${splyTy}_${taxInfo.pos}_${taxInfo.rate}';
+        final bucket = b2csAgg.putIfAbsent(b2csKey, () {
+          return {
+            'sply_ty': splyTy,
+            'rt': taxInfo.rate,
+            'typ': 'OE',
+            'pos': taxInfo.pos,
+            'txval': 0.0,
+            'iamt': 0.0,
+            'camt': 0.0,
+            'samt': 0.0,
+            'csamt': 0.0,
+          };
+        });
+        bucket['txval'] =
+            _round2((_num(bucket['txval']) - taxInfo.taxable).clamp(0.0, double.infinity));
+        bucket['iamt'] =
+            _round2((_num(bucket['iamt']) - taxInfo.igst).clamp(0.0, double.infinity));
+        bucket['camt'] =
+            _round2((_num(bucket['camt']) - taxInfo.cgst).clamp(0.0, double.infinity));
+        bucket['samt'] =
+            _round2((_num(bucket['samt']) - taxInfo.sgst).clamp(0.0, double.infinity));
       }
     }
 
@@ -269,12 +309,13 @@ class GstTallyExportService {
       final cgst = _round2(_num(row['cgst']));
       final sgst = _round2(_num(row['sgst']));
       final igst = _round2(_num(row['igst']));
+      final rawQty = _num(row['total_qty'] ?? row['qty']);
       hsnData.add({
         'num': hsnSeq++,
         'hsn_sc': (row['hsn_sac'] ?? '998233').toString(),
         'desc': (row['description'] ?? 'Tax Consultancy Services').toString(),
         'uqc': 'OTH',
-        'qty': _round2(_num(row['qty']) > 0 ? _num(row['qty']) : 1.0),
+        'qty': _round2(rawQty > 0 ? rawQty : 1.0),
         'rt': _round2(_num(row['gst_rate'])),
         'val': _round2(_num(row['total_value'])),
         'txval': txVal,
@@ -397,6 +438,26 @@ class GstTallyExportService {
         buf.writeln('              <LEDGERNAME>Output IGST</LEDGERNAME>');
         buf.writeln('              <ISDEEMEDPOSITIVE>$creditDeemedPos</ISDEEMEDPOSITIVE>');
         buf.writeln('              <AMOUNT>${(taxInfo.igst * creditSign).toStringAsFixed(2)}</AMOUNT>');
+        buf.writeln('            </ALLLEDGERENTRIES.LIST>');
+      }
+      if (taxInfo.govtFee > 0) {
+        buf.writeln('            <ALLLEDGERENTRIES.LIST>');
+        buf.writeln('              <LEDGERNAME>Govt Fee Reimbursements (Rule 33)</LEDGERNAME>');
+        buf.writeln('              <ISDEEMEDPOSITIVE>$creditDeemedPos</ISDEEMEDPOSITIVE>');
+        buf.writeln('              <AMOUNT>${(taxInfo.govtFee * creditSign).toStringAsFixed(2)}</AMOUNT>');
+        buf.writeln('            </ALLLEDGERENTRIES.LIST>');
+      }
+      final expectedBalance = _round2(
+        total - (taxInfo.taxable + taxInfo.cgst + taxInfo.sgst + taxInfo.igst + taxInfo.govtFee),
+      );
+      final effectiveRoundOff = taxInfo.roundOff.abs() > 0.001 ? taxInfo.roundOff : expectedBalance;
+      if (effectiveRoundOff.abs() >= 0.01) {
+        final roAmt = effectiveRoundOff * creditSign;
+        final roPos = roAmt < 0 ? 'Yes' : 'No';
+        buf.writeln('            <ALLLEDGERENTRIES.LIST>');
+        buf.writeln('              <LEDGERNAME>Round Off</LEDGERNAME>');
+        buf.writeln('              <ISDEEMEDPOSITIVE>$roPos</ISDEEMEDPOSITIVE>');
+        buf.writeln('              <AMOUNT>${roAmt.toStringAsFixed(2)}</AMOUNT>');
         buf.writeln('            </ALLLEDGERENTRIES.LIST>');
       }
       buf.writeln('          </VOUCHER>');
@@ -624,20 +685,6 @@ class GstTallyExportService {
       return true;
     }
 
-    if (!kIsWeb && !Platform.isWindows) {
-      final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/$fileName');
-      await f.writeAsBytes(bytes, flush: true);
-      await AppLockGate.runWithoutLock(
-        () => SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(f.path)],
-            subject: shareSubject,
-          ),
-        ),
-      );
-      return true;
-    }
     return false;
   }
 }

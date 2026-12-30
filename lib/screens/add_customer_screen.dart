@@ -248,6 +248,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       context: context,
       builder: (ctx) {
         bool isDialogSaving = false;
+        final dTheme = Theme.of(ctx);
+        final isDarkDlg = dTheme.brightness == Brightness.dark;
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             return AlertDialog(
@@ -259,12 +261,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: dTheme.scaffoldBackgroundColor,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.key_rounded,
-                      color: Color(0xFF0F172A),
+                      color: dTheme.colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -287,9 +289,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
+                        color: dTheme.scaffoldBackgroundColor,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: dTheme.dividerColor),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -307,12 +309,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    const Text(
+                    Text(
                       'Select API Provider:',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                        color: dTheme.colorScheme.onSurface,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -435,6 +437,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       addressController.text = '${details.state}, India';
                     }
                     Navigator.pop(ctx);
+                    if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
@@ -448,7 +451,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0F172A),
+                    backgroundColor: isDarkDlg
+                        ? const Color(0xFF1E3A8A)
+                        : const Color(0xFF0F172A),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -469,6 +474,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                           );
                           if (!ctx.mounted) return;
                           Navigator.pop(ctx);
+                          if (!mounted) return;
                           _fetchGstDetails();
                         },
                   child: const Text('Save & Fetch'),
@@ -665,40 +671,43 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             ? TextCapitalization.characters
             : TextCapitalization.none,
         onChanged: onChanged,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 14.5,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF0F172A),
+          color: Theme.of(context).colorScheme.onSurface,
         ),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(
+          labelStyle: TextStyle(
             fontSize: 13,
-            color: Color(0xFF64748B),
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.68),
             fontWeight: FontWeight.w500,
           ),
           helperText: helperText,
-          helperStyle: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          helperStyle: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.52),
+          ),
           prefixIcon: Icon(
             icon,
-            color: const Color(0xFF475569),
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72),
             size: 20,
           ),
           suffix: suffix,
           suffixIcon: suffixIcon,
           filled: true,
-          fillColor: const Color(0xFFF8FAFC),
+          fillColor: Theme.of(context).scaffoldBackgroundColor,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(
-              color: Color(0xFFE2E8F0),
+            borderSide: BorderSide(
+              color: Theme.of(context).dividerColor,
             ),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(
-              color: Color(0xFFE2E8F0),
+            borderSide: BorderSide(
+              color: Theme.of(context).dividerColor,
             ),
           ),
           focusedBorder: OutlineInputBorder(
@@ -716,20 +725,22 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   Widget _buildGstDetailsCard() {
     final d = _gstDetails!;
     final isOnline = d.isOnlineVerified;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 15),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isOnline ? Colors.green.shade400 : Colors.red.shade200,
+          color: isOnline ? Colors.green.shade400 : theme.dividerColor,
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
+            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
@@ -742,7 +753,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             children: [
               Icon(
                 isOnline ? Icons.verified_rounded : Icons.info_outline_rounded,
-                color: isOnline ? const Color(0xFF0F172A) : const Color(0xFF334155),
+                color: isOnline
+                    ? (isDark ? Colors.green.shade300 : const Color(0xFF0F172A))
+                    : theme.colorScheme.onSurface.withValues(alpha: 0.78),
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -751,10 +764,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   isOnline
                       ? 'GST Verified (${d.status.isNotEmpty ? d.status : "ACTIVE"})'
                       : 'GST Detected (${d.state})',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
+                    color: theme.colorScheme.onSurface,
                   ),
                 ),
               ),
@@ -769,16 +782,19 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           const SizedBox(height: 6),
           Text(
             'State: ${d.state} (${d.stateCode})  •  PAN: ${d.pan}',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF222222),
+              color: theme.colorScheme.onSurface,
             ),
           ),
           if (d.constitution.isNotEmpty)
             Text(
               'Entity: ${d.constitution}',
-              style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+              ),
             ),
           if (isOnline && d.tradeName.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -787,7 +803,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: Colors.green.shade900,
+                color: isDark ? Colors.green.shade300 : Colors.green.shade900,
               ),
             ),
           ],
@@ -796,15 +812,21 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: Colors.orange.shade50,
+                color: isDark
+                    ? Colors.orange.withValues(alpha: 0.14)
+                    : Colors.orange.shade50,
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.orange.shade200),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.orange.withValues(alpha: 0.35)
+                      : Colors.orange.shade200,
+                ),
               ),
               child: Text(
                 d.message!,
                 style: TextStyle(
                   fontSize: 11,
-                  color: Colors.orange.shade900,
+                  color: isDark ? Colors.orange.shade200 : Colors.orange.shade900,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -820,7 +842,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     height: 38,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
+                        backgroundColor: isDark
+                            ? const Color(0xFF1E3A8A)
+                            : const Color(0xFF0F172A),
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
@@ -855,8 +879,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     height: 38,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0F172A),
-                        side: BorderSide(color: Colors.grey.shade400),
+                        foregroundColor: theme.colorScheme.onSurface,
+                        side: BorderSide(color: theme.dividerColor),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
@@ -902,9 +926,17 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   @override
   Widget build(BuildContext context) {
     final editMode = widget.isEditMode;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    const allowedSchemes = {
+      'REGULAR_MONTHLY',
+      'QRMP_QUARTERLY',
+      'COMPOSITION_CMP08',
+      'UNREGISTERED',
+    };
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       // ======================================================
       // APP BAR
@@ -1035,12 +1067,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.cardColor,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: theme.dividerColor),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
+                    color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -1057,29 +1089,33 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                           Container(
                             padding: const EdgeInsets.all(6),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
+                              color: theme.scaffoldBackgroundColor,
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: const Icon(
+                            child: Icon(
                               Icons.verified_user_rounded,
-                              color: Color(0xFF0F172A),
+                              color: theme.colorScheme.onSurface,
                               size: 18,
                             ),
                           ),
                           const SizedBox(width: 8),
-                          const Text(
+                          Text(
                             'Tax Identification & GSTIN',
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
+                              color: theme.colorScheme.onSurface,
                             ),
                           ),
                         ],
                       ),
                       IconButton(
                         tooltip: 'Configure GST API Key',
-                        icon: const Icon(Icons.vpn_key_rounded, size: 18, color: Color(0xFF64748B)),
+                        icon: Icon(
+                          Icons.vpn_key_rounded,
+                          size: 18,
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                        ),
                         onPressed: () {
                           final dummy = _gstDetails ??
                               GstLookupService.parseOffline(gstinController.text);
@@ -1089,9 +1125,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Enter 15-digit GSTIN to auto-fetch Business Name, PAN, and Registered Address.',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                    ),
                   ),
                   const SizedBox(height: 14),
 
@@ -1105,7 +1144,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       child: gstinController.text.trim().length >= 15
                           ? ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
+                                backgroundColor: isDark
+                                    ? const Color(0xFF1E3A8A)
+                                    : const Color(0xFF0F172A),
                                 foregroundColor: Colors.white,
                                 elevation: 0,
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
@@ -1155,12 +1196,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.cardColor,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: theme.dividerColor),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
+                    color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -1174,22 +1215,27 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1E3A8A).withValues(alpha: 0.1),
+                          color: (isDark
+                                  ? const Color(0xFF60A5FA)
+                                  : const Color(0xFF1E3A8A))
+                              .withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.contact_mail_rounded,
-                          color: Color(0xFF1E3A8A),
+                          color: isDark
+                              ? const Color(0xFF60A5FA)
+                              : const Color(0xFF1E3A8A),
                           size: 18,
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Text(
+                      Text(
                         'Customer & Contact Information',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
+                          color: theme.colorScheme.onSurface,
                         ),
                       ),
                     ],
@@ -1240,12 +1286,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: theme.cardColor,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: theme.dividerColor),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
+                    color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.03),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -1259,7 +1305,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                       Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFD97706).withValues(alpha: 0.1),
+                          color: const Color(0xFFD97706).withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: const Icon(
@@ -1269,12 +1315,12 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Text(
+                      Text(
                         'Compliance Milestones & Expiries',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
+                          color: theme.colorScheme.onSurface,
                         ),
                       ),
                     ],
@@ -1282,31 +1328,51 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   const SizedBox(height: 14),
 
                   DropdownButtonFormField<String>(
-                    initialValue: _gstScheme,
+                    initialValue: allowedSchemes.contains(_gstScheme)
+                        ? _gstScheme
+                        : 'REGULAR_MONTHLY',
+                    isExpanded: true,
                     decoration: InputDecoration(
                       labelText: 'GST Return Filing Scheme',
                       filled: true,
-                      fillColor: const Color(0xFFF8FAFC),
+                      fillColor: theme.scaffoldBackgroundColor,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: theme.dividerColor),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: theme.dividerColor),
                       ),
                     ),
                     items: const [
                       DropdownMenuItem(
                         value: 'REGULAR_MONTHLY',
-                        child: Text('Regular Monthly (GSTR-1 11th / 3B 20th)'),
+                        child: Text(
+                          'Regular Monthly (GSTR-1 11th / 3B 20th)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       DropdownMenuItem(
                         value: 'QRMP_QUARTERLY',
-                        child: Text('QRMP Quarterly (IFF 13th / 3B 22nd)'),
+                        child: Text(
+                          'QRMP Quarterly (IFF 13th / 3B 22nd)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       DropdownMenuItem(
                         value: 'COMPOSITION_CMP08',
-                        child: Text('Composition Dealer (CMP-08 / GSTR-4)'),
+                        child: Text(
+                          'Composition Dealer (CMP-08 / GSTR-4)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       DropdownMenuItem(
                         value: 'UNREGISTERED',
-                        child: Text('Unregistered / Only ITR & Misc'),
+                        child: Text(
+                          'Unregistered / Only ITR & Misc',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                     onChanged: (v) {
@@ -1319,9 +1385,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   // DSC Expiry Picker
                   Container(
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: theme.scaffoldBackgroundColor,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: theme.dividerColor),
                     ),
                     child: ListTile(
                       leading: const Icon(
@@ -1336,16 +1402,19 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                         style: TextStyle(
                           fontSize: 13.5,
                           color: _dscExpiryDate != null
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFF64748B),
+                              ? theme.colorScheme.onSurface
+                              : theme.colorScheme.onSurface.withValues(alpha: 0.65),
                           fontWeight: _dscExpiryDate != null
                               ? FontWeight.w700
                               : FontWeight.normal,
                         ),
                       ),
-                      subtitle: const Text(
+                      subtitle: Text(
                         'Automatic renewal tracker for tax filings',
-                        style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                        ),
                       ),
                       trailing: _dscExpiryDate != null
                           ? IconButton(
@@ -1380,9 +1449,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                   // Date of Birth / Incorporation Picker
                   Container(
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: theme.scaffoldBackgroundColor,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: theme.dividerColor),
                     ),
                     child: ListTile(
                       leading: const Icon(
@@ -1397,16 +1466,19 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                         style: TextStyle(
                           fontSize: 13.5,
                           color: _dobDate != null
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFF64748B),
+                              ? theme.colorScheme.onSurface
+                              : theme.colorScheme.onSurface.withValues(alpha: 0.65),
                           fontWeight: _dobDate != null
                               ? FontWeight.w700
                               : FontWeight.normal,
                         ),
                       ),
-                      subtitle: const Text(
+                      subtitle: Text(
                         'Used for annual client greeting posters',
-                        style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                        ),
                       ),
                       trailing: _dobDate != null
                           ? IconButton(
@@ -1450,7 +1522,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               child: ElevatedButton.icon(
                 onPressed: isSaving ? null : saveCustomer,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F172A),
+                  backgroundColor: isDark
+                      ? const Color(0xFF1E3A8A)
+                      : const Color(0xFF0F172A),
                   foregroundColor: Colors.white,
                   elevation: 2,
                   shape: RoundedRectangleBorder(

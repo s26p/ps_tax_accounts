@@ -117,14 +117,18 @@ class _InvoiceDetailsScreenState
   }
 
   Widget _buildQuickThemeBar() {
-    final accent = Color(_pdfAccentArgb);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = (isDark && _pdfAccentArgb == 0xFF0F172A)
+        ? const Color(0xFF60A5FA)
+        : Color(_pdfAccentArgb);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -133,13 +137,13 @@ class _InvoiceDetailsScreenState
             children: [
               Icon(Icons.palette_outlined, size: 17, color: accent),
               const SizedBox(width: 6),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Bill PDF Theme & Accent',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F172A),
+                    color: theme.colorScheme.onSurface,
                   ),
                 ),
               ),
@@ -177,14 +181,17 @@ class _InvoiceDetailsScreenState
                   child: ChoiceChip(
                     label: Text(t.label),
                     selected: isSel,
-                    selectedColor: accent.withValues(alpha: 0.14),
+                    selectedColor: accent.withValues(alpha: 0.16),
+                    backgroundColor: theme.scaffoldBackgroundColor,
                     side: BorderSide(
-                      color: isSel ? accent : const Color(0xFFCBD5E1),
+                      color: isSel ? accent : theme.dividerColor,
                     ),
                     labelStyle: TextStyle(
                       fontSize: 11.5,
                       fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
-                      color: isSel ? accent : const Color(0xFF334155),
+                      color: isSel
+                          ? accent
+                          : theme.colorScheme.onSurface.withValues(alpha: 0.8),
                     ),
                     onSelected: (_) => _saveQuickPdfTheme(theme: t),
                   ),
@@ -211,7 +218,9 @@ class _InvoiceDetailsScreenState
                       color: c,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: isSel ? const Color(0xFF0F172A) : Colors.white,
+                        color: isSel
+                            ? theme.colorScheme.onSurface
+                            : theme.dividerColor,
                         width: isSel ? 2.2 : 1.2,
                       ),
                     ),
@@ -264,7 +273,7 @@ class _InvoiceDetailsScreenState
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -934,13 +943,24 @@ class _InvoiceDetailsScreenState
                       margin: const EdgeInsets.only(bottom: 14),
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF78350F).withValues(alpha: 0.24)
+                            : const Color(0xFFFFFBEB),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
+                        border: Border.all(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFFD97706).withValues(alpha: 0.45)
+                              : const Color(0xFFFDE68A),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.request_quote_rounded, color: Color(0xFFB45309)),
+                          Icon(
+                            Icons.request_quote_rounded,
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? const Color(0xFFFBBF24)
+                                : const Color(0xFFB45309),
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -948,22 +968,34 @@ class _InvoiceDetailsScreenState
                               children: [
                                 Text(
                                   '$docType VOUCHER',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 12.5,
-                                    color: Color(0xFF92400E),
+                                    color: Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFF92400E),
                                   ),
                                 ),
-                                const Text(
+                                Text(
                                   'Convert to official GST Tax Invoice with 1 tap.',
-                                  style: TextStyle(fontSize: 11, color: Color(0xFFB45309)),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xFFFBBF24)
+                                        : const Color(0xFFB45309),
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0F172A),
+                              backgroundColor: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFF1E3A8A)
+                                  : const Color(0xFF0F172A),
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             ),
@@ -1117,7 +1149,8 @@ class _InvoiceDetailsScreenState
                             alignment: Alignment.centerRight,
                             child: TextButton.icon(
                               style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFF0F172A),
+                                foregroundColor:
+                                    Theme.of(context).colorScheme.onSurface,
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               ),
                               icon: const Icon(Icons.person_search_rounded, size: 16),
@@ -1474,15 +1507,28 @@ class _InvoiceDetailsScreenState
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: !_defaultThermal58mm
-                                  ? Color(_pdfAccentArgb)
-                                  : const Color(0xFF0F172A),
+                                  ? ((Theme.of(context).brightness ==
+                                              Brightness.dark &&
+                                          _pdfAccentArgb == 0xFF0F172A)
+                                      ? const Color(0xFF60A5FA)
+                                      : Color(_pdfAccentArgb))
+                                  : Theme.of(context).colorScheme.onSurface,
                               backgroundColor: !_defaultThermal58mm
-                                  ? Color(_pdfAccentArgb).withValues(alpha: 0.06)
+                                  ? ((Theme.of(context).brightness ==
+                                              Brightness.dark &&
+                                          _pdfAccentArgb == 0xFF0F172A)
+                                      ? const Color(0xFF60A5FA)
+                                      : Color(_pdfAccentArgb))
+                                      .withValues(alpha: 0.08)
                                   : null,
                               side: BorderSide(
                                 color: !_defaultThermal58mm
-                                    ? Color(_pdfAccentArgb)
-                                    : const Color(0xFFCBD5E1),
+                                    ? ((Theme.of(context).brightness ==
+                                                Brightness.dark &&
+                                            _pdfAccentArgb == 0xFF0F172A)
+                                        ? const Color(0xFF60A5FA)
+                                        : Color(_pdfAccentArgb))
+                                    : Theme.of(context).dividerColor,
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
@@ -1506,15 +1552,28 @@ class _InvoiceDetailsScreenState
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: _defaultThermal58mm
-                                  ? Color(_pdfAccentArgb)
-                                  : const Color(0xFF0F172A),
+                                  ? ((Theme.of(context).brightness ==
+                                              Brightness.dark &&
+                                          _pdfAccentArgb == 0xFF0F172A)
+                                      ? const Color(0xFF60A5FA)
+                                      : Color(_pdfAccentArgb))
+                                  : Theme.of(context).colorScheme.onSurface,
                               backgroundColor: _defaultThermal58mm
-                                  ? Color(_pdfAccentArgb).withValues(alpha: 0.06)
+                                  ? ((Theme.of(context).brightness ==
+                                              Brightness.dark &&
+                                          _pdfAccentArgb == 0xFF0F172A)
+                                      ? const Color(0xFF60A5FA)
+                                      : Color(_pdfAccentArgb))
+                                      .withValues(alpha: 0.08)
                                   : null,
                               side: BorderSide(
                                 color: _defaultThermal58mm
-                                    ? Color(_pdfAccentArgb)
-                                    : const Color(0xFFCBD5E1),
+                                    ? ((Theme.of(context).brightness ==
+                                                Brightness.dark &&
+                                            _pdfAccentArgb == 0xFF0F172A)
+                                        ? const Color(0xFF60A5FA)
+                                        : Color(_pdfAccentArgb))
+                                    : Theme.of(context).dividerColor,
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
@@ -1588,7 +1647,10 @@ class _InvoiceDetailsScreenState
                       height: 52,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
+                          backgroundColor: Theme.of(context).brightness ==
+                                  Brightness.dark
+                              ? const Color(0xFF1E3A8A)
+                              : const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -1613,9 +1675,10 @@ class _InvoiceDetailsScreenState
                       height: 52,
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF0F172A),
-                          side: const BorderSide(
-                            color: Color(0xFF0F172A),
+                          foregroundColor:
+                              Theme.of(context).colorScheme.onSurface,
+                          side: BorderSide(
+                            color: Theme.of(context).dividerColor,
                             width: 1.3,
                           ),
                           shape: RoundedRectangleBorder(
@@ -1660,8 +1723,9 @@ class _InvoiceDetailsScreenState
                     height: 48,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0F172A),
-                        side: BorderSide(color: Colors.grey.shade400),
+                        foregroundColor:
+                            Theme.of(context).colorScheme.onSurface,
+                        side: BorderSide(color: Theme.of(context).dividerColor),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -1870,11 +1934,14 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.payments_rounded, color: Color(0xFF0F172A)),
-                    SizedBox(width: 8),
-                    Text(
+                    Icon(
+                      Icons.payments_rounded,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
                       'Record Payment',
                       style: TextStyle(
                         fontSize: 18,
@@ -1895,7 +1962,10 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: Colors.grey.shade700,
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.72),
               ),
             ),
             if (_modalError != null) ...[
@@ -1980,12 +2050,19 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
               runSpacing: 6,
               children: _modes.map((mode) {
                 final isSel = _paymentMode == mode;
+                final sheetTheme = Theme.of(context);
+                final isDarkSheet = sheetTheme.brightness == Brightness.dark;
                 return ChoiceChip(
                   label: Text(mode),
                   selected: isSel,
-                  selectedColor: const Color(0xFF0F172A),
+                  selectedColor: isDarkSheet
+                      ? const Color(0xFF1E3A8A)
+                      : const Color(0xFF0F172A),
+                  backgroundColor: sheetTheme.scaffoldBackgroundColor,
                   labelStyle: TextStyle(
-                    color: isSel ? Colors.white : Colors.black87,
+                    color: isSel
+                        ? Colors.white
+                        : sheetTheme.colorScheme.onSurface,
                     fontWeight: FontWeight.bold,
                     fontSize: 12,
                   ),
@@ -2009,7 +2086,10 @@ class _RecordPaymentSheetState extends State<_RecordPaymentSheet> {
               height: 50,
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F172A),
+                  backgroundColor:
+                      Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF1E3A8A)
+                          : const Color(0xFF0F172A),
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),

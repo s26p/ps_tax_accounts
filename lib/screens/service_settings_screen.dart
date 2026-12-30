@@ -174,6 +174,14 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       if (savedStrings == null) {
         services = List<ConsultancyService>.from(defaultServices);
         await saveServices();
+        await DatabaseHelper.instance.syncConsultancyServicesWithCatalog();
+        final merged = prefs.getStringList('consultancy_services');
+        if (merged != null) {
+          services = merged
+              .map((s) => ConsultancyService.fromStorageString(s))
+              .where((s) => s.name.isNotEmpty)
+              .toList();
+        }
       } else {
         services = savedStrings
             .map((s) => ConsultancyService.fromStorageString(s))
@@ -278,6 +286,11 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       services[index] = result;
     });
 
+    await DatabaseHelper.instance.deleteOrRenameServiceCatalogItem(
+      oldName: previous.name,
+      newName: result.name,
+      sacCode: result.sacCode,
+    );
     final saved = await saveServices();
     if (!saved && mounted) {
       setState(() {
@@ -325,6 +338,10 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       services.removeAt(index);
     });
 
+    await DatabaseHelper.instance.deleteOrRenameServiceCatalogItem(
+      oldName: removed.name,
+      newName: null,
+    );
     final saved = await saveServices();
     if (!saved && mounted) {
       setState(() {
@@ -371,6 +388,9 @@ class _ServiceSettingsScreenState extends State<ServiceSettingsScreen> {
       services = List<ConsultancyService>.from(defaultServices);
     });
 
+    await DatabaseHelper.instance.replaceServiceCatalogItemsWithDefaults(
+      defaultServices.map((e) => (name: e.name, sac: e.sacCode)).toList(),
+    );
     final saved = await saveServices();
     if (!saved && mounted) {
       setState(() {
@@ -598,6 +618,8 @@ class _ServiceEditorDialogState extends State<_ServiceEditorDialog> {
   }
 
   Widget _sacChip(String label, String sacCode) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return InkWell(
       onTap: () {
         setState(() {
@@ -609,16 +631,18 @@ class _ServiceEditorDialogState extends State<_ServiceEditorDialog> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: primaryRed.withValues(alpha: 0.08),
+          color: theme.colorScheme.primary.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: primaryRed.withValues(alpha: 0.2)),
+          border: Border.all(
+            color: theme.colorScheme.primary.withValues(alpha: 0.28),
+          ),
         ),
         child: Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.bold,
-            color: primaryRed,
+            color: onSurface,
           ),
         ),
       ),
@@ -699,11 +723,14 @@ class _ServiceEditorDialogState extends State<_ServiceEditorDialog> {
               ),
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Common SAC Codes:',
               style: TextStyle(
                 fontSize: 11,
-                color: Colors.black54,
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.6),
                 fontWeight: FontWeight.bold,
               ),
             ),

@@ -1,4 +1,4 @@
-import 'package:flutter/services.dart' show Uint8List, rootBundle;
+import 'package:flutter/services.dart' show Uint8List;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -125,17 +125,14 @@ class TaxReportPdfService {
           )
         : null;
 
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final fontBundle = await InvoicePdfService.loadPdfFontBundle();
+    final regularFont = fontBundle.regular;
+    final boldFont = fontBundle.bold;
+    final pdfTheme = pw.ThemeData.withFont(
+      base: regularFont,
+      bold: boldFont,
+      fontFallback: fontBundle.fallback,
+    );
 
     final businessName = InvoicePdfService.safeText(
       prefs.getString('business_name'),
@@ -207,7 +204,7 @@ class TaxReportPdfService {
         pageFormat:
             data.landscape ? PdfPageFormat.a4.landscape : PdfPageFormat.a4,
         margin: const pw.EdgeInsets.fromLTRB(26, 22, 26, 22),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         header: (ctx) => _buildHeader(
           showLogo: showLogo,
           logoImage: logoImage,

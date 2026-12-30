@@ -12,6 +12,9 @@ import '../services/firestore_sync_service.dart';
 import '../theme/app_theme.dart';
 
 class LoginScreen extends StatefulWidget {
+  static final ValueNotifier<bool> authFlowInProgress =
+      ValueNotifier<bool>(false);
+
   const LoginScreen({
     super.key,
     this.isFirebaseAvailable = true,
@@ -105,6 +108,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     debugPrint('[LOGIN] Sign-in started');
     AppLockGate.suppressNextSessionLock();
+    LoginScreen.authFlowInProgress.value = true;
 
     try {
       final credential =
@@ -143,10 +147,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
         if (isDifferentUid || isDifferentLegacyEmail) {
           final counts = await DatabaseHelper.instance.getSyncDiagnosticsCounts();
-          final hasLocalRecords = (counts['customers'] ?? 0) > 0 ||
-              (counts['invoices'] ?? 0) > 0 ||
-              (counts['payments'] ?? 0) > 0 ||
-              (counts['expenses'] ?? 0) > 0;
+          final hasLocalRecords = counts.entries
+              .any((e) => e.key != 'pending_queue' && e.value > 0);
           if (hasLocalRecords && mounted) {
             final confirmedSwitch = await showDialog<bool>(
               context: context,
@@ -185,8 +187,8 @@ class _LoginScreenState extends State<LoginScreen> {
               AppLockGate.setSessionActive(false);
               return;
             }
-            await DatabaseHelper.instance.clearLocalBusinessDataForAccountSwitch();
           }
+          await DatabaseHelper.instance.clearLocalBusinessDataForAccountSwitch();
         }
 
         await prefs.setBool('is_logged_in', true);
@@ -226,6 +228,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'Unable to log in. Please check your internet connection.',
       );
     } finally {
+      LoginScreen.authFlowInProgress.value = false;
       if (mounted) {
         setState(() {
           isLoading = false;

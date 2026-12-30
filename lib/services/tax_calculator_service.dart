@@ -5,6 +5,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'invoice_pdf_service.dart';
+
 class TaxRegimeComparisonResult {
   final double grossIncome;
   final double newTaxableIncome;
@@ -128,21 +130,100 @@ class TaxCalculatorService {
     ),
   ];
 
-  static double _computeSurcharge(double tax, double taxableIncome, {required bool isNewRegime}) {
-    if (taxableIncome <= 5000000) return 0.0;
-    double rate = 0.0;
-    if (taxableIncome <= 10000000) {
-      rate = 0.10;
-    } else if (taxableIncome <= 20000000) {
-      rate = 0.15;
-    } else if (isNewRegime) {
-      rate = 0.25;
-    } else if (taxableIncome <= 50000000) {
-      rate = 0.25;
+  static double _computeSurcharge(
+    double baseTax,
+    double taxableIncome, {
+    required bool isNewRegime,
+    required double Function(double) baseTaxFn,
+  }) {
+    if (taxableIncome <= 5000000.0 || baseTax <= 0.0) return 0.0;
+    final cappedTotal = _taxPlusSurcharge(
+      taxableIncome,
+      baseTaxFn,
+      isNewRegime: isNewRegime,
+    );
+    return (cappedTotal - baseTax).clamp(0.0, double.infinity);
+  }
+
+  static double _surchargeRate(double taxableIncome, {required bool isNewRegime}) {
+    if (taxableIncome <= 5000000.0) return 0.0;
+    if (taxableIncome <= 10000000.0) return 0.10;
+    if (taxableIncome <= 20000000.0) return 0.15;
+    if (isNewRegime) return 0.25;
+    if (taxableIncome <= 50000000.0) return 0.25;
+    return 0.37;
+  }
+
+  static double _taxPlusSurcharge(
+    double taxableIncome,
+    double Function(double) baseTaxFn, {
+    required bool isNewRegime,
+  }) {
+    final baseTax = baseTaxFn(taxableIncome);
+    if (taxableIncome <= 5000000.0) return baseTax;
+    final rate = _surchargeRate(taxableIncome, isNewRegime: isNewRegime);
+    final double threshold;
+    if (taxableIncome <= 10000000.0) {
+      threshold = 5000000.0;
+    } else if (taxableIncome <= 20000000.0) {
+      threshold = 10000000.0;
+    } else if (isNewRegime || taxableIncome <= 50000000.0) {
+      threshold = 20000000.0;
     } else {
-      rate = 0.37;
+      threshold = 50000000.0;
     }
-    return tax * rate;
+    final uncapped = baseTax * (1.0 + rate);
+    final taxAtThreshold = _taxPlusSurcharge(
+      threshold,
+      baseTaxFn,
+      isNewRegime: isNewRegime,
+    );
+    final maxAllowed = taxAtThreshold + (taxableIncome - threshold);
+    return uncapped < maxAllowed ? uncapped : maxAllowed;
+  }
+
+  static double _computeNewRegimeBaseTax(double newTaxable) {
+    if (newTaxable <= 1200000.0) return 0.0;
+    const slabsNew = <(double limit, double rate)>[
+      (400000.0, 0.0),
+      (800000.0, 0.05),
+      (1200000.0, 0.10),
+      (1600000.0, 0.15),
+      (2000000.0, 0.20),
+      (2400000.0, 0.25),
+      (double.infinity, 0.30),
+    ];
+    double newSlabTax = 0.0;
+    double prev = 0.0;
+    for (final s in slabsNew) {
+      if (newTaxable > prev) {
+        final slice = (newTaxable < s.$1 ? newTaxable : s.$1) - prev;
+        newSlabTax += slice * s.$2;
+      }
+      prev = s.$1;
+    }
+    final excessOver12L = newTaxable - 1200000.0;
+    return _round0(newSlabTax > excessOver12L ? excessOver12L : newSlabTax);
+  }
+
+  static double _computeOldRegimeBaseTax(
+    double oldTaxable,
+    double basicExempt,
+  ) {
+    if (oldTaxable <= 500000.0) return 0.0;
+    double oldSlabTax = 0.0;
+    if (oldTaxable > basicExempt && basicExempt < 500000.0) {
+      final upTo5L = (oldTaxable < 500000.0 ? oldTaxable : 500000.0) - basicExempt;
+      oldSlabTax += upTo5L * 0.05;
+    }
+    if (oldTaxable > 500000.0) {
+      final upTo10L = (oldTaxable < 1000000.0 ? oldTaxable : 1000000.0) - 500000.0;
+      oldSlabTax += upTo10L * 0.20;
+    }
+    if (oldTaxable > 1000000.0) {
+      oldSlabTax += (oldTaxable - 1000000.0) * 0.30;
+    }
+    return _round0(oldSlabTax);
   }
 
   /// Compares Indian New Tax Regime (Budget 2025 slabs: 0-4L-8L-12L-16L-20L-24L,
@@ -164,37 +245,15 @@ class TaxCalculatorService {
     final newStdDed = isSalaried ? 75000.0 : 0.0;
     final newTaxable = (gross - newStdDed).clamp(0.0, double.infinity);
 
-    double newSlabTax = 0.0;
-    final slabsNew = <(double limit, double rate)>[
-      (400000.0, 0.0),
-      (800000.0, 0.05),
-      (1200000.0, 0.10),
-      (1600000.0, 0.15),
-      (2000000.0, 0.20),
-      (2400000.0, 0.25),
-      (double.infinity, 0.30),
-    ];
-    double prev = 0.0;
-    for (final s in slabsNew) {
-      if (newTaxable > prev) {
-        final slice = (newTaxable < s.$1 ? newTaxable : s.$1) - prev;
-        newSlabTax += slice * s.$2;
-      }
-      prev = s.$1;
-    }
-
-    // Section 87A rebate up to Rs 12,00,000 + marginal relief above 12L
-    double newBaseTax = newSlabTax;
-    if (newTaxable <= 1200000.0) {
-      newBaseTax = 0.0;
-    } else {
-      final excessOver12L = newTaxable - 1200000.0;
-      if (newBaseTax > excessOver12L) {
-        newBaseTax = excessOver12L;
-      }
-    }
-    newBaseTax = _round0(newBaseTax);
-    final newSurcharge = _round0(_computeSurcharge(newBaseTax, newTaxable, isNewRegime: true));
+    final newBaseTax = _computeNewRegimeBaseTax(newTaxable);
+    final newSurcharge = _round0(
+      _computeSurcharge(
+        newBaseTax,
+        newTaxable,
+        isNewRegime: true,
+        baseTaxFn: _computeNewRegimeBaseTax,
+      ),
+    );
     final newCess = _round0((newBaseTax + newSurcharge) * 0.04);
     final newTotalTax = _round0(newBaseTax + newSurcharge + newCess);
 
@@ -215,21 +274,15 @@ class TaxCalculatorService {
       _ => 250000.0,
     };
 
-    double oldSlabTax = 0.0;
-    if (oldTaxable > basicExempt && basicExempt < 500000.0) {
-      final upTo5L = (oldTaxable < 500000.0 ? oldTaxable : 500000.0) - basicExempt;
-      oldSlabTax += upTo5L * 0.05;
-    }
-    if (oldTaxable > 500000.0) {
-      final upTo10L = (oldTaxable < 1000000.0 ? oldTaxable : 1000000.0) - 500000.0;
-      oldSlabTax += upTo10L * 0.20;
-    }
-    if (oldTaxable > 1000000.0) {
-      oldSlabTax += (oldTaxable - 1000000.0) * 0.30;
-    }
-
-    double oldBaseTax = oldTaxable <= 500000.0 ? 0.0 : _round0(oldSlabTax);
-    final oldSurcharge = _round0(_computeSurcharge(oldBaseTax, oldTaxable, isNewRegime: false));
+    final oldBaseTax = _computeOldRegimeBaseTax(oldTaxable, basicExempt);
+    final oldSurcharge = _round0(
+      _computeSurcharge(
+        oldBaseTax,
+        oldTaxable,
+        isNewRegime: false,
+        baseTaxFn: (t) => _computeOldRegimeBaseTax(t, basicExempt),
+      ),
+    );
     final oldCess = _round0((oldBaseTax + oldSurcharge) * 0.04);
     final oldTotalTax = _round0(oldBaseTax + oldSurcharge + oldCess);
 
@@ -258,6 +311,7 @@ class TaxCalculatorService {
     required int daysLate,
     required double netCashTaxPayable,
     bool isNilReturn = false,
+    double maxRegularCap = 5000.0,
   }) {
     final safeDays = daysLate < 0 ? 0 : daysLate;
     final safeTax = netCashTaxPayable < 0 ? 0.0 : netCashTaxPayable;
@@ -271,7 +325,7 @@ class TaxCalculatorService {
       };
     }
     final perDayTotal = isNilReturn ? 20.0 : 50.0;
-    final maxCap = isNilReturn ? 500.0 : 5000.0;
+    final maxCap = isNilReturn ? 500.0 : maxRegularCap;
     final totalFee = (safeDays * perDayTotal).clamp(0.0, maxCap);
     final halfFee = _round2(totalFee / 2.0);
     final interest = _round2(safeTax * 0.18 * (safeDays / 365.0));
@@ -301,14 +355,16 @@ class TaxCalculatorService {
     final taxPayableBeforeAdv = (safeTax - safeTds).clamp(0.0, double.infinity);
     final shortfall =
         (taxPayableBeforeAdv - safeAdv).clamp(0.0, double.infinity);
+    // Rule 119A of IT Rules: round shortfall down to multiple of Rs 100
+    final roundedShortfall = (shortfall ~/ 100) * 100.0;
 
     final int mA = monthsDelay234A < 0 ? 0 : monthsDelay234A;
     final int mB = monthsDelay234B < 0 ? 0 : monthsDelay234B;
 
-    final int234A = _round0(shortfall * 0.01 * mA);
+    final int234A = _round0(roundedShortfall * 0.01 * mA);
     double int234B = 0.0;
     if (taxPayableBeforeAdv >= 10000.0 && safeAdv < 0.90 * taxPayableBeforeAdv) {
-      int234B = _round0(shortfall * 0.01 * mB);
+      int234B = _round0(roundedShortfall * 0.01 * mB);
     }
     double fee234F = 0.0;
     if (mA > 0) {
@@ -675,6 +731,7 @@ class TaxCalculatorService {
     required String clientName,
     required String financialYear,
     required TaxRegimeComparisonResult result,
+    bool isSalaried = true,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final officeName =
@@ -682,6 +739,7 @@ class TaxCalculatorService {
     final officePhone =
         (prefs.getString('business_mobile') ?? '').trim();
 
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
     final pdf = pw.Document(title: 'Income Tax Estimate - $clientName');
     String rs(double v) => 'Rs. ${v.toStringAsFixed(0)}';
 
@@ -689,6 +747,7 @@ class TaxCalculatorService {
       pw.Page(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
+        theme: pdfTheme,
         build: (ctx) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
@@ -710,7 +769,7 @@ class TaxCalculatorService {
               headers: ['Particulars', 'New Regime', 'Old Regime'],
               data: [
                 ['Gross Total Income', rs(result.grossIncome), rs(result.grossIncome)],
-                ['Deductions & Std Ded.', 'Std Ded (75k max)', rs(result.oldDeductionsTotal)],
+                ['Deductions & Std Ded.', isSalaried ? 'Std Ded (Rs. 75k)' : 'No Std Ded.', rs(result.oldDeductionsTotal)],
                 ['Net Taxable Income', rs(result.newTaxableIncome), rs(result.oldTaxableIncome)],
                 ['Income Tax + Surcharge', rs(result.newBaseTax), rs(result.oldBaseTax)],
                 ['Health & Ed. Cess (4%)', rs(result.newCess), rs(result.oldCess)],

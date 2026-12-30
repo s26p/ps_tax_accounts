@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -108,11 +107,22 @@ class ItrComputationService {
     ];
   }
 
+  static String deriveAyFromFy(String fyLabel) {
+    final m = RegExp(r'20(\d{2})').firstMatch(fyLabel);
+    if (m != null) {
+      final startYy = int.tryParse(m.group(1)!) ?? 26;
+      final a = (startYy + 1).toString().padLeft(2, '0');
+      final b = (startYy + 2).toString().padLeft(2, '0');
+      return 'AY 20$a-$b';
+    }
+    return 'AY 2027-28';
+  }
+
   static ItrComputationSummary computeItrSummary({
     required String clientName,
     String pan = '',
     String fyLabel = 'FY 2026-27',
-    String ayLabel = 'AY 2027-28',
+    String? ayLabel,
     String ageCategory = 'BELOW_60',
     String preferredRegime = 'AUTO', // 'AUTO' | 'NEW' | 'OLD'
     double salaryGross = 0.0,
@@ -121,6 +131,8 @@ class ItrComputationService {
     double presumptiveTurnover = 0.0,
     double manualBusinessProfit = 0.0,
     double capitalGains = 0.0,
+    double stcg111a = 0.0,
+    double ltcg112a = 0.0,
     double otherSources = 0.0,
     double deduction80C = 0.0,
     double deduction80D = 0.0,
@@ -130,6 +142,9 @@ class ItrComputationService {
     double advanceTaxPaid = 0.0,
     double selfAssessmentPaid = 0.0,
   }) {
+    final resolvedAy = (ayLabel == null || ayLabel.trim().isEmpty)
+        ? deriveAyFromFy(fyLabel)
+        : ayLabel.trim();
     final safeSalary = salaryGross < 0 ? 0.0 : salaryGross;
     final newStdDed = safeSalary > 0 ? (safeSalary < 75000.0 ? safeSalary : 75000.0) : 0.0;
     final oldStdDed = safeSalary > 0 ? (safeSalary < 50000.0 ? safeSalary : 50000.0) : 0.0;
@@ -144,15 +159,22 @@ class ItrComputationService {
       turnover: presumptiveTurnover,
       manualProfit: manualBusinessProfit,
     );
-    final safeCg = capitalGains < 0 ? 0.0 : _r2(capitalGains);
+    final safeStcg = stcg111a < 0 ? 0.0 : _r2(stcg111a);
+    final safeLtcg = ltcg112a < 0
+        ? 0.0
+        : _r2(ltcg112a > 0 ? ltcg112a : (capitalGains < 0 ? 0.0 : capitalGains));
+    final safeCg = _r2(safeStcg + safeLtcg);
     final safeOther = otherSources < 0 ? 0.0 : _r2(otherSources);
 
-    final gtiNew = _r2((salaryNew + hpNew + bizProfit + safeCg + safeOther).clamp(0.0, double.infinity));
-    final gtiOld = _r2((salaryOld + hpOld + bizProfit + safeCg + safeOther).clamp(0.0, double.infinity));
+    // Separate normal slab income from special-rate Capital Gains (u/s 111A / 112A):
+    // Special-rate CG cannot use Sec 87A rebate or Old Regime Chapter VI-A deductions.
+    final gtiNormalNew = _r2((salaryNew + hpNew + bizProfit + safeOther).clamp(0.0, double.infinity));
+    final gtiNormalOld = _r2((salaryOld + hpOld + bizProfit + safeOther).clamp(0.0, double.infinity));
+    final gtiNew = _r2(gtiNormalNew + safeCg);
+    final gtiOld = _r2(gtiNormalOld + safeCg);
 
-    // Reuse TaxCalculatorService regime slab math by passing non-salaried (already subtracted stdDed)
-    final newComp = TaxCalculatorService.compareIncomeTax(
-      grossIncome: gtiNew,
+    final newSlabComp = TaxCalculatorService.compareIncomeTax(
+      grossIncome: gtiNormalNew,
       isSalaried: false,
       ageCategory: ageCategory,
     );
@@ -163,8 +185,8 @@ class ItrComputationService {
     final safeOtherDed = otherChapterVia.clamp(0.0, double.infinity);
     final totalOldVia = _r2(cap80C + capNps + safe80D + safeOtherDed);
 
-    final oldComp = TaxCalculatorService.compareIncomeTax(
-      grossIncome: gtiOld,
+    final oldSlabComp = TaxCalculatorService.compareIncomeTax(
+      grossIncome: gtiNormalOld,
       isSalaried: false,
       deduction80C: cap80C,
       deductionNps80Ccd1b: capNps,
@@ -173,11 +195,18 @@ class ItrComputationService {
       ageCategory: ageCategory,
     );
 
-    final recRegime = newComp.newTotalTax <= oldComp.oldTotalTax ? 'NEW' : 'OLD';
+    final ltcgTaxable = (safeLtcg - 125000.0).clamp(0.0, double.infinity);
+    final cgBaseTax = _r0(safeStcg * 0.20 + ltcgTaxable * 0.125);
+    final newTaxWithCess =
+        _r0((newSlabComp.newBaseTax + cgBaseTax) * 1.04);
+    final oldTaxWithCess =
+        _r0((oldSlabComp.oldBaseTax + cgBaseTax) * 1.04);
+
+    final recRegime = newTaxWithCess <= oldTaxWithCess ? 'NEW' : 'OLD';
     final chosen = (preferredRegime == 'NEW' || preferredRegime == 'OLD')
         ? preferredRegime
         : recRegime;
-    final finalTax = chosen == 'NEW' ? newComp.newTotalTax : oldComp.oldTotalTax;
+    final finalTax = chosen == 'NEW' ? newTaxWithCess : oldTaxWithCess;
 
     final safeTds = tdsPaid < 0 ? 0.0 : _r2(tdsPaid);
     final safeAdv = advanceTaxPaid < 0 ? 0.0 : _r2(advanceTaxPaid);
@@ -191,7 +220,7 @@ class ItrComputationService {
       clientName: clientName.trim().isEmpty ? 'Taxpayer' : clientName.trim(),
       pan: pan.trim().toUpperCase(),
       fyLabel: fyLabel,
-      ayLabel: ayLabel,
+      ayLabel: resolvedAy,
       salaryGross: _r2(safeSalary),
       salaryTaxableNew: salaryNew,
       salaryTaxableOld: salaryOld,
@@ -204,10 +233,10 @@ class ItrComputationService {
       grossTotalNew: gtiNew,
       grossTotalOld: gtiOld,
       oldDeductionsTotal: totalOldVia,
-      netTaxableNew: newComp.newTaxableIncome,
-      netTaxableOld: oldComp.oldTaxableIncome,
-      newTaxWithCess: newComp.newTotalTax,
-      oldTaxWithCess: oldComp.oldTotalTax,
+      netTaxableNew: _r2(newSlabComp.newTaxableIncome + safeCg),
+      netTaxableOld: _r2(oldSlabComp.oldTaxableIncome + safeCg),
+      newTaxWithCess: newTaxWithCess,
+      oldTaxWithCess: oldTaxWithCess,
       chosenRegime: chosen,
       recommendedRegime: recRegime,
       finalTaxLiability: finalTax,
@@ -224,17 +253,7 @@ class ItrComputationService {
   static Future<Uint8List> generateComputationPdf(
     ItrComputationSummary s,
   ) async {
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final prefs = await SharedPreferences.getInstance();
     final firmName = InvoicePdfService.firstNonEmpty([
@@ -256,7 +275,7 @@ class ItrComputationService {
       pw.Page(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [

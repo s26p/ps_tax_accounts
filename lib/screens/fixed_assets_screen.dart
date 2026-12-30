@@ -156,7 +156,9 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
-                    initialValue: block,
+                    initialValue: _blocks.containsKey(block)
+                        ? block
+                        : _blocks.keys.first,
                     decoration: const InputDecoration(labelText: 'IT Act Asset Block'),
                     items: _blocks.entries
                         .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value.label)))
@@ -253,12 +255,14 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
         await _loadData();
       }
     } finally {
-      nameCtrl.dispose();
-      rateCtrl.dispose();
-      openCtrl.dispose();
-      addMoreCtrl.dispose();
-      addLessCtrl.dispose();
-      delCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        nameCtrl.dispose();
+        rateCtrl.dispose();
+        openCtrl.dispose();
+        addMoreCtrl.dispose();
+        addLessCtrl.dispose();
+        delCtrl.dispose();
+      });
     }
   }
 
@@ -318,6 +322,8 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     double sumOpen = 0, sumDep = 0, sumClose = 0;
     for (final a in _assets) {
       final calc = DatabaseHelper.computeAssetDepreciation(a);
@@ -327,7 +333,7 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
     }
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -338,7 +344,9 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
           DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               dropdownColor: AppColors.obsidian,
-              value: _selectedFy,
+              value: FinancialYear.options.contains(_selectedFy)
+                  ? _selectedFy
+                  : FinancialYear.allTime,
               style: const TextStyle(color: Colors.white, fontSize: 12),
               items: FinancialYear.options
                   .map((f) => DropdownMenuItem(value: f, child: Text(f)))
@@ -390,7 +398,7 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: () => _openAssetDialog(),
         icon: const Icon(Icons.add_rounded),
@@ -399,11 +407,17 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
       body: Column(
         children: [
           Container(
-            color: Colors.white,
+            color: theme.cardColor,
             padding: const EdgeInsets.all(12),
             child: Row(
               children: [
-                Expanded(child: _kpi('Opening WDV', '₹${sumOpen.toStringAsFixed(0)}', AppColors.obsidian)),
+                Expanded(
+                  child: _kpi(
+                    'Opening WDV',
+                    '₹${sumOpen.toStringAsFixed(0)}',
+                    isDark ? AppColors.sapphireBright : AppColors.obsidian,
+                  ),
+                ),
                 const SizedBox(width: 6),
                 Expanded(child: _kpi('Depreciation', '₹${sumDep.toStringAsFixed(0)}', AppColors.crimson)),
                 const SizedBox(width: 6),
@@ -415,10 +429,13 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _assets.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'No fixed assets added for this FY. Tap + Add Fixed Asset.',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.68),
+                          ),
                         ),
                       )
                     : ListView.builder(
@@ -456,10 +473,42 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
                                 ],
                               ),
                               onLongPress: () async {
-                                if (!await DatabaseHelper.instance.canActiveStaffDelete()) {
+                                final canDel = await DatabaseHelper.instance
+                                    .canActiveStaffDelete();
+                                if (!context.mounted) return;
+                                if (!canDel) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Delete permission is restricted for this Staff role.'),
+                                      backgroundColor: AppColors.crimson,
+                                    ),
+                                  );
                                   return;
                                 }
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Delete Fixed Asset?'),
+                                    content: Text('Remove "${a['asset_name']}" from this FY depreciation schedule?'),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(dCtx, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: Colors.red.shade700,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        child: const Text('Delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
                                 await DatabaseHelper.instance.deleteFixedAsset(id);
+                                FirestoreSyncService.instance.triggerBackgroundSync();
                                 _loadData();
                               },
                             ),
@@ -482,7 +531,16 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
       child: Column(
         children: [
           Text(val, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: c)),
-          Text(label, style: const TextStyle(fontSize: 10.5, color: AppColors.textSecondary)),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.68),
+            ),
+          ),
         ],
       ),
     );

@@ -16,10 +16,7 @@ class CloudSyncSettingsScreen extends StatefulWidget {
 
 class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   static const Color primaryObsidian = Color(0xFF0F172A);
-  static const Color charcoal = Color(0xFF1E293B);
   static const Color slateText = Color(0xFF475569);
-  static const Color borderSlate = Color(0xFFE2E8F0);
-  static const Color background = Color(0xFFF8FAFC);
 
   bool _checking = false;
   bool _syncing = false;
@@ -336,30 +333,35 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryObsidian;
     final busy = _checking || _syncing;
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Cloud Upload & Sync Monitor',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
             ),
             Text(
               'Live upload progress, queue & Firestore diagnostics',
-              style: TextStyle(fontSize: 10.5, color: slateText),
+              style: TextStyle(fontSize: 10.5, color: muted),
             ),
           ],
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: primaryObsidian,
+        backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+        foregroundColor: isDark ? Colors.white : primaryObsidian,
         elevation: 0,
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: borderSlate),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: theme.dividerColor),
         ),
         actions: [
           IconButton(
@@ -375,7 +377,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 920),
             child: RefreshIndicator(
-              color: primaryObsidian,
+              color: accent,
               onRefresh: _refreshStatus,
               child: ListView(
                 padding: const EdgeInsets.all(16),
@@ -639,47 +641,54 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   }
 
   Widget _buildSyncMatrixCard() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryObsidian;
+    final rowDivider = Divider(height: 1, color: theme.dividerColor.withValues(alpha: 0.5));
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderSlate),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.table_chart_outlined,
-                color: primaryObsidian,
+                color: accent,
                 size: 20,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Local vs Cloud Sync Matrix',
                   style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w800,
-                    color: primaryObsidian,
+                    color: onSurface,
                   ),
                 ),
               ),
               Text(
                 _pendingMayExceedLimit ? '500+ queued' : '$_pendingCount queued',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: slateText,
+                  color: muted,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Row(
               children: [
                 Expanded(
@@ -690,7 +699,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
-                      color: slateText,
+                      color: muted,
                     ),
                   ),
                 ),
@@ -703,7 +712,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
-                      color: slateText,
+                      color: muted,
                     ),
                   ),
                 ),
@@ -716,7 +725,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
-                      color: slateText,
+                      color: muted,
                     ),
                   ),
                 ),
@@ -729,14 +738,14 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
-                      color: slateText,
+                      color: muted,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-          const Divider(height: 1, color: borderSlate),
+          Divider(height: 1, color: theme.dividerColor),
           _matrixRow(
             icon: Icons.people_outline_rounded,
             label: 'Clients',
@@ -744,7 +753,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             cloudCount: _cloudCounts['customers'] ?? 0,
             pendingCount: _pendingBreakdown['customers'] ?? 0,
           ),
-          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          rowDivider,
           _matrixRow(
             icon: Icons.receipt_long_outlined,
             label: 'Invoices',
@@ -752,7 +761,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             cloudCount: _cloudCounts['invoices'] ?? 0,
             pendingCount: _pendingBreakdown['invoices'] ?? 0,
           ),
-          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          rowDivider,
           _matrixRow(
             icon: Icons.payments_outlined,
             label: 'Payments',
@@ -760,7 +769,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             cloudCount: _cloudCounts['payments'] ?? 0,
             pendingCount: _pendingBreakdown['payments'] ?? 0,
           ),
-          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          rowDivider,
           _matrixRow(
             icon: Icons.account_balance_wallet_outlined,
             label: 'Expenses',
@@ -768,7 +777,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             cloudCount: _cloudCounts['expenses'] ?? 0,
             pendingCount: _pendingBreakdown['expenses'] ?? 0,
           ),
-          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          rowDivider,
           _matrixRow(
             icon: Icons.inventory_2_outlined,
             label: 'Catalog Items',
@@ -776,7 +785,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             cloudCount: _cloudCounts['catalog_items'] ?? 0,
             pendingCount: _pendingBreakdown['catalog_items'] ?? 0,
           ),
-          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          rowDivider,
           _matrixRow(
             icon: Icons.event_note_outlined,
             label: 'Compliance Filings',
@@ -784,7 +793,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             cloudCount: _cloudCounts['compliance_filings'] ?? 0,
             pendingCount: _pendingBreakdown['compliance_filings'] ?? 0,
           ),
-          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          rowDivider,
           _matrixRow(
             icon: Icons.autorenew_rounded,
             label: 'Retainers',
@@ -824,6 +833,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
     required int cloudCount,
     required int pendingCount,
   }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final accent = isDark ? AppColors.sapphireBright : primaryObsidian;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 11),
       child: Row(
@@ -832,17 +845,17 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             flex: 3,
             child: Row(
               children: [
-                Icon(icon, size: 17, color: primaryObsidian),
+                Icon(icon, size: 17, color: accent),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: primaryObsidian,
+                      color: onSurface,
                     ),
                   ),
                 ),
@@ -854,10 +867,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             child: Text(
               '$localCount',
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
-                color: primaryObsidian,
+                color: onSurface,
               ),
             ),
           ),
@@ -866,10 +879,10 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
             child: Text(
               '$cloudCount',
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
-                color: charcoal,
+                color: onSurface.withValues(alpha: 0.78),
               ),
             ),
           ),
@@ -910,6 +923,9 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   }
 
   Widget _buildActionBar(bool busy) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final btnBg = isDark ? AppColors.sapphire : primaryObsidian;
+    final accent = isDark ? AppColors.sapphireBright : primaryObsidian;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -932,7 +948,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: primaryObsidian,
+              backgroundColor: btnBg,
               foregroundColor: Colors.white,
               disabledBackgroundColor: const Color(0xFF94A3B8),
               shape: RoundedRectangleBorder(
@@ -952,8 +968,8 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
             style: OutlinedButton.styleFrom(
-              foregroundColor: primaryObsidian,
-              side: const BorderSide(color: primaryObsidian),
+              foregroundColor: accent,
+              side: BorderSide(color: accent),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
@@ -965,33 +981,38 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
   }
 
   Widget _buildQueueInspectorCard(bool busy) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryObsidian;
     final failedCount = _pendingBreakdown['failed'] ?? 0;
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderSlate),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.upload_file_rounded,
-                color: primaryObsidian,
+                color: accent,
                 size: 20,
               ),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Upload Queue Inspector',
                   style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w800,
-                    color: primaryObsidian,
+                    color: onSurface,
                   ),
                 ),
               ),
@@ -1001,7 +1022,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                   icon: const Icon(Icons.replay_rounded, size: 16),
                   label: Text('Retry Failed ($failedCount)'),
                   style: TextButton.styleFrom(
-                    foregroundColor: primaryObsidian,
+                    foregroundColor: accent,
                     textStyle: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -1016,19 +1037,19 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: background,
+                color: theme.scaffoldBackgroundColor,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: borderSlate),
+                border: Border.all(color: theme.dividerColor),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.check_circle_outline_rounded,
-                      size: 18, color: primaryObsidian),
-                  SizedBox(width: 10),
+                      size: 18, color: accent),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Upload queue is empty. All local records are synchronized with Cloud.',
-                      style: TextStyle(fontSize: 12.5, color: slateText),
+                      style: TextStyle(fontSize: 12.5, color: muted),
                     ),
                   ),
                 ],
@@ -1040,7 +1061,7 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
               physics: const NeverScrollableScrollPhysics(),
               itemCount: _queuePreview.length,
               separatorBuilder: (context, index) =>
-                  const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                  Divider(height: 1, color: theme.dividerColor.withValues(alpha: 0.5)),
               itemBuilder: (context, index) {
                 final item = _queuePreview[index];
                 final label = item['display_label']?.toString() ?? 'Record';
@@ -1083,18 +1104,18 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                           children: [
                             Text(
                               label,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
-                                color: primaryObsidian,
+                                color: onSurface,
                               ),
                             ),
                             if (sub.isNotEmpty)
                               Text(
                                 sub,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11,
-                                  color: slateText,
+                                  color: muted,
                                 ),
                               ),
                             if (err.isNotEmpty)
@@ -1125,35 +1146,40 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
     return ValueListenableBuilder<List<String>>(
       valueListenable: FirestoreSyncService.instance.activityLogNotifier,
       builder: (context, logs, _) {
+        final theme = Theme.of(context);
+        final isDark = theme.brightness == Brightness.dark;
+        final onSurface = theme.colorScheme.onSurface;
+        final muted = onSurface.withValues(alpha: 0.65);
+        final accent = isDark ? AppColors.sapphireBright : primaryObsidian;
         return Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: theme.cardColor,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: borderSlate),
+            border: Border.all(color: theme.dividerColor),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.history_rounded, color: primaryObsidian, size: 20),
-                  SizedBox(width: 8),
+                  Icon(Icons.history_rounded, color: accent, size: 20),
+                  const SizedBox(width: 8),
                   Text(
                     'Live Upload & Sync Log',
                     style: TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.w800,
-                      color: primaryObsidian,
+                      color: onSurface,
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
               if (logs.isEmpty)
-                const Text(
+                Text(
                   'Tap "Sync Now" to view real-time Cloud upload & download activity.',
-                  style: TextStyle(fontSize: 12, color: slateText),
+                  style: TextStyle(fontSize: 12, color: muted),
                 )
               else
                 Column(
@@ -1165,9 +1191,9 @@ class _CloudSyncSettingsScreenState extends State<CloudSyncSettingsScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 4),
                           child: Text(
                             entry,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
-                              color: charcoal,
+                              color: onSurface.withValues(alpha: 0.85),
                               height: 1.35,
                             ),
                           ),

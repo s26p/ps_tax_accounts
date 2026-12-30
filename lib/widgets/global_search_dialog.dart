@@ -40,7 +40,7 @@ class GlobalSearchDialog extends StatefulWidget {
       context: context,
       builder: (_) => const GlobalSearchDialog(),
     );
-    if (routeBuilder == null) return false;
+    if (routeBuilder == null || !navigator.mounted) return false;
     await navigator.push(MaterialPageRoute<void>(builder: routeBuilder));
     return true;
   }

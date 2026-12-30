@@ -480,3 +480,79 @@ test('sync router preserves tds_amount, resolves converted_from_id, and cascades
     await syncServer.close();
   }
 });
+
+test('sync router rejects upsert against archived cloud row with 409 & isolates partial batch failures', async () => {
+  const queries = [];
+  const fakeClient = {
+    query: async (sql, params) => {
+      queries.push({ sql, params });
+      if (
+        sql === 'BEGIN' ||
+        sql === 'COMMIT' ||
+        sql === 'ROLLBACK' ||
+        sql.startsWith('SAVEPOINT') ||
+        sql.startsWith('RELEASE SAVEPOINT') ||
+        sql.startsWith('ROLLBACK TO SAVEPOINT')
+      ) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('INSERT INTO customers')) {
+        if (params && params[1] === '11111111-1111-4111-8111-111111111111') {
+          return { rows: [], rowCount: 0 };
+        }
+        return { rows: [{ id: 202 }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT id, deleted_at FROM customers')) {
+        return { rows: [{ id: 101, deleted_at: '2026-12-20T00:00:00Z' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release: () => {},
+  };
+
+  const syncServer = await createTestServer(
+    createSyncRouter({
+      pool: { connect: async () => fakeClient },
+      requireFirebaseAuth: fakeAuth('admin'),
+    }),
+  );
+
+  try {
+    const res = await fetch(`${syncServer.baseUrl}/push`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        records: [
+          {
+            queue_id: 10,
+            local_id: 1,
+            record_version: 1,
+            entity_type: 'customers',
+            operation: 'upsert',
+            sync_id: '11111111-1111-4111-8111-111111111111',
+            data: { name: 'Archived Client', mobile: '9999900001', version: 1 },
+          },
+          {
+            queue_id: 11,
+            local_id: 2,
+            record_version: 1,
+            entity_type: 'customers',
+            operation: 'upsert',
+            sync_id: '22222222-2222-4222-8222-222222222222',
+            data: { name: 'Healthy Client', mobile: '9999900002', version: 1 },
+          },
+        ],
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.accepted, 1);
+    assert.equal(json.results[0].ok, false);
+    assert.equal(json.results[0].error_status, 409);
+    assert.equal(json.results[1].ok, true);
+    assert.equal(json.results[1].cloud_id, 202);
+  } finally {
+    await syncServer.close();
+  }
+});

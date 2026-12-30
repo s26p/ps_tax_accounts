@@ -139,9 +139,54 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
     }
   }
 
+  Future<void> _confirmAndDelete(String label, Future<void> Function() action) async {
+    final canDel = await DatabaseHelper.instance.canActiveStaffDelete();
+    if (!canDel) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delete permission is restricted for this Staff role.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Delete $label?'),
+        content: Text('Are you sure you want to delete this $label?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await action();
+    FirestoreSyncService.instance.triggerBackgroundSync();
+    await _loadData();
+  }
+
   Future<void> _openJobDialog([Map<String, dynamic>? existing]) async {
     int? custId = (existing?['customer_id'] as num?)?.toInt() ??
         widget.initialCustomerId;
+    if (custId != null &&
+        !_customers.any((c) => (c['id'] as num?)?.toInt() == custId)) {
+      custId = null;
+    }
     final clientNameCtrl = TextEditingController(
       text: (existing?['client_name'] ?? '').toString(),
     );
@@ -183,179 +228,192 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
       text: (existing?['notes'] ?? '').toString(),
     );
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing == null ? 'New Service / Reg Job' : 'Update Service Job'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<int?>(
-                  initialValue: custId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Existing Client (or Walk-in below)',
-                  ),
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: null,
-                      child: Text('Walk-in / Non-Customer'),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: Text(existing == null ? 'New Service / Reg Job' : 'Update Service Job'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int?>(
+                    initialValue: custId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Existing Client (or Walk-in below)',
                     ),
-                    ..._customers.map((c) {
-                      final cid = (c['id'] as num?)?.toInt();
-                      final cname = (c['business_name']?.toString().trim().isNotEmpty == true
-                              ? c['business_name']
-                              : c['name'])
-                          .toString();
-                      return DropdownMenuItem<int?>(
-                        value: cid,
-                        child: Text(cname, overflow: TextOverflow.ellipsis),
-                      );
-                    }),
-                  ],
-                  onChanged: (v) {
-                    setDlg(() {
-                      custId = v;
-                      if (v != null) {
-                        final match = _customers.where((c) => c['id'] == v);
-                        if (match.isNotEmpty) {
-                          clientNameCtrl.text =
-                              (match.first['business_name']?.toString().trim().isNotEmpty == true
-                                      ? match.first['business_name']
-                                      : match.first['name'])
-                                  .toString();
-                          mobileCtrl.text = (match.first['mobile'] ?? '').toString();
-                        }
-                      }
-                    });
-                  },
-                ),
-                if (custId == null) ...[
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: clientNameCtrl,
-                    decoration: const InputDecoration(labelText: 'Walk-in Client Name *'),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: mobileCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'Mobile Number'),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: jobType,
-                  decoration: const InputDecoration(labelText: 'Registration / Service Type'),
-                  items: _jobTypes.entries
-                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) {
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('Walk-in / Non-Customer'),
+                      ),
+                      ..._customers.map((c) {
+                        final cid = (c['id'] as num?)?.toInt();
+                        final cname = (c['business_name']?.toString().trim().isNotEmpty == true
+                                ? c['business_name']
+                                : c['name'])
+                            .toString();
+                        return DropdownMenuItem<int?>(
+                          value: cid,
+                          child: Text(cname, overflow: TextOverflow.ellipsis),
+                        );
+                      }),
+                    ],
+                    onChanged: (v) {
                       setDlg(() {
-                        jobType = v;
-                        if (existing == null) {
-                          titleCtrl.text = _jobTypes[v] ?? '';
+                        custId = v;
+                        if (v != null) {
+                          final match = _customers.where((c) => c['id'] == v);
+                          if (match.isNotEmpty) {
+                            clientNameCtrl.text =
+                                (match.first['business_name']?.toString().trim().isNotEmpty == true
+                                        ? match.first['business_name']
+                                        : match.first['name'])
+                                    .toString();
+                            mobileCtrl.text = (match.first['mobile'] ?? '').toString();
+                          }
                         }
                       });
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(labelText: 'Job Description *'),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: status,
-                  decoration: const InputDecoration(labelText: 'Current Stage'),
-                  items: _jobStages
-                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => status = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: arnCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ARN / Application Ref / Ack No.',
+                    },
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: feeCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Fee Quoted (₹)'),
-                      ),
+                  if (custId == null) ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: clientNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Walk-in Client Name *'),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: govtFeeCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Govt Fee (₹)'),
-                      ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: mobileCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Mobile Number'),
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: targetCtrl,
-                  decoration: const InputDecoration(labelText: 'Target Date (YYYY-MM-DD)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: notesCtrl,
-                  decoration: const InputDecoration(labelText: 'Remarks / Missing Docs'),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: jobType,
+                    decoration: const InputDecoration(labelText: 'Registration / Service Type'),
+                    items: _jobTypes.entries
+                        .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDlg(() {
+                          jobType = v;
+                          if (existing == null) {
+                            titleCtrl.text = _jobTypes[v] ?? '';
+                          }
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'Job Description *'),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: status,
+                    decoration: const InputDecoration(labelText: 'Current Stage'),
+                    items: _jobStages
+                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => status = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: arnCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ARN / Application Ref / Ack No.',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: feeCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Fee Quoted (₹)'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: govtFeeCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Govt Fee (₹)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: targetCtrl,
+                    decoration: const InputDecoration(labelText: 'Target Date (YYYY-MM-DD)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(labelText: 'Remarks / Missing Docs'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  if (titleCtrl.text.trim().isEmpty) return;
+                  if (custId == null && clientNameCtrl.text.trim().isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Save Job'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (titleCtrl.text.trim().isEmpty) return;
-                if (custId == null && clientNameCtrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Save Job'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
 
-    if (ok == true) {
-      await DatabaseHelper.instance.saveServiceJob({
-        if (existing?['id'] != null) 'id': existing!['id'],
-        'customer_id': custId,
-        'client_name': clientNameCtrl.text.trim(),
-        'client_mobile': mobileCtrl.text.trim(),
-        'job_type': jobType,
-        'job_title': titleCtrl.text.trim(),
-        'status': status,
-        'arn_reference': arnCtrl.text.trim(),
-        'applied_date': existing?['applied_date'] ??
-            DateTime.now().toIso8601String().split('T').first,
-        'target_date': targetCtrl.text.trim(),
-        'fee_quoted': double.tryParse(feeCtrl.text.trim()) ?? 0.0,
-        'govt_fee': double.tryParse(govtFeeCtrl.text.trim()) ?? 0.0,
-        'notes': notesCtrl.text.trim(),
+      if (ok == true) {
+        await DatabaseHelper.instance.saveServiceJob({
+          if (existing?['id'] != null) 'id': existing!['id'],
+          'customer_id': custId,
+          'client_name': clientNameCtrl.text.trim(),
+          'client_mobile': mobileCtrl.text.trim(),
+          'job_type': jobType,
+          'job_title': titleCtrl.text.trim(),
+          'status': status,
+          'arn_reference': arnCtrl.text.trim(),
+          'applied_date': existing?['applied_date'] ??
+              DateTime.now().toIso8601String().split('T').first,
+          'target_date': targetCtrl.text.trim(),
+          'fee_quoted': double.tryParse(feeCtrl.text.trim()) ?? 0.0,
+          'govt_fee': double.tryParse(govtFeeCtrl.text.trim()) ?? 0.0,
+          'notes': notesCtrl.text.trim(),
+        });
+        FirestoreSyncService.instance.triggerBackgroundSync();
+        await _loadData();
+      }
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        clientNameCtrl.dispose();
+        mobileCtrl.dispose();
+        titleCtrl.dispose();
+        arnCtrl.dispose();
+        targetCtrl.dispose();
+        feeCtrl.dispose();
+        govtFeeCtrl.dispose();
+        notesCtrl.dispose();
       });
-      FirestoreSyncService.instance.triggerBackgroundSync();
-      await _loadData();
     }
   }
 
@@ -364,33 +422,39 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
     if (jobId == null) return;
     final hasGst = ((job['fee_quoted'] as num?)?.toDouble() ?? 0.0) > 0;
     final gstCtrl = TextEditingController(text: hasGst ? '18' : '0');
-    final proceed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Convert Job to Invoice'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Client: ${job['display_client']}'),
-            Text('Consultancy Fee: ₹${((job['fee_quoted'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)}'),
-            Text('Govt Fee (Pure Agent u/r 33, No GST): ₹${((job['govt_fee'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)}'),
-            const SizedBox(height: 10),
-            TextField(
-              controller: gstCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'GST % on Consultancy Fee (0 for No-GST)'),
-            ),
+    bool? proceed;
+    double gstPct = 18.0;
+    try {
+      proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Convert Job to Invoice'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Client: ${job['display_client']}'),
+              Text('Consultancy Fee: ₹${((job['fee_quoted'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)}'),
+              Text('Govt Fee (Pure Agent u/r 33, No GST): ₹${((job['govt_fee'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)}'),
+              const SizedBox(height: 10),
+              TextField(
+                controller: gstCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'GST % on Consultancy Fee (0 for No-GST)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create Invoice')),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create Invoice')),
-        ],
-      ),
-    );
+      );
+      gstPct = double.tryParse(gstCtrl.text.trim()) ?? 18.0;
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), gstCtrl.dispose);
+    }
     if (proceed != true || !mounted) return;
-    final gstPct = double.tryParse(gstCtrl.text.trim()) ?? 18.0;
     final invId = await DatabaseHelper.instance.convertServiceJobToInvoice(
       jobId: jobId,
       gstPercent: gstPct,
@@ -438,112 +502,127 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
     String status = (existing?['status'] ?? 'NEW').toString();
     if (!_leadStatuses.contains(status)) status = 'NEW';
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing == null ? 'New Client Enquiry / Lead' : 'Update Enquiry'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Prospect Name *'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: bizCtrl,
-                  decoration: const InputDecoration(labelText: 'Business / Shop Name'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: mobCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Mobile Number *'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: srvCtrl,
-                  decoration: const InputDecoration(labelText: 'Service Needed *'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: feeCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Quoted Fee (₹)'),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: Text(existing == null ? 'New Client Enquiry / Lead' : 'Update Enquiry'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Prospect Name *'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: bizCtrl,
+                    decoration: const InputDecoration(labelText: 'Business / Shop Name'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: mobCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Mobile Number *'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: srvCtrl,
+                    decoration: const InputDecoration(labelText: 'Service Needed *'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: feeCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Quoted Fee (₹)'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: status,
-                        decoration: const InputDecoration(labelText: 'Lead Status'),
-                        items: _leadStatuses
-                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) setDlg(() => status = v);
-                        },
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: status,
+                          decoration: const InputDecoration(labelText: 'Lead Status'),
+                          items: _leadStatuses
+                              .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setDlg(() => status = v);
+                          },
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: followCtrl,
-                  decoration: const InputDecoration(labelText: 'Follow-up Date (YYYY-MM-DD)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: srcCtrl,
-                  decoration: const InputDecoration(labelText: 'Source (Referral / Walk-in / Google)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: notesCtrl,
-                  decoration: const InputDecoration(labelText: 'Notes'),
-                ),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: followCtrl,
+                    decoration: const InputDecoration(labelText: 'Follow-up Date (YYYY-MM-DD)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: srcCtrl,
+                    decoration: const InputDecoration(labelText: 'Source (Referral / Walk-in / Google)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(labelText: 'Notes'),
+                  ),
+                ],
+              ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () {
+                  if (nameCtrl.text.trim().isEmpty || mobCtrl.text.trim().isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Save Lead'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                if (nameCtrl.text.trim().isEmpty || mobCtrl.text.trim().isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Save Lead'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
 
-    if (ok == true) {
-      await DatabaseHelper.instance.saveClientEnquiry({
-        if (existing?['id'] != null) 'id': existing!['id'],
-        'prospect_name': nameCtrl.text.trim(),
-        'business_name': bizCtrl.text.trim(),
-        'mobile': mobCtrl.text.trim(),
-        'service_needed': srvCtrl.text.trim(),
-        'quoted_fee': double.tryParse(feeCtrl.text.trim()) ?? 0.0,
-        'follow_up_date': followCtrl.text.trim(),
-        'status': status,
-        'source': srcCtrl.text.trim(),
-        'notes': notesCtrl.text.trim(),
+      if (ok == true) {
+        await DatabaseHelper.instance.saveClientEnquiry({
+          if (existing?['id'] != null) 'id': existing!['id'],
+          'prospect_name': nameCtrl.text.trim(),
+          'business_name': bizCtrl.text.trim(),
+          'mobile': mobCtrl.text.trim(),
+          'service_needed': srvCtrl.text.trim(),
+          'quoted_fee': double.tryParse(feeCtrl.text.trim()) ?? 0.0,
+          'follow_up_date': followCtrl.text.trim(),
+          'status': status,
+          'source': srcCtrl.text.trim(),
+          'notes': notesCtrl.text.trim(),
+        });
+        FirestoreSyncService.instance.triggerBackgroundSync();
+        await _loadData();
+      }
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), () {
+        nameCtrl.dispose();
+        bizCtrl.dispose();
+        mobCtrl.dispose();
+        srvCtrl.dispose();
+        feeCtrl.dispose();
+        followCtrl.dispose();
+        srcCtrl.dispose();
+        notesCtrl.dispose();
       });
-      FirestoreSyncService.instance.triggerBackgroundSync();
-      await _loadData();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final openJobs = _jobs
         .where((j) => j['status'] != 'APPROVED' && j['status'] != 'CANCELLED')
         .length;
@@ -552,16 +631,16 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
         .length;
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: Text(
           AppStrings.t('Service Desk & Leads CRM', 'சேவை மேசை & வாடிக்கையாளர் Leads'),
         ),
         bottom: TabBar(
           controller: _tabController,
-          labelColor: AppColors.obsidian,
-          unselectedLabelColor: AppColors.textMuted,
-          indicatorColor: AppColors.obsidian,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: AppColors.champagneGold,
           tabs: [
             Tab(text: 'Service Jobs ($openJobs)'),
             Tab(text: 'Enquiries / Leads ($activeLeads)'),
@@ -569,7 +648,7 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: () {
           if (_tabController.index == 0) {
@@ -684,9 +763,12 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
                         '${arn.isNotEmpty ? ' • ARN: $arn' : ''}'
                         ' • Fee: ₹${fee.toStringAsFixed(0)}'
                         '${govtFee > 0 ? ' + Govt: ₹${govtFee.toStringAsFixed(0)}' : ''}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.textSecondary,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.68),
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -722,7 +804,10 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
                           if (invId == null)
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.obsidian,
+                                backgroundColor: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? AppColors.sapphireBright
+                                    : AppColors.obsidian,
                                 foregroundColor: Colors.white,
                               ),
                               onPressed: () => _convertJobToBill(j),
@@ -739,12 +824,13 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
                             ),
                           IconButton(
                             tooltip: 'Delete Job',
-                            onPressed: () async {
+                            onPressed: () {
                               final jid = (j['id'] as num?)?.toInt();
                               if (jid == null) return;
-                              await DatabaseHelper.instance.deleteServiceJob(jid);
-                              FirestoreSyncService.instance.triggerBackgroundSync();
-                              await _loadData();
+                              _confirmAndDelete(
+                                'Service Job',
+                                () => DatabaseHelper.instance.deleteServiceJob(jid),
+                              );
                             },
                             icon: const Icon(Icons.delete_outline_rounded,
                                 size: 18, color: AppColors.crimson),
@@ -835,9 +921,12 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
                       ),
                       Text(
                         '${e['service_needed']} • Quote: ₹${quoted.toStringAsFixed(0)} • Ph: ${e['mobile']}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.textSecondary,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.68),
                         ),
                       ),
                       if ((e['follow_up_date'] ?? '').toString().isNotEmpty)
@@ -848,7 +937,12 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: isDue ? FontWeight.w800 : FontWeight.w600,
-                              color: isDue ? AppColors.crimson : AppColors.textSecondary,
+                              color: isDue
+                                  ? AppColors.crimson
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withValues(alpha: 0.68),
                             ),
                           ),
                         ),
@@ -910,12 +1004,13 @@ class _ServiceJobsScreenState extends State<ServiceJobsScreen>
                             ),
                           IconButton(
                             tooltip: 'Delete Lead',
-                            onPressed: () async {
+                            onPressed: () {
                               final eid = (e['id'] as num?)?.toInt();
                               if (eid == null) return;
-                              await DatabaseHelper.instance.deleteClientEnquiry(eid);
-                              FirestoreSyncService.instance.triggerBackgroundSync();
-                              await _loadData();
+                              _confirmAndDelete(
+                                'Enquiry',
+                                () => DatabaseHelper.instance.deleteClientEnquiry(eid),
+                              );
                             },
                             icon: const Icon(Icons.delete_outline_rounded,
                                 size: 18, color: AppColors.crimson),

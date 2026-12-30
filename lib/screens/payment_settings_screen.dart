@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class PaymentSettingsScreen extends StatefulWidget {
@@ -15,7 +16,6 @@ class _PaymentSettingsScreenState
     extends State<PaymentSettingsScreen> {
   static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   String defaultPaymentMethod = 'UPI';
 
@@ -315,15 +315,20 @@ class _PaymentSettingsScreenState
     );
   }
 
-  Widget _defaultMethodCard() {
+  Widget _defaultMethodCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryRed;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: Colors.grey.shade200,
+          color: theme.dividerColor,
         ),
         boxShadow: [
           BoxShadow(
@@ -339,12 +344,12 @@ class _PaymentSettingsScreenState
         crossAxisAlignment:
             CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'DEFAULT PAYMENT METHOD',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.bold,
-              color: Colors.black54,
+              color: muted,
               letterSpacing: 0.5,
             ),
           ),
@@ -355,9 +360,9 @@ class _PaymentSettingsScreenState
                 ? defaultPaymentMethod
                 : 'UPI',
             decoration: InputDecoration(
-              prefixIcon: const Icon(
+              prefixIcon: Icon(
                 Icons.account_balance_wallet_outlined,
-                color: primaryRed,
+                color: accent,
               ),
               border: OutlineInputBorder(
                 borderRadius:
@@ -368,17 +373,17 @@ class _PaymentSettingsScreenState
                 borderRadius:
                     BorderRadius.circular(14),
                 borderSide: BorderSide(
-                  color: Colors.grey.shade300,
+                  color: theme.dividerColor,
                 ),
               ),
               focusedBorder:
-                  const OutlineInputBorder(
+                  OutlineInputBorder(
                 borderRadius:
-                    BorderRadius.all(
+                    const BorderRadius.all(
                   Radius.circular(14),
                 ),
                 borderSide: BorderSide(
-                  color: primaryRed,
+                  color: accent,
                   width: 1.5,
                 ),
               ),
@@ -405,26 +410,30 @@ class _PaymentSettingsScreenState
     );
   }
 
-  Widget _infoCard() {
+  Widget _infoCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final accent = isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFFF1F5F9),
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: const Color(0xFFE2E8F0),
+          color: theme.dividerColor,
         ),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment:
             CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.info_outline_rounded,
-            color: Color(0xFF0F172A),
+            color: accent,
           ),
-          SizedBox(width: 12),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
               'Payment Settings controls the payment methods available '
@@ -432,7 +441,7 @@ class _PaymentSettingsScreenState
               'can be used as the preferred payment option.',
               style: TextStyle(
                 fontSize: 12,
-                color: Colors.black87,
+                color: onSurface.withValues(alpha: 0.85),
                 height: 1.4,
               ),
             ),
@@ -444,8 +453,15 @@ class _PaymentSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryRed;
+    final btnBg = isDark ? AppColors.sapphire : primaryRed;
+
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text(
           'Payment Settings',
@@ -453,15 +469,15 @@ class _PaymentSettingsScreenState
             fontWeight: FontWeight.bold,
           ),
         ),
-        backgroundColor: Colors.white,
-        foregroundColor: darkBlack,
+        backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+        foregroundColor: isDark ? Colors.white : darkBlack,
         elevation: 0,
       ),
       body: SafeArea(
         child: isLoading
-            ? const Center(
+            ? Center(
                 child: CircularProgressIndicator(
-                  color: primaryRed,
+                  color: accent,
                 ),
               )
             : SingleChildScrollView(
@@ -472,11 +488,11 @@ class _PaymentSettingsScreenState
                       width: double.infinity,
                       padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: theme.cardColor,
                         borderRadius:
                             BorderRadius.circular(22),
                         border: Border.all(
-                          color: Colors.grey.shade300,
+                          color: theme.dividerColor,
                         ),
                         boxShadow: [
                           BoxShadow(
@@ -497,46 +513,46 @@ class _PaymentSettingsScreenState
                             height: 72,
                             decoration:
                                 BoxDecoration(
-                              color: primaryRed
+                              color: accent
                                   .withValues(
-                                alpha: 0.10,
+                                alpha: 0.12,
                               ),
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(
+                            child: Icon(
                               Icons
                                   .payments_rounded,
                               size: 38,
-                              color: primaryRed,
+                              color: accent,
                             ),
                           ),
                           const SizedBox(height: 14),
-                          const Text(
+                          Text(
                             'Payment Settings',
                             style: TextStyle(
                               fontSize: 21,
                               fontWeight:
                                   FontWeight.bold,
-                              color: darkBlack,
+                              color: onSurface,
                             ),
                           ),
                           const SizedBox(height: 6),
-                          const Text(
+                          Text(
                             'Manage payment method preferences',
                             textAlign:
                                 TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
-                              color: Colors.black54,
+                              color: muted,
                             ),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 20),
-                    _defaultMethodCard(),
+                    _defaultMethodCard(context),
                     const SizedBox(height: 20),
-                    const Align(
+                    Align(
                       alignment:
                           Alignment.centerLeft,
                       child: Text(
@@ -544,7 +560,7 @@ class _PaymentSettingsScreenState
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
-                          color: Colors.black54,
+                          color: muted,
                           letterSpacing: 0.5,
                         ),
                       ),
@@ -655,7 +671,7 @@ class _PaymentSettingsScreenState
                       },
                     ),
                     const SizedBox(height: 4),
-                    _infoCard(),
+                    _infoCard(context),
                     const SizedBox(height: 20),
                     SizedBox(
                       width: double.infinity,
@@ -690,8 +706,7 @@ class _PaymentSettingsScreenState
                         ),
                         style:
                             ElevatedButton.styleFrom(
-                          backgroundColor:
-                              primaryRed,
+                          backgroundColor: btnBg,
                           foregroundColor:
                               Colors.white,
                           elevation: 0,
@@ -724,10 +739,9 @@ class _PaymentSettingsScreenState
                         ),
                         style:
                             OutlinedButton.styleFrom(
-                          foregroundColor:
-                              primaryRed,
-                          side: const BorderSide(
-                            color: primaryRed,
+                          foregroundColor: accent,
+                          side: BorderSide(
+                            color: accent,
                           ),
                           shape:
                               RoundedRectangleBorder(

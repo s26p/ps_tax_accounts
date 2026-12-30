@@ -54,13 +54,22 @@ class StatutoryCalendarService {
         category: 'GST',
         description: 'Monthly GST summary return & tax payment',
       ),
-      const StatutoryDueEvent(
+    ];
+
+    if (month == 1 || month == 4 || month == 7 || month == 10) {
+      events.add(const StatutoryDueEvent(
+        dayOfMonth: 18,
+        title: 'CMP-08 Composition GST',
+        category: 'GST',
+        description: 'Quarterly statement cum challan for Composition dealers',
+      ));
+      events.add(const StatutoryDueEvent(
         dayOfMonth: 22,
         title: 'GSTR-3B (QRMP Group 1 / TN)',
         category: 'GST',
         description: 'Quarterly payment / PMT-06 / QRMP due for South States',
-      ),
-    ];
+      ));
+    }
 
     if (month == 6) {
       events.add(const StatutoryDueEvent(
@@ -134,10 +143,10 @@ class StatutoryCalendarService {
 
     if (month == 1 || month == 4 || month == 7 || month == 10) {
       events.add(const StatutoryDueEvent(
-        dayOfMonth: 18,
-        title: 'CMP-08 Composition GST',
+        dayOfMonth: 24,
+        title: 'GSTR-3B (QRMP Group 2)',
         category: 'GST',
-        description: 'Quarterly statement cum challan for Composition dealers',
+        description: 'Quarterly return / tax settlement for remaining States',
       ));
     }
 
@@ -212,8 +221,10 @@ class _StatutoryCalendarScreenState extends State<StatutoryCalendarScreen> {
         }
       }
 
-      final filings = await db.getComplianceFilings(statusFilter: 'PENDING');
+      final filings = await db.getComplianceFilings();
       for (final f in filings) {
+        final st = (f['status'] ?? 'PENDING').toString().trim().toUpperCase();
+        if (st == 'FILED') continue;
         final dt = FinancialYear.parseDate(f['due_date']);
         if (dt != null &&
             dt.year == _selectedMonth.year &&
@@ -263,9 +274,11 @@ class _StatutoryCalendarScreenState extends State<StatutoryCalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final monthLabel = '${_months[_selectedMonth.month - 1]} ${_selectedMonth.year}';
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -276,7 +289,7 @@ class _StatutoryCalendarScreenState extends State<StatutoryCalendarScreen> {
       body: Column(
         children: [
           Container(
-            color: Colors.white,
+            color: theme.cardColor,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -310,7 +323,9 @@ class _StatutoryCalendarScreenState extends State<StatutoryCalendarScreen> {
                         'INCOME_TAX' => AppColors.sapphire,
                         'TDS' => AppColors.amber,
                         'CHEQUE' => AppColors.emerald,
-                        _ => AppColors.obsidian,
+                        _ => isDark
+                            ? AppColors.sapphireBright
+                            : AppColors.obsidian,
                       };
                       return Card(
                         margin: const EdgeInsets.only(bottom: 10),

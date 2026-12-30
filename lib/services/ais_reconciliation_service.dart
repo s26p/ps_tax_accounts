@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +9,40 @@ import 'invoice_pdf_service.dart';
 
 class AisReconciliationService {
   static double _r2(double v) => double.parse(v.toStringAsFixed(2));
+
+  static double _asDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    if (v == null) return 0.0;
+    final cleaned = v.toString().replaceAll(',', '').trim();
+    return double.tryParse(cleaned) ?? 0.0;
+  }
+
+  static List<String> _splitCsvRow(String line, String sep) {
+    if (sep == '\t') {
+      return line.split('\t').map((c) => c.trim()).toList();
+    }
+    final out = <String>[];
+    final buf = StringBuffer();
+    bool inQuotes = false;
+    for (int i = 0; i < line.length; i++) {
+      final ch = line[i];
+      if (ch == '"') {
+        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+          buf.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch == ',' && !inQuotes) {
+        out.add(buf.toString().trim());
+        buf.clear();
+      } else {
+        buf.write(ch);
+      }
+    }
+    out.add(buf.toString().trim());
+    return out;
+  }
 
   /// Parses Income Tax Portal AIS / TIS / Form 26AS CSV, TSV, or JSON into normalized rows:
   /// {'category', 'deductor_name', 'tan_pan', 'amount', 'tds_amount'}
@@ -37,8 +70,8 @@ class AisReconciliationService {
               'category': (item['category'] ?? item['infoCode'] ?? item['section'] ?? 'INCOME').toString().trim(),
               'deductor_name': (item['deductor_name'] ?? item['sourceName'] ?? item['name'] ?? 'Deductor').toString().trim(),
               'tan_pan': (item['tan_pan'] ?? item['tan'] ?? item['pan'] ?? '').toString().trim().toUpperCase(),
-              'amount': ((item['amount'] ?? item['grossAmount'] ?? item['reportedValue']) as num?)?.toDouble() ?? 0.0,
-              'tds_amount': ((item['tds_amount'] ?? item['tds'] ?? item['taxDeducted']) as num?)?.toDouble() ?? 0.0,
+              'amount': _asDouble(item['amount'] ?? item['grossAmount'] ?? item['reportedValue']),
+              'tds_amount': _asDouble(item['tds_amount'] ?? item['tds'] ?? item['taxDeducted']),
             });
           }
         }
@@ -54,10 +87,7 @@ class AisReconciliationService {
         .toList();
     for (int i = 0; i < lines.length; i++) {
       final sep = lines[i].contains('\t') && !lines[i].contains(',') ? '\t' : ',';
-      final cols = lines[i]
-          .split(sep)
-          .map((c) => c.replaceAll('"', '').trim())
-          .toList();
+      final cols = _splitCsvRow(lines[i], sep);
       if (cols.length < 3) continue;
       final firstLower = cols[0].toLowerCase();
       if (i == 0 &&
@@ -180,17 +210,7 @@ class AisReconciliationService {
     required String fyLabel,
     required List<Map<String, dynamic>> rows,
   }) async {
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final prefs = await SharedPreferences.getInstance();
     final firmName = InvoicePdfService.firstNonEmpty([
@@ -208,7 +228,7 @@ class AisReconciliationService {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4.landscape,
         margin: const pw.EdgeInsets.all(24),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (_) => [
           pw.Text('$firmName — AIS / TIS & FORM 26AS RECONCILIATION',
               style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),

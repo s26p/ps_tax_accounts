@@ -117,13 +117,13 @@ class CloudSyncService {
 
   /// Sends one bounded batch. Call this only after the user explicitly
   /// chooses Sync and after the API has been deployed/configured securely.
-  Future<CloudSyncReport> syncPending({int batchSize = 100}) async {
+  Future<CloudSyncReport> syncPending({int batchSize = 25}) async {
     final safeBatchSize = batchSize < 1
         ? 1
         : (batchSize > 100 ? 100 : batchSize);
     final queue = await _database.getPendingSyncQueue(
       limit: safeBatchSize,
-      entityTypes: const ['customers', 'invoices', 'invoice_items', 'payments'],
+      entityTypes: const ['customers', 'invoices', 'payments'],
     );
 
     if (queue.isEmpty) {
@@ -182,6 +182,10 @@ class CloudSyncService {
         for (final item in queue) (item['id'] as num).toInt(): item,
       };
 
+      int acceptedCount = 0;
+      int failedCount = 0;
+      String? firstItemError;
+
       for (final result in results) {
         final queueId = (result['queue_id'] as num?)?.toInt();
         final original = queueId == null ? null : queueById[queueId];
@@ -195,6 +199,18 @@ class CloudSyncService {
           );
         }
 
+        if (result['ok'] == false) {
+          failedCount++;
+          final errMsg =
+              result['error']?.toString() ?? 'Item rejected by Cloud API.';
+          firstItemError ??= errMsg;
+          await _database.recordSyncFailure(
+            queueId: queueId!,
+            message: errMsg,
+          );
+          continue;
+        }
+
         // cloud_id is not needed for delete acknowledgements; the local
         // database method only removes the matching tombstone in that case.
         final cloudId = (result['cloud_id'] as num?)?.toInt() ?? 0;
@@ -206,14 +222,24 @@ class CloudSyncService {
           recordVersion: (original['record_version'] as num).toInt(),
           cloudId: cloudId,
         );
+        acceptedCount++;
       }
 
       final remaining = await _database.getPendingSyncQueue(limit: 500);
+      if (failedCount > 0) {
+        return CloudSyncReport(
+          success: false,
+          acceptedCount: acceptedCount,
+          pendingCount: remaining.length,
+          message:
+              'Synced $acceptedCount item(s), $failedCount failed: ${firstItemError ?? 'Retry needed.'}',
+        );
+      }
       return CloudSyncReport(
         success: true,
-        acceptedCount: results.length,
+        acceptedCount: acceptedCount,
         pendingCount: remaining.length,
-        message: 'Cloud accepted ${results.length} queue item(s).',
+        message: 'Cloud accepted $acceptedCount queue item(s).',
       );
     } catch (error) {
       for (final item in queue) {

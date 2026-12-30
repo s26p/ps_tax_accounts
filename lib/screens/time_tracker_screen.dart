@@ -31,8 +31,18 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
   final TextEditingController _timerRateCtrl =
       TextEditingController(text: '1000');
   Timer? _ticker;
+  DateTime? _startedAt;
+  int _accumulatedSeconds = 0;
   int _elapsedSeconds = 0;
   bool _running = false;
+
+  int get _currentElapsedSeconds {
+    if (_running && _startedAt != null) {
+      return _accumulatedSeconds +
+          DateTime.now().difference(_startedAt!).inSeconds;
+    }
+    return _accumulatedSeconds;
+  }
 
   @override
   void initState() {
@@ -70,8 +80,15 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
       setState(() {
         _logs = res[0];
         _customers = res[1];
-        _timerCustId ??= widget.initialCustomerId ??
-            (_customers.isNotEmpty ? (_customers.first['id'] as num).toInt() : null);
+        if (_timerCustId != null &&
+            !_customers.any((c) => (c['id'] as num?)?.toInt() == _timerCustId)) {
+          _timerCustId = null;
+        }
+        _timerCustId ??= widget.initialCustomerId != null &&
+                _customers.any(
+                    (c) => (c['id'] as num?)?.toInt() == widget.initialCustomerId)
+            ? widget.initialCustomerId
+            : (_customers.isNotEmpty ? (_customers.first['id'] as num).toInt() : null);
         _selectedIds.removeWhere((id) => !_logs.any((l) => l['id'] == id));
         _isLoading = false;
       });
@@ -83,21 +100,48 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
   void _toggleTimer() {
     if (_running) {
       _ticker?.cancel();
-      setState(() => _running = false);
-    } else {
-      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _elapsedSeconds++);
+      final total = _currentElapsedSeconds;
+      setState(() {
+        _accumulatedSeconds = total;
+        _elapsedSeconds = total;
+        _startedAt = null;
+        _running = false;
       });
-      setState(() => _running = true);
+    } else {
+      _startedAt = DateTime.now();
+      _ticker?.cancel();
+      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() => _elapsedSeconds = _currentElapsedSeconds);
+      });
+      setState(() {
+        _elapsedSeconds = _accumulatedSeconds;
+        _running = true;
+      });
     }
   }
 
   Future<void> _stopAndSaveTimer() async {
     _ticker?.cancel();
-    setState(() => _running = false);
+    final elapsed = _currentElapsedSeconds;
+    setState(() {
+      _running = false;
+      _startedAt = null;
+      _accumulatedSeconds = 0;
+      _elapsedSeconds = 0;
+    });
     final cid = _timerCustId;
-    if (cid == null || cid <= 0) return;
-    final mins = (_elapsedSeconds / 60).ceil().clamp(1, 1440);
+    if (cid == null || cid <= 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please select a client first before saving timer.'),
+            backgroundColor: AppColors.amber,
+          ),
+        );
+      }
+      return;
+    }
+    final mins = (elapsed / 60).ceil().clamp(1, 1440);
     final rate = double.tryParse(_timerRateCtrl.text.trim()) ?? 0.0;
     await DatabaseHelper.instance.saveTimeLog({
       'customer_id': cid,
@@ -109,7 +153,6 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
       'hourly_rate': rate,
       'is_billed': 0,
     });
-    _elapsedSeconds = 0;
     FirestoreSyncService.instance.triggerBackgroundSync();
     await _loadData();
   }
@@ -122,6 +165,9 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
       return;
     }
     int custId = _timerCustId ?? (_customers.first['id'] as num).toInt();
+    if (!_customers.any((c) => (c['id'] as num?)?.toInt() == custId)) {
+      custId = (_customers.first['id'] as num).toInt();
+    }
     final taskCtrl = TextEditingController();
     final minsCtrl = TextEditingController(text: '60');
     final rateCtrl = TextEditingController(text: '1000');
@@ -137,6 +183,7 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
               children: [
                 DropdownButtonFormField<int>(
                   initialValue: custId,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Client *'),
                   items: _customers.map((c) {
                     final cid = (c['id'] as num).toInt();
@@ -209,9 +256,11 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
         await _loadData();
       }
     } finally {
-      taskCtrl.dispose();
-      minsCtrl.dispose();
-      rateCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        taskCtrl.dispose();
+        minsCtrl.dispose();
+        rateCtrl.dispose();
+      });
     }
   }
 
@@ -261,13 +310,19 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final totalBillable = _logs.fold<double>(
       0.0,
       (s, l) => s + ((l['billable_amount'] as num?)?.toDouble() ?? 0.0),
     );
+    final validTimerCustId = _customers.any(
+            (c) => (c['id'] as num?)?.toInt() == _timerCustId)
+        ? _timerCustId
+        : null;
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -287,7 +342,7 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: _openManualLogDialog,
         icon: const Icon(Icons.add_rounded),
@@ -298,6 +353,12 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
           Card(
             color: AppColors.obsidian,
             margin: const EdgeInsets.all(12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: isDark ? const Color(0xFF334155) : Colors.transparent,
+              ),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -339,6 +400,42 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
                       ),
                     ],
                   ),
+                  if (_customers.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<int?>(
+                      initialValue: validTimerCustId,
+                      isExpanded: true,
+                      dropdownColor: const Color(0xFF1E293B),
+                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      iconEnabledColor: Colors.white70,
+                      decoration: const InputDecoration(
+                        filled: false,
+                        isDense: true,
+                        labelText: 'Client',
+                        labelStyle: TextStyle(color: Colors.white70),
+                        enabledBorder: UnderlineInputBorder(
+                          borderSide: BorderSide(color: Colors.white24),
+                        ),
+                      ),
+                      items: _customers.map((c) {
+                        final cid = (c['id'] as num?)?.toInt();
+                        final label =
+                            (c['business_name']?.toString().trim().isNotEmpty == true
+                                    ? c['business_name']
+                                    : c['name'])
+                                .toString();
+                        return DropdownMenuItem<int?>(
+                          value: cid,
+                          child: Text(
+                            label,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (v) => setState(() => _timerCustId = v),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -422,10 +519,13 @@ class _TimeTrackerScreenState extends State<TimeTrackerScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _logs.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'No time logs found. Start the timer or tap + Manual Log.',
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.68),
+                          ),
                         ),
                       )
                     : ListView.builder(

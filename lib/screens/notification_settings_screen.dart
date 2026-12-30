@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/notification_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class NotificationSettingsScreen extends StatefulWidget {
@@ -16,7 +17,6 @@ class _NotificationSettingsScreenState
     extends State<NotificationSettingsScreen> {
   static const Color primaryRed = Color(0xFF0F172A);
   static const Color darkBlack = Color(0xFF0F172A);
-  static const Color background = Color(0xFFF8FAFC);
 
   bool _invoiceReminders = true;
   bool _paymentReminders = true;
@@ -148,13 +148,22 @@ class _NotificationSettingsScreenState
       context: context,
       initialTime: _reminderTime,
       builder: (context, child) {
+        final theme = Theme.of(context);
+        final isDark = theme.brightness == Brightness.dark;
         return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: primaryRed,
-              onPrimary: Colors.white,
-              onSurface: darkBlack,
-            ),
+          data: theme.copyWith(
+            colorScheme: isDark
+                ? ColorScheme.dark(
+                    primary: AppColors.sapphireBright,
+                    onPrimary: Colors.white,
+                    surface: theme.cardColor,
+                    onSurface: theme.colorScheme.onSurface,
+                  )
+                : const ColorScheme.light(
+                    primary: primaryRed,
+                    onPrimary: Colors.white,
+                    onSurface: darkBlack,
+                  ),
           ),
           child: child!,
         );
@@ -256,9 +265,9 @@ class _NotificationSettingsScreenState
       padding: const EdgeInsets.only(left: 4, bottom: 8, top: 16),
       child: Text(
         title,
-        style: const TextStyle(
+        style: TextStyle(
           fontWeight: FontWeight.bold,
-          color: Colors.black54,
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62),
           fontSize: 12,
           letterSpacing: 1,
         ),
@@ -273,6 +282,12 @@ class _NotificationSettingsScreenState
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final activeBg = isDark ? AppColors.sapphire : const Color(0xFF0F172A);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
@@ -283,24 +298,26 @@ class _NotificationSettingsScreenState
             height: 42,
             decoration: BoxDecoration(
               gradient: value
-                  ? const LinearGradient(
-                      colors: [Color(0xFF0F172A), Color(0xFF334155)],
+                  ? LinearGradient(
+                      colors: isDark
+                          ? [AppColors.sapphire, AppColors.sapphireBright]
+                          : const [Color(0xFF0F172A), Color(0xFF334155)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     )
                   : null,
-              color: value ? null : const Color(0xFFF1F5F9),
+              color: value ? null : theme.scaffoldBackgroundColor,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: value
-                    ? const Color(0xFF0F172A)
-                    : const Color(0xFFE2E8F0),
+                color: value ? activeBg : theme.dividerColor,
                 width: 1,
               ),
             ),
             child: Icon(
               icon,
-              color: value ? Colors.white : const Color(0xFF0F172A),
+              color: value
+                  ? Colors.white
+                  : (isDark ? AppColors.sapphireBright : const Color(0xFF0F172A)),
               size: 22,
             ),
           ),
@@ -315,10 +332,10 @@ class _NotificationSettingsScreenState
                     Flexible(
                       child: Text(
                         title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 14.5,
-                          color: darkBlack,
+                          color: onSurface,
                         ),
                       ),
                     ),
@@ -326,10 +343,12 @@ class _NotificationSettingsScreenState
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                       decoration: BoxDecoration(
-                        color: value ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+                        color: value
+                            ? activeBg
+                            : theme.scaffoldBackgroundColor,
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(
-                          color: value ? const Color(0xFF0F172A) : const Color(0xFFCBD5E1),
+                          color: value ? activeBg : theme.dividerColor,
                         ),
                       ),
                       child: Text(
@@ -337,7 +356,7 @@ class _NotificationSettingsScreenState
                         style: TextStyle(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w800,
-                          color: value ? Colors.white : const Color(0xFF64748B),
+                          color: value ? Colors.white : muted,
                           letterSpacing: 0.4,
                         ),
                       ),
@@ -347,9 +366,9 @@ class _NotificationSettingsScreenState
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: Color(0xFF64748B),
+                    color: muted,
                   ),
                 ),
               ],
@@ -359,7 +378,7 @@ class _NotificationSettingsScreenState
           MncSwitch(
             value: value,
             onChanged: onChanged,
-            activeColor: const Color(0xFF0F172A),
+            activeColor: activeBg,
           ),
         ],
       ),
@@ -368,6 +387,12 @@ class _NotificationSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : primaryRed;
+    final btnBg = isDark ? AppColors.sapphire : primaryRed;
     final anyReminderActive = _invoiceReminders ||
         _paymentReminders ||
         _overdueReminders ||
@@ -375,7 +400,7 @@ class _NotificationSettingsScreenState
         _gstr3bReminders;
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text(
           'Notification Preferences',
@@ -386,8 +411,8 @@ class _NotificationSettingsScreenState
         elevation: 0,
       ),
       body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: primaryRed),
+          ? Center(
+              child: CircularProgressIndicator(color: accent),
             )
           : ListView(
               padding: const EdgeInsets.all(16),
@@ -396,9 +421,9 @@ class _NotificationSettingsScreenState
                 Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: theme.cardColor,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: Colors.grey.shade200),
+                    border: Border.all(color: theme.dividerColor),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(alpha: 0.03),
@@ -414,8 +439,10 @@ class _NotificationSettingsScreenState
                         height: 48,
                         decoration: BoxDecoration(
                           color: anyReminderActive
-                              ? Colors.green.shade50
-                              : Colors.grey.shade100,
+                              ? (isDark
+                                  ? AppColors.emerald.withValues(alpha: 0.18)
+                                  : Colors.green.shade50)
+                              : theme.scaffoldBackgroundColor,
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Icon(
@@ -423,8 +450,10 @@ class _NotificationSettingsScreenState
                               ? Icons.alarm_on_rounded
                               : Icons.alarm_off_rounded,
                           color: anyReminderActive
-                              ? Colors.green.shade700
-                              : Colors.grey,
+                              ? (isDark
+                                  ? AppColors.emeraldBright
+                                  : Colors.green.shade700)
+                              : muted,
                           size: 26,
                         ),
                       ),
@@ -437,10 +466,10 @@ class _NotificationSettingsScreenState
                               anyReminderActive
                                   ? 'Active Daily Schedule'
                                   : 'Reminders Inactive',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
-                                color: darkBlack,
+                                color: onSurface,
                               ),
                             ),
                             const SizedBox(height: 3),
@@ -448,9 +477,9 @@ class _NotificationSettingsScreenState
                               anyReminderActive
                                   ? 'Fires daily at ${_reminderTime.format(context)}'
                                   : 'Turn on invoice or payment alerts below',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.black54,
+                                color: muted,
                               ),
                             ),
                           ],
@@ -459,8 +488,8 @@ class _NotificationSettingsScreenState
                       OutlinedButton(
                         onPressed: _selectReminderTime,
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: primaryRed,
-                          side: const BorderSide(color: primaryRed),
+                          foregroundColor: accent,
+                          side: BorderSide(color: accent),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -485,9 +514,10 @@ class _NotificationSettingsScreenState
                 _buildSectionHeader('BILLING & INVOICES'),
                 Card(
                   elevation: 0,
+                  color: theme.cardColor,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: Colors.grey.shade200),
+                    side: BorderSide(color: theme.dividerColor),
                   ),
                   child: Column(
                     children: [
@@ -534,9 +564,10 @@ class _NotificationSettingsScreenState
                 _buildSectionHeader('TAX & COMPLIANCE ALERTS'),
                 Card(
                   elevation: 0,
+                  color: theme.cardColor,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: Colors.grey.shade200),
+                    side: BorderSide(color: theme.dividerColor),
                   ),
                   child: Column(
                     children: [
@@ -571,9 +602,10 @@ class _NotificationSettingsScreenState
                 _buildSectionHeader('ALERT BEHAVIOR'),
                 Card(
                   elevation: 0,
+                  color: theme.cardColor,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: Colors.grey.shade200),
+                    side: BorderSide(color: theme.dividerColor),
                   ),
                   child: Column(
                     children: [
@@ -609,40 +641,41 @@ class _NotificationSettingsScreenState
                 // Test Notification Action
                 Card(
                   elevation: 0,
+                  color: theme.cardColor,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: Colors.grey.shade200),
+                    side: BorderSide(color: theme.dividerColor),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Row(
+                        Row(
                           children: [
                             Icon(
                               Icons.notifications_active_outlined,
-                              color: primaryRed,
+                              color: accent,
                               size: 24,
                             ),
-                            SizedBox(width: 10),
+                            const SizedBox(width: 10),
                             Expanded(
                               child: Text(
                                 'Test Notification Alerts',
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 15,
-                                  color: darkBlack,
+                                  color: onSurface,
                                 ),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        const Text(
+                        Text(
                           'Send an immediate preview notification with your current pending invoice & collection figures.',
                           style: TextStyle(
-                            color: Colors.black54,
+                            color: muted,
                             fontSize: 12,
                             height: 1.4,
                           ),
@@ -672,7 +705,7 @@ class _NotificationSettingsScreenState
                               style: const TextStyle(fontWeight: FontWeight.bold),
                             ),
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: primaryRed,
+                              backgroundColor: btnBg,
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),

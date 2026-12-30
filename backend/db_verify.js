@@ -11,7 +11,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const { Pool } = require('pg');
 
-const ORG_ID = 'ps-tax-consultancy-210bf';
+const ORG_ID = process.env.ORGANIZATION_ID || 'ps-tax-consultancy-210bf';
 
 const EXPECTED_TABLES = [
   'organizations',
@@ -29,6 +29,17 @@ async function main() {
   let transactionOpen = false;
 
   try {
+    for (const key of ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD_B64']) {
+      if (!process.env[key]) {
+        throw new Error(`Database configuration is incomplete (${key}).`);
+      }
+    }
+
+    const pgPort = Number(process.env.PGPORT);
+    if (!Number.isInteger(pgPort) || pgPort < 1 || pgPort > 65535) {
+      throw new Error('Invalid PostgreSQL port.');
+    }
+
     const password = Buffer.from(
       process.env.PGPASSWORD_B64 || '',
       'base64',
@@ -45,13 +56,16 @@ async function main() {
 
     pool = new Pool({
       host: process.env.PGHOST,
-      port: Number(process.env.PGPORT),
+      port: pgPort,
       database: process.env.PGDATABASE,
       user: process.env.PGUSER,
       password,
       ssl: {
         ca: fs.readFileSync(caPath, 'utf8'),
         rejectUnauthorized: true,
+        ...(net.isIP(process.env.PGHOST) === 0
+          ? { servername: process.env.PGHOST }
+          : {}),
       },
       max: 1,
       connectionTimeoutMillis: 15000,
@@ -73,6 +87,28 @@ async function main() {
     }
 
     console.log('Database Tables: 7 / 7 VERIFIED');
+
+    const requiredColumns = [
+      ['customers', 'sync_id'],
+      ['customers', 'gst_scheme'],
+      ['customers', 'dsc_expiry_date'],
+      ['customers', 'dob'],
+      ['invoices', 'sync_id'],
+      ['invoices', 'govt_fee_reimbursement'],
+      ['invoice_items', 'sac_code'],
+      ['payments', 'tds_amount'],
+    ];
+    for (const [tbl, col] of requiredColumns) {
+      const colCheck = await client.query(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+        [tbl, col],
+      );
+      if (!colCheck.rowCount) {
+        throw new Error(`Missing required schema column ${tbl}.${col}`);
+      }
+    }
+    console.log('Required Sync & Tax Columns: 8 / 8 VERIFIED');
 
     const organization = await client.query(
       'SELECT id FROM organizations WHERE id = $1',

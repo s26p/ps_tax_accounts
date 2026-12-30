@@ -67,10 +67,20 @@ class _AisReconciliationScreenState extends State<AisReconciliationScreen> {
   }
 
   Future<void> _runMatch() async {
+    final db = DatabaseHelper.instance;
+    if (_customers.isEmpty) {
+      _customers = await db.getCustomers();
+    }
+    final custById = <int, Map<String, dynamic>>{};
+    for (final c in _customers) {
+      final cid = (c['id'] as num?)?.toInt();
+      if (cid != null && cid > 0) custById[cid] = c;
+    }
+
     final invoices = _customerId != null && _customerId! > 0
-        ? await DatabaseHelper.instance.getCustomerInvoices(_customerId!)
-        : await DatabaseHelper.instance.getInvoices();
-    final payments = await DatabaseHelper.instance.getAllPayments();
+        ? await db.getCustomerInvoices(_customerId!)
+        : await db.getInvoices();
+    final payments = await db.getAllPayments();
 
     final booksMap = <String, Map<String, dynamic>>{};
     for (final inv in invoices) {
@@ -80,11 +90,17 @@ class _AisReconciliationScreenState extends State<AisReconciliationScreen> {
       }
       final dt = (inv['doc_type'] ?? 'INVOICE').toString().toUpperCase();
       if (dt == 'QUOTATION') continue;
-      final cname = (inv['business_name']?.toString().trim().isNotEmpty == true
-              ? inv['business_name']
-              : (inv['customer_name'] ?? 'Client'))
+      final cid = (inv['customer_id'] as num?)?.toInt();
+      final cust = cid != null ? custById[cid] : null;
+      final invBiz = (inv['business_name'] ?? cust?['business_name'] ?? '').toString().trim();
+      final invName = (inv['customer_name'] ?? cust?['name'] ?? '').toString().trim();
+      final cname = invBiz.isNotEmpty
+          ? invBiz
+          : (invName.isNotEmpty ? invName : 'Client');
+      final pan = (inv['customer_pan'] ?? cust?['pan'] ?? '')
           .toString()
-          .trim();
+          .trim()
+          .toUpperCase();
       final sub = ((inv['subtotal'] as num?)?.toDouble() ?? 0.0) -
           ((inv['discount_amount'] as num?)?.toDouble() ?? 0.0);
       final sign = dt == 'CREDIT_NOTE' ? -1.0 : 1.0;
@@ -93,18 +109,20 @@ class _AisReconciliationScreenState extends State<AisReconciliationScreen> {
         () => {
           'category': 'CONSULTANCY / SALES',
           'deductor_name': cname,
-          'tan_pan': (inv['customer_pan'] ?? '').toString().trim().toUpperCase(),
+          'tan_pan': pan,
           'amount': 0.0,
           'tds_amount': 0.0,
         },
       );
+      if ((b['tan_pan'] as String).isEmpty && pan.isNotEmpty) {
+        b['tan_pan'] = pan;
+      }
       b['amount'] = ((b['amount'] as double) + sign * sub);
     }
 
     for (final p in payments) {
-      if (_customerId != null &&
-          _customerId! > 0 &&
-          (p['customer_id'] as num?)?.toInt() != _customerId) {
+      final cid = (p['customer_id'] as num?)?.toInt();
+      if (_customerId != null && _customerId! > 0 && cid != _customerId) {
         continue;
       }
       if (_selectedFy != FinancialYear.allTime &&
@@ -113,17 +131,26 @@ class _AisReconciliationScreenState extends State<AisReconciliationScreen> {
       }
       final tds = (p['tds_amount'] as num?)?.toDouble() ?? 0.0;
       if (tds <= 0) continue;
-      final cname = (p['customer_name'] ?? 'Client').toString().trim();
+      final cust = cid != null ? custById[cid] : null;
+      final pBiz = (cust?['business_name'] ?? '').toString().trim();
+      final pName = (p['customer_name'] ?? cust?['name'] ?? '').toString().trim();
+      final cname = pBiz.isNotEmpty
+          ? pBiz
+          : (pName.isNotEmpty ? pName : 'Client');
+      final pan = (cust?['pan'] ?? '').toString().trim().toUpperCase();
       final b = booksMap.putIfAbsent(
         cname.toLowerCase(),
         () => {
           'category': '26AS TDS CREDIT',
           'deductor_name': cname,
-          'tan_pan': '',
+          'tan_pan': pan,
           'amount': 0.0,
           'tds_amount': 0.0,
         },
       );
+      if ((b['tan_pan'] as String).isEmpty && pan.isNotEmpty) {
+        b['tan_pan'] = pan;
+      }
       b['tds_amount'] = ((b['tds_amount'] as double) + tds);
     }
 

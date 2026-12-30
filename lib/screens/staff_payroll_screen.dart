@@ -50,7 +50,10 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
         salaryMonth: _selectedMonth,
       );
       final staff = await DatabaseHelper.instance.getStaffMembers();
-      final scores = await DatabaseHelper.instance.getStaffPerformanceScorecard();
+      final scores =
+          await DatabaseHelper.instance.getStaffPerformanceScorecard(
+        monthLabel: _selectedMonth == 'ALL' ? null : _selectedMonth,
+      );
       if (!mounted) return;
       setState(() {
         _entries = rows;
@@ -194,7 +197,13 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
                           child: TextField(
                             controller: workCtrl,
                             keyboardType: TextInputType.number,
-                            onChanged: (_) => setDlg(() {}),
+                            onChanged: (_) {
+                              final w = double.tryParse(workCtrl.text) ?? 26.0;
+                              final p = double.tryParse(presCtrl.text) ?? w;
+                              leaveCtrl.text =
+                                  (w - p).clamp(0.0, w).toStringAsFixed(0);
+                              setDlg(() {});
+                            },
                             decoration: const InputDecoration(labelText: 'Work Days'),
                           ),
                         ),
@@ -319,19 +328,30 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
         await _loadData();
       }
     } finally {
-      monthCtrl.dispose();
-      workCtrl.dispose();
-      presCtrl.dispose();
-      leaveCtrl.dispose();
-      basicCtrl.dispose();
-      commCtrl.dispose();
-      bonusCtrl.dispose();
-      dedCtrl.dispose();
-      notesCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        monthCtrl.dispose();
+        workCtrl.dispose();
+        presCtrl.dispose();
+        leaveCtrl.dispose();
+        basicCtrl.dispose();
+        commCtrl.dispose();
+        bonusCtrl.dispose();
+        dedCtrl.dispose();
+        notesCtrl.dispose();
+      });
     }
   }
 
   String _rs(num? v) => '₹${(v ?? 0).toDouble().toStringAsFixed(0)}';
+
+  String _shiftMonth(String ym, int delta) {
+    final parts = ym.split('-');
+    final now = DateTime.now();
+    final y = parts.length == 2 ? (int.tryParse(parts[0]) ?? now.year) : now.year;
+    final m = parts.length == 2 ? (int.tryParse(parts[1]) ?? now.month) : now.month;
+    final dt = DateTime(y, m + delta, 1);
+    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -381,7 +401,9 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? AppColors.sapphireBright
+            : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: () => _openPayrollDialog(),
         icon: const Icon(Icons.add_rounded),
@@ -393,7 +415,10 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Row(
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
                       ChoiceChip(
                         label: const Text('All Months'),
@@ -403,19 +428,51 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
                           _loadData();
                         },
                       ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: Text(
-                            '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}'),
-                        selected: _selectedMonth != 'ALL',
-                        onSelected: (_) {
-                          final now = DateTime.now();
-                          _selectedMonth =
-                              '${now.year}-${now.month.toString().padLeft(2, '0')}';
-                          _loadData();
-                        },
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                            tooltip: 'Previous Month',
+                            onPressed: () {
+                              final base = _selectedMonth == 'ALL'
+                                  ? '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}'
+                                  : _selectedMonth;
+                              _selectedMonth = _shiftMonth(base, -1);
+                              _loadData();
+                            },
+                          ),
+                          ChoiceChip(
+                            label: Text(
+                              _selectedMonth == 'ALL'
+                                  ? '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}'
+                                  : _selectedMonth,
+                            ),
+                            selected: _selectedMonth != 'ALL',
+                            onSelected: (_) {
+                              if (_selectedMonth == 'ALL') {
+                                final now = DateTime.now();
+                                _selectedMonth =
+                                    '${now.year}-${now.month.toString().padLeft(2, '0')}';
+                                _loadData();
+                              }
+                            },
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                            tooltip: 'Next Month',
+                            onPressed: () {
+                              final base = _selectedMonth == 'ALL'
+                                  ? '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}'
+                                  : _selectedMonth;
+                              _selectedMonth = _shiftMonth(base, 1);
+                              _loadData();
+                            },
+                          ),
+                        ],
                       ),
-                      const Spacer(),
                       Text(
                         'Paid: ${_rs(paidNet)} / ${_rs(totalNet)}',
                         style: const TextStyle(
@@ -505,17 +562,29 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
                                         ),
                                         OutlinedButton.icon(
                                           onPressed: () async {
-                                            final bytes =
-                                                await DossierAndPayslipPdfService
-                                                    .generateSalarySlipPdf(
-                                              payroll: p,
-                                            );
-                                            if (!mounted) return;
-                                            await AppLockGate.runWithoutLock(
-                                              () => Printing.layoutPdf(
-                                                onLayout: (_) async => bytes,
-                                              ),
-                                            );
+                                            try {
+                                              final bytes =
+                                                  await DossierAndPayslipPdfService
+                                                      .generateSalarySlipPdf(
+                                                payroll: p,
+                                              );
+                                              if (!mounted) return;
+                                              await AppLockGate.runWithoutLock(
+                                                () => Printing.layoutPdf(
+                                                  onLayout: (_) async => bytes,
+                                                ),
+                                              );
+                                            } catch (e) {
+                                              if (!context.mounted) return;
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Unable to generate payslip PDF: $e',
+                                                  ),
+                                                ),
+                                              );
+                                            }
                                           },
                                           icon: const Icon(
                                               Icons.picture_as_pdf_outlined,
@@ -529,22 +598,36 @@ class _StaffPayrollScreenState extends State<StaffPayrollScreen> {
                                               foregroundColor: Colors.white,
                                             ),
                                             onPressed: () async {
-                                              await DatabaseHelper.instance
-                                                  .markStaffPayrollPaidAsExpense(
-                                                payrollId: id,
-                                              );
-                                              FirestoreSyncService.instance
-                                                  .triggerBackgroundSync();
-                                              await _loadData();
-                                              if (!context.mounted) return;
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                const SnackBar(
-                                                  content: Text(
-                                                    'Marked PAID & recorded in Office Salary Expenses!',
+                                              try {
+                                                await DatabaseHelper.instance
+                                                    .markStaffPayrollPaidAsExpense(
+                                                  payrollId: id,
+                                                );
+                                                FirestoreSyncService.instance
+                                                    .triggerBackgroundSync();
+                                                await _loadData();
+                                                if (!context.mounted) return;
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Marked PAID & recorded in Office Salary Expenses!',
+                                                    ),
                                                   ),
-                                                ),
-                                              );
+                                                );
+                                              } catch (e) {
+                                                if (!context.mounted) return;
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      'Failed to post salary expense: $e',
+                                                    ),
+                                                    backgroundColor:
+                                                        AppColors.crimson,
+                                                  ),
+                                                );
+                                              }
                                             },
                                             icon: const Icon(
                                                 Icons.check_circle_outline,

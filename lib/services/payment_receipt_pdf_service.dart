@@ -4,7 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
-    show MissingPluginException, PlatformException, rootBundle;
+    show MissingPluginException, PlatformException;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -19,21 +19,11 @@ import '../widgets/app_lock_gate.dart';
 import 'invoice_pdf_service.dart';
 
 class PaymentReceiptPdfService {
-  static Future<(pw.Font, pw.Font)> _loadFonts() async {
-    try {
-      final reg = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final bold = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      return (pw.Font.ttf(reg), pw.Font.ttf(bold));
-    } catch (_) {
-      return (pw.Font.helvetica(), pw.Font.helveticaBold());
-    }
-  }
-
   static Future<Uint8List> generateReceiptBytes(
     Map<String, dynamic> payment,
   ) async {
     final prefs = await SharedPreferences.getInstance();
-    final (regularFont, boldFont) = await _loadFonts();
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final firmId = (payment['firm_id'] as num?)?.toInt();
     Map<String, dynamic>? firmOverride;
@@ -129,7 +119,7 @@ class PaymentReceiptPdfService {
       pw.Page(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (context) => pw.Container(
           decoration: pw.BoxDecoration(
             border: pw.Border.all(color: PdfColors.grey400, width: 1.2),

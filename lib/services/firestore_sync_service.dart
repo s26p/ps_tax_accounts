@@ -231,14 +231,17 @@ class FirestoreSyncService {
       await syncAll();
       if (_cancelEpoch == myCancelEpoch && stateNotifier.value == SyncState.error) {
         _isInitialized = false;
+        _initializedUid = null;
       }
     } catch (e) {
       debugPrint('FirestoreSyncService initialize error: $e');
       if (_cancelEpoch == myCancelEpoch && stateNotifier.value == SyncState.error) {
         _isInitialized = false;
+        _initializedUid = null;
       }
     } finally {
       if (_cancelEpoch == myCancelEpoch &&
+          _isInitialized &&
           _initializedUid == currentUid &&
           isFirebaseReady &&
           _auth.currentUser?.uid == currentUid) {
@@ -734,14 +737,8 @@ class FirestoreSyncService {
     int payUp = 0;
 
     final initialBreakdown = await _database.getPendingBreakdownByEntity();
-    final initialTotal = (initialBreakdown['firm_profiles'] ?? 0) +
-        (initialBreakdown['customers'] ?? 0) +
-        (initialBreakdown['invoices'] ?? 0) +
-        (initialBreakdown['payments'] ?? 0) +
-        (initialBreakdown['expenses'] ?? 0) +
-        (initialBreakdown['catalog_items'] ?? 0) +
-        (initialBreakdown['compliance_filings'] ?? 0) +
-        (initialBreakdown['recurring_retainers'] ?? 0);
+    final initialTotal =
+        initialBreakdown.values.fold<int>(0, (rowSum, rowCount) => rowSum + rowCount);
 
     int uploadFailures = 0;
     String? uploadFailureMsg;
@@ -1824,11 +1821,11 @@ class FirestoreSyncService {
       final logo = prefs.getString('pdf_custom_logo_b64') ?? '';
       final sig = prefs.getString('pdf_custom_signature_b64') ?? '';
       final seal = prefs.getString('pdf_custom_seal_b64') ?? '';
-      // Keep below Firestore 1 MiB document size limit safely.
+      // Keep below Firestore 1 MiB document size limit without wiping oversized local keys.
       final payload = <String, dynamic>{
-        'pdf_custom_logo_b64': logo.length <= 300000 ? logo : '',
-        'pdf_custom_signature_b64': sig.length <= 300000 ? sig : '',
-        'pdf_custom_seal_b64': seal.length <= 250000 ? seal : '',
+        if (logo.length <= 300000) 'pdf_custom_logo_b64': logo,
+        if (sig.length <= 300000) 'pdf_custom_signature_b64': sig,
+        if (seal.length <= 250000) 'pdf_custom_seal_b64': seal,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
         'updated_by': updatedBy,
       };

@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/mnc_toggle_switch.dart';
 
 class TermsConditionsSettingsScreen extends StatefulWidget {
@@ -128,15 +129,18 @@ class _TermsConditionsSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
-    const primaryRed = Color(0xFF0F172A);
-    const darkBlack = Color(0xFF0F172A);
-    const background = Color(0xFFF8FAFC);
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
+    final btnBg = isDark ? AppColors.sapphire : const Color(0xFF0F172A);
 
     return Scaffold(
-      backgroundColor: background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text('Terms & Conditions'),
-        backgroundColor: darkBlack,
+        backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
       ),
       body: _isLoading
@@ -155,33 +159,33 @@ class _TermsConditionsSettingsScreenState
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Row(
+                          Row(
                             children: [
                               Icon(
                                 Icons.description_outlined,
-                                color: primaryRed,
+                                color: accent,
                                 size: 28,
                               ),
-                              SizedBox(width: 10),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   'Invoice Terms & Conditions',
                                   style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.bold,
-                                    color: darkBlack,
+                                    color: onSurface,
                                   ),
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 12),
-                          const Text(
+                          Text(
                             'Enter one condition per line. '
                             'Saved terms will appear on your generated '
                             'invoice PDFs.',
                             style: TextStyle(
-                              color: Colors.black87,
+                              color: muted,
                               height: 1.5,
                             ),
                           ),
@@ -215,8 +219,8 @@ class _TermsConditionsSettingsScreenState
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(
-                                    color: primaryRed,
+                                borderSide: BorderSide(
+                                    color: accent,
                                     width: 1.5,
                                   ),
                               ),
@@ -243,7 +247,7 @@ class _TermsConditionsSettingsScreenState
                                 _isSaving ? 'Saving...' : 'Save Terms',
                               ),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: primaryRed,
+                                backgroundColor: btnBg,
                                 foregroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
@@ -256,11 +260,11 @@ class _TermsConditionsSettingsScreenState
                     ),
                   ),
                   const SizedBox(height: 8),
-                  const Text(
+                  Text(
                     'Note: These terms will automatically appear in the '
                     'Terms & Conditions section of generated invoice PDFs.',
                     style: TextStyle(
-                      color: Colors.black54,
+                      color: muted,
                       fontSize: 12,
                       height: 1.5,
                     ),

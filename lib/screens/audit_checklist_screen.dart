@@ -55,7 +55,7 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
 
   bool _isLoading = true;
   int? _customerFilterId;
-  final String _selectedFy = FinancialYear.current;
+  String _selectedFy = FinancialYear.current;
   String _engagementType = 'TAX_AUDIT_44AB';
 
   List<Map<String, dynamic>> _items = [];
@@ -241,11 +241,19 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
     }
     final msg =
         'Vanakkam $name,\nFor $_engagementType ($_selectedFy), please share these pending documents:\n${pending.join('\n')}\n\n- PS Tax Consultancy';
-    await PaymentReminderService.sendWhatsApp(rawPhone: phone, message: msg);
+    final launched =
+        await PaymentReminderService.sendWhatsApp(rawPhone: phone, message: msg);
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open WhatsApp on this device.')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final done = _items
         .where((i) => i['status'] == 'COLLECTED' || i['status'] == 'VERIFIED')
         .length;
@@ -254,7 +262,7 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
     const stages = ['PENDING', 'COLLECTED', 'VERIFIED', 'NA'];
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -275,7 +283,7 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: _loadTemplateItems,
         icon: const Icon(Icons.playlist_add_check_rounded),
@@ -284,31 +292,63 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
       body: Column(
         children: [
           Container(
-            color: Colors.white,
+            color: theme.cardColor,
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
                 if (_customers.isNotEmpty)
-                  DropdownButtonFormField<int>(
-                    initialValue: _customers.any((c) => c['id'] == _customerFilterId)
-                        ? _customerFilterId
-                        : null,
-                    decoration: const InputDecoration(labelText: 'Client', isDense: true),
-                    items: _customers.map((c) {
-                      final cid = (c['id'] as num).toInt();
-                      final label = (c['business_name']?.toString().trim().isNotEmpty == true
-                              ? c['business_name']
-                              : c['name'])
-                          .toString();
-                      return DropdownMenuItem(
-                        value: cid,
-                        child: Text(label, overflow: TextOverflow.ellipsis),
-                      );
-                    }).toList(),
-                    onChanged: (v) {
-                      _customerFilterId = v;
-                      _loadData();
-                    },
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _customers.any((c) => c['id'] == _customerFilterId)
+                              ? _customerFilterId
+                              : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Client', isDense: true),
+                          items: _customers.map((c) {
+                            final cid = (c['id'] as num).toInt();
+                            final label = (c['business_name']?.toString().trim().isNotEmpty == true
+                                    ? c['business_name']
+                                    : c['name'])
+                                .toString();
+                            return DropdownMenuItem(
+                              value: cid,
+                              child: Text(label, overflow: TextOverflow.ellipsis),
+                            );
+                          }).toList(),
+                          onChanged: (v) {
+                            _customerFilterId = v;
+                            _loadData();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: FinancialYear.options.contains(_selectedFy)
+                              ? _selectedFy
+                              : FinancialYear.current,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'FY', isDense: true),
+                          items: FinancialYear.options
+                              .where((fy) => fy != FinancialYear.allTime)
+                              .map((fy) => DropdownMenuItem(
+                                    value: fy,
+                                    child: Text(fy, overflow: TextOverflow.ellipsis),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              _selectedFy = v;
+                              _loadData();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 const SizedBox(height: 8),
                 SingleChildScrollView(
@@ -349,11 +389,14 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _items.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'Tap + Load Checklist to generate standard ITR / 44AB Audit / GST documents.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.textSecondary),
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.68),
+                          ),
                         ),
                       )
                     : ListView.builder(
@@ -362,7 +405,8 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
                         itemBuilder: (_, i) {
                           final item = _items[i];
                           final st = (item['status'] ?? 'PENDING').toString();
-                          final next = stages[(stages.indexOf(st) + 1) % stages.length];
+                          final idx = stages.indexOf(st);
+                          final next = stages[(idx < 0 ? 0 : idx + 1) % stages.length];
                           final Color c = switch (st) {
                             'VERIFIED' => AppColors.emerald,
                             'COLLECTED' => AppColors.sapphire,
@@ -384,7 +428,7 @@ class _AuditChecklistScreenState extends State<AuditChecklistScreen> {
                                 ),
                                 onPressed: () async {
                                   await DatabaseHelper.instance.saveAuditChecklistItem({
-                                    ...item,
+                                    'id': item['id'],
                                     'status': next,
                                   });
                                   FirestoreSyncService.instance.triggerBackgroundSync();

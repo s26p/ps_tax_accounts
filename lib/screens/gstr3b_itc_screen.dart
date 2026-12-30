@@ -46,10 +46,32 @@ class Gstr2bReconciler {
                 final invNo = (inv['inum'] ?? inv['invoice_no'] ?? '')
                     .toString()
                     .trim();
-                final igst = (inv['igst'] as num?)?.toDouble() ?? 0.0;
-                final cgst = (inv['cgst'] as num?)?.toDouble() ?? 0.0;
-                final sgst = (inv['sgst'] as num?)?.toDouble() ?? 0.0;
-                final txVal = (inv['txval'] as num?)?.toDouble() ?? 0.0;
+                double igst =
+                    ((inv['igst'] ?? inv['iamt']) as num?)?.toDouble() ?? 0.0;
+                double cgst =
+                    ((inv['cgst'] ?? inv['camt']) as num?)?.toDouble() ?? 0.0;
+                double sgst =
+                    ((inv['sgst'] ?? inv['samt']) as num?)?.toDouble() ?? 0.0;
+                double txVal = (inv['txval'] as num?)?.toDouble() ?? 0.0;
+                final itemsList = inv['items'];
+                if (itemsList is List && itemsList.isNotEmpty) {
+                  for (final rawItem in itemsList) {
+                    if (rawItem is! Map) continue;
+                    final det = rawItem['itm_det'] is Map
+                        ? rawItem['itm_det'] as Map
+                        : rawItem;
+                    txVal += (det['txval'] as num?)?.toDouble() ?? 0.0;
+                    igst +=
+                        ((det['igst'] ?? det['iamt']) as num?)?.toDouble() ??
+                            0.0;
+                    cgst +=
+                        ((det['cgst'] ?? det['camt']) as num?)?.toDouble() ??
+                            0.0;
+                    sgst +=
+                        ((det['sgst'] ?? det['samt']) as num?)?.toDouble() ??
+                            0.0;
+                  }
+                }
                 results.add({
                   'gstin': gstin,
                   'supplier_name': supplierName,
@@ -148,6 +170,7 @@ class Gstr2bReconciler {
             pInv.isNotEmpty &&
             bInv == pInv;
         final softMatch = pSup.isNotEmpty &&
+            bVendor.isNotEmpty &&
             (bVendor.contains(pSup) || pSup.contains(bVendor)) &&
             (((b['gst_amount'] as num?)?.toDouble() ?? 0.0) - pTax).abs() <= 5.0;
         if (exactInvMatch || softMatch) {
@@ -292,6 +315,10 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
       final outNet = _d('netOutputTotal');
       final itc = _d('inputItcTotal');
       final payable = _d('netGstPayable');
+      final rcm = _d('rcmPayableTotal');
+      final cashTotal = rcm > 0
+          ? (_d('totalCashWithRcm') > 0 ? _d('totalCashWithRcm') : payable + rcm)
+          : payable;
 
       final bytes = await TaxReportPdfService.createReportPdf(
         TaxReportDocumentData(
@@ -344,6 +371,15 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
               TaxReportPdfService.formatRs(_d('cashPayableIgst')),
               TaxReportPdfService.formatRs(payable),
             ],
+            if (rcm > 0)
+              [
+                'Add: RCM Cash Liability (Table 3.1(d))',
+                '-',
+                '-',
+                '-',
+                '-',
+                TaxReportPdfService.formatRs(rcm),
+              ],
           ],
           rightAlignedColumns: const {1, 2, 3, 4, 5},
           kpis: [
@@ -357,8 +393,8 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
               accentColor: TaxReportPdfService.emerald,
             ),
             TaxReportKpi(
-              label: 'Net Cash GST Payable',
-              value: TaxReportPdfService.formatRs(payable),
+              label: rcm > 0 ? 'Total Cash GST + RCM' : 'Net Cash GST Payable',
+              value: TaxReportPdfService.formatRs(cashTotal),
               accentColor: TaxReportPdfService.corporateRed,
             ),
           ],
@@ -368,8 +404,10 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
             sgst: _d('netOutputSgst'),
             igst: _d('netOutputIgst'),
           ),
-          grandTotalLabel: 'Net GST Payable in Cash',
-          grandTotalAmount: payable,
+          grandTotalLabel: rcm > 0
+              ? 'Total Cash GST + RCM Payable'
+              : 'Net GST Payable in Cash',
+          grandTotalAmount: cashTotal,
           landscape: true,
         ),
       );
@@ -388,6 +426,10 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
   @override
   Widget build(BuildContext context) {
     final payable = _d('netGstPayable');
+    final rcm = _d('rcmPayableTotal');
+    final cashTotal = rcm > 0
+        ? (_d('totalCashWithRcm') > 0 ? _d('totalCashWithRcm') : payable + rcm)
+        : payable;
     final carryForward = _d('itcCarryForward');
 
     return Scaffold(
@@ -517,8 +559,10 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        payable > 0
-                            ? 'NET CASH GST PAYABLE (GSTR-3B ESTIMATE)'
+                        cashTotal > 0
+                            ? (rcm > 0
+                                ? 'TOTAL CASH GST + RCM PAYABLE (GSTR-3B)'
+                                : 'NET CASH GST PAYABLE (GSTR-3B ESTIMATE)')
                             : 'EXCESS INPUT TAX CREDIT CARRY FORWARD',
                         style: const TextStyle(
                           fontSize: 10.5,
@@ -529,11 +573,11 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        _rs(payable > 0 ? payable : carryForward),
+                        _rs(cashTotal > 0 ? cashTotal : carryForward),
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w900,
-                          color: payable > 0
+                          color: cashTotal > 0
                               ? AppColors.champagneGold
                               : AppColors.emeraldBright,
                         ),
@@ -760,7 +804,9 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
         _rowItem(
           'CMP-08 Tax @ ${(cmp['ratePercent'] as num).toStringAsFixed(0)}% (CGST ₹${(cmp['cgst'] as num).toStringAsFixed(0)} + SGST ₹${(cmp['sgst'] as num).toStringAsFixed(0)})',
           _rs(cmp['totalTax'] as num),
-          valueColor: AppColors.sapphire,
+          valueColor: Theme.of(context).brightness == Brightness.dark
+              ? AppColors.sapphireBright
+              : AppColors.sapphire,
           bold: true,
         ),
         const Divider(height: 22),
@@ -899,7 +945,9 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
             Expanded(
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.obsidian,
+                  backgroundColor: Theme.of(context).brightness == Brightness.dark
+                      ? AppColors.sapphireBright
+                      : AppColors.obsidian,
                   foregroundColor: Colors.white,
                 ),
                 onPressed: _importAndReconcile2b,
@@ -931,11 +979,17 @@ class _Gstr3bItcScreenState extends State<Gstr3bItcScreen> {
           ],
         ),
         if (_reconRows.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
             child: Text(
               'Upload GST Portal GSTR-2B JSON or CSV (GSTIN, Supplier, InvNo, TaxAmount) to auto-match against Expense Input GST bills.',
-              style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.65),
+              ),
             ),
           )
         else ...[

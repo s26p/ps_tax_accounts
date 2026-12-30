@@ -28,6 +28,7 @@ class _PaymentHistoryScreenState
 
   double totalInvoiced = 0;
   double totalPaid = 0;
+  double totalTds = 0;
   double outstanding = 0;
 
   int get customerId {
@@ -79,6 +80,7 @@ class _PaymentHistoryScreenState
         db.getCustomerPayments(customerId),
         db.getCustomerTotalInvoiced(customerId),
         db.getCustomerTotalPaid(customerId),
+        db.getCustomerTotalTds(customerId),
         db.getCustomerNetBalance(customerId),
       ]);
 
@@ -96,8 +98,11 @@ class _PaymentHistoryScreenState
         totalPaid =
             (results[2] as num).toDouble();
 
-        outstanding =
+        totalTds =
             (results[3] as num).toDouble();
+
+        outstanding =
+            (results[4] as num).toDouble();
 
         isLoading = false;
       });
@@ -188,11 +193,33 @@ class _PaymentHistoryScreenState
         0;
     if (paymentId <= 0) return;
 
+    final canDelete = await db.canActiveStaffDelete();
+    if (!canDelete) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Only Administrator / Partner can delete payment records.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     final amount =
         (payment['amount'] as num?)?.toDouble() ??
         double.tryParse('${payment['amount'] ?? ''}') ??
         0.0;
+    final tdsAmt =
+        (payment['tds_amount'] as num?)?.toDouble() ??
+        double.tryParse('${payment['tds_amount'] ?? ''}') ??
+        0.0;
+    final amountLine = tdsAmt > 0.005
+        ? 'Cash: ${money(amount)} • TDS: ${money(tdsAmt)}'
+        : money(amount);
 
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -202,7 +229,7 @@ class _PaymentHistoryScreenState
           ),
           content: Text(
             'Are you sure you want to delete this payment record?\n\n'
-            '${money(amount)}',
+            '$amountLine',
           ),
           actions: [
             TextButton(
@@ -224,8 +251,7 @@ class _PaymentHistoryScreenState
                 );
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor:
-                    const Color(0xFF0F172A),
+                backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white,
               ),
               child: const Text(
@@ -271,9 +297,9 @@ class _PaymentHistoryScreenState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor:
-          const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
 
       appBar: AppBar(
         backgroundColor:
@@ -336,10 +362,10 @@ class _PaymentHistoryScreenState
 
                   Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.history,
                         size: 21,
-                        color: Color(0xFF0F172A),
+                        color: theme.colorScheme.onSurface,
                       ),
                       const SizedBox(width: 8),
                       const Expanded(
@@ -520,6 +546,43 @@ class _PaymentHistoryScreenState
                 ),
               ],
             ),
+            if (totalTds > 0.005) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F766E).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF0F766E).withValues(alpha: 0.28),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Total TDS Deducted (26AS)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      money(totalTds),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F766E),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -532,14 +595,15 @@ class _PaymentHistoryScreenState
     required IconData icon,
     required Color iconColor,
   }) {
+    final theme = Theme.of(context);
     return Container(
       padding:
           const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color:
-            const Color(0xFFF8FAFC),
+        color: theme.scaffoldBackgroundColor,
         borderRadius:
             BorderRadius.circular(12),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment:
@@ -727,48 +791,50 @@ class _PaymentHistoryScreenState
                       );
                     }
                   },
-                  itemBuilder:
-                      (context) => const [
-                    PopupMenuItem<String>(
-                      value: 'receipt',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.receipt_long_rounded,
-                            color: Color(0xFF0F172A),
-                          ),
-                          SizedBox(width: 8),
-                          Text('Money Receipt PDF'),
-                        ],
+                  itemBuilder: (ctx) {
+                    final onSurface = Theme.of(ctx).colorScheme.onSurface;
+                    return [
+                      PopupMenuItem<String>(
+                        value: 'receipt',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.receipt_long_rounded,
+                              color: onSurface,
+                            ),
+                            const SizedBox(width: 8),
+                            const Text('Money Receipt PDF'),
+                          ],
+                        ),
                       ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'share_receipt',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.share_rounded,
-                            color: Color(0xFF0F766E),
-                          ),
-                          SizedBox(width: 8),
-                          Text('Share Receipt PDF'),
-                        ],
+                      const PopupMenuItem<String>(
+                        value: 'share_receipt',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.share_rounded,
+                              color: Color(0xFF0F766E),
+                            ),
+                            SizedBox(width: 8),
+                            Text('Share Receipt PDF'),
+                          ],
+                        ),
                       ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.delete_outline,
-                            color: Colors.red,
-                          ),
-                          SizedBox(width: 8),
-                          Text('Delete'),
-                        ],
+                      const PopupMenuItem<String>(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_outline,
+                              color: Colors.red,
+                            ),
+                            SizedBox(width: 8),
+                            Text('Delete'),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ];
+                  },
                 ),
               ],
             ),
@@ -776,41 +842,41 @@ class _PaymentHistoryScreenState
             if (notes.isNotEmpty) ...[
               const SizedBox(height: 12),
 
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color:
-                      const Color(0xFFF8FAFC),
-                  borderRadius:
-                      BorderRadius.circular(10),
-                ),
-                child: Row(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.notes,
-                      size: 17,
-                      color: Colors.grey,
+              Builder(
+                builder: (noteCtx) {
+                  final noteTheme = Theme.of(noteCtx);
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: noteTheme.scaffoldBackgroundColor,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: noteTheme.dividerColor),
                     ),
-
-                    const SizedBox(width: 8),
-
-                    Expanded(
-                      child: Text(
-                        notes,
-                        style:
-                            const TextStyle(
-                          fontSize: 12,
-                          color:
-                              Colors.black87,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.notes,
+                          size: 17,
+                          color: noteTheme.colorScheme.onSurface
+                              .withValues(alpha: 0.6),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            notes,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: noteTheme.colorScheme.onSurface
+                                  .withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
             ],
           ],

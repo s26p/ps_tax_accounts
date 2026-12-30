@@ -21,6 +21,7 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
     ['pan', 10, false],
     ['dsc_expiry_date', 40, false],
     ['dob', 40, false],
+    ['gst_scheme', 40, false],
   ];
 
   function validateField(body, field, maxLength, required) {
@@ -94,8 +95,9 @@ function createCustomersRouter({ pool, requireFirebaseAuth }) {
         ? Math.min(requestedLimit, 100)
         : 50;
 
-      const offset = Number.isInteger(requestedOffset) &&
-          requestedOffset >= 0
+      const offset = Number.isSafeInteger(requestedOffset) &&
+          requestedOffset >= 0 &&
+          requestedOffset <= 2147483647
         ? requestedOffset
         : 0;
 

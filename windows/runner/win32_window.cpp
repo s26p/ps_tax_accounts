@@ -134,10 +134,28 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  int win_x = Scale(origin.x, scale_factor);
+  int win_y = Scale(origin.y, scale_factor);
+  int win_w = Scale(size.width, scale_factor);
+  int win_h = Scale(size.height, scale_factor);
+
+  MONITORINFO monitor_info{};
+  monitor_info.cbSize = sizeof(monitor_info);
+  if (GetMonitorInfo(monitor, &monitor_info)) {
+    const RECT& work = monitor_info.rcWork;
+    const int work_w = work.right - work.left;
+    const int work_h = work.bottom - work.top;
+    if (win_w > work_w) win_w = work_w;
+    if (win_h > work_h) win_h = work_h;
+    if (win_x < work.left) win_x = work.left;
+    if (win_y < work.top) win_y = work.top;
+    if (win_x + win_w > work.right) win_x = work.right - win_w;
+    if (win_y + win_h > work.bottom) win_y = work.bottom - win_h;
+  }
+
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      win_x, win_y, win_w, win_h,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -213,6 +231,37 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
+    case WM_GETMINMAXINFO: {
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      double scale_factor = dpi / 96.0;
+      int min_w = Scale(900, scale_factor);
+      int min_h = Scale(600, scale_factor);
+      MONITORINFO monitor_info{};
+      monitor_info.cbSize = sizeof(monitor_info);
+      if (GetMonitorInfo(monitor, &monitor_info)) {
+        const int work_w =
+            monitor_info.rcWork.right - monitor_info.rcWork.left;
+        const int work_h =
+            monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+        if (min_w > work_w) min_w = work_w;
+        if (min_h > work_h) min_h = work_h;
+      }
+      info->ptMinTrackSize.x = min_w;
+      info->ptMinTrackSize.y = min_h;
+      return 0;
+    }
+
+    case WM_SETTINGCHANGE:
+      if (lparam != 0 &&
+          lstrcmpiW(reinterpret_cast<LPCWSTR>(lparam), L"ImmersiveColorSet") ==
+              0) {
+        UpdateTheme(hwnd);
+        return 0;
+      }
+      break;
+
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
       return 0;
@@ -282,7 +331,13 @@ void Win32Window::UpdateTheme(HWND const window) {
 
   if (result == ERROR_SUCCESS) {
     BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
+    HRESULT hr = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                                       &enable_dark_mode,
+                                       sizeof(enable_dark_mode));
+    if (FAILED(hr)) {
+      constexpr DWORD kUseImmersiveDarkModeBefore20H1 = 19;
+      DwmSetWindowAttribute(window, kUseImmersiveDarkModeBefore20H1,
+                            &enable_dark_mode, sizeof(enable_dark_mode));
+    }
   }
 }

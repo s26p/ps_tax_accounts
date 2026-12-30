@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,17 +19,7 @@ class BalanceConfirmationPdfService {
     required String fyLabel,
     DateTime? asOfDate,
   }) async {
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final prefs = await SharedPreferences.getInstance();
     final businessName = InvoicePdfService.firstNonEmpty([
@@ -85,12 +74,13 @@ class BalanceConfirmationPdfService {
     final custGstin = (customer['gstin'] ?? '').toString().trim();
     final custPan = (customer['pan'] ?? '').toString().trim();
 
-    final billed = (ledgerData['totalInvoiced'] as num?)?.toDouble() ?? 0.0;
-    final creditNotes =
-        (ledgerData['totalCreditNotes'] as num?)?.toDouble() ?? 0.0;
-    final paid = (ledgerData['totalPaid'] as num?)?.toDouble() ?? 0.0;
-    final tds = (ledgerData['totalTds'] as num?)?.toDouble() ?? 0.0;
-    final netBalance = (ledgerData['netBalance'] as num?)?.toDouble() ?? 0.0;
+    double pickNum(String snake, String camel) =>
+        ((ledgerData[snake] ?? ledgerData[camel]) as num?)?.toDouble() ?? 0.0;
+    final billed = pickNum('total_invoiced', 'totalInvoiced');
+    final creditNotes = pickNum('total_credit_notes', 'totalCreditNotes');
+    final paid = pickNum('total_paid', 'totalPaid');
+    final tds = pickNum('total_tds', 'totalTds');
+    final netBalance = pickNum('net_balance', 'netBalance');
     final refDate = asOfDate ?? DateTime.now();
 
     final pdf = pw.Document(title: 'Balance Confirmation - $custName');
@@ -99,7 +89,7 @@ class BalanceConfirmationPdfService {
       pw.Page(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(32),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [

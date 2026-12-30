@@ -123,24 +123,58 @@ class InvoicePdfService {
   static bool _useRsFallback = false;
   static pw.Font? _cachedRegularFont;
   static pw.Font? _cachedBoldFont;
+  static List<pw.Font>? _cachedFallbackFonts;
 
-  static Future<(pw.Font, pw.Font)> _loadPdfFonts() async {
-    if (_cachedRegularFont != null && _cachedBoldFont != null) {
-      return (_cachedRegularFont!, _cachedBoldFont!);
+  static Future<({pw.Font regular, pw.Font bold, List<pw.Font> fallback})>
+      loadPdfFontBundle() async {
+    if (_cachedRegularFont != null &&
+        _cachedBoldFont != null &&
+        _cachedFallbackFonts != null) {
+      return (
+        regular: _cachedRegularFont!,
+        bold: _cachedBoldFont!,
+        fallback: _cachedFallbackFonts!,
+      );
     }
+    pw.Font reg;
+    pw.Font bold;
     try {
       final regularFontData =
           await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
       final boldFontData =
           await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      _cachedRegularFont = pw.Font.ttf(regularFontData);
-      _cachedBoldFont = pw.Font.ttf(boldFontData);
+      reg = pw.Font.ttf(regularFontData);
+      bold = pw.Font.ttf(boldFontData);
       _useRsFallback = false;
-      return (_cachedRegularFont!, _cachedBoldFont!);
     } catch (_) {
       _useRsFallback = true;
-      return (pw.Font.helvetica(), pw.Font.helveticaBold());
+      reg = pw.Font.helvetica();
+      bold = pw.Font.helveticaBold();
     }
+
+    final fallback = <pw.Font>[];
+    try {
+      final tamilReg =
+          await rootBundle.load('assets/fonts/NotoSansTamil-Regular.ttf');
+      final tamilBold =
+          await rootBundle.load('assets/fonts/NotoSansTamil-Bold.ttf');
+      fallback.add(pw.Font.ttf(tamilReg));
+      fallback.add(pw.Font.ttf(tamilBold));
+    } catch (_) {}
+
+    _cachedRegularFont = reg;
+    _cachedBoldFont = bold;
+    _cachedFallbackFonts = fallback;
+    return (regular: reg, bold: bold, fallback: fallback);
+  }
+
+  static Future<pw.ThemeData> loadPdfTheme() async {
+    final fonts = await loadPdfFontBundle();
+    return pw.ThemeData.withFont(
+      base: fonts.regular,
+      bold: fonts.bold,
+      fontFallback: fonts.fallback,
+    );
   }
 
   static Future<Uint8List> createPdf(
@@ -217,7 +251,9 @@ class InvoicePdfService {
     // ----------------------------------------------------------
     // FONTS (WITH SAFE CACHED FALLBACK)
     // ----------------------------------------------------------
-    final (regularFont, boldFont) = await _loadPdfFonts();
+    final fontBundle = await loadPdfFontBundle();
+    final regularFont = fontBundle.regular;
+    final boldFont = fontBundle.bold;
 
     // ----------------------------------------------------------
     // REAL BUSINESS PROFILE (OPTIONAL PER-INVOICE FIRM OVERRIDE)
@@ -621,7 +657,11 @@ class InvoicePdfService {
         margin: selectedTheme == InvoicePdfTheme.gstCompact
             ? const pw.EdgeInsets.fromLTRB(22, 18, 22, 18)
             : const pw.EdgeInsets.fromLTRB(26, 22, 26, 22),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pw.ThemeData.withFont(
+          base: regularFont,
+          bold: boldFont,
+          fontFallback: fontBundle.fallback,
+        ),
 
         // HEADER
         header: (context) {
@@ -2871,7 +2911,9 @@ class InvoicePdfService {
             fallback: 'Thank you for your business!',
           );
 
-    final (regularFont, boldFont) = await _loadPdfFonts();
+    final fontBundle = await loadPdfFontBundle();
+    final regularFont = fontBundle.regular;
+    final boldFont = fontBundle.bold;
 
     final businessName = safeText(
       preferences.getString('business_name'),
@@ -3018,7 +3060,11 @@ class InvoicePdfService {
     pdf.addPage(
       pw.Page(
         pageFormat: PdfPageFormat(pageWidth, double.infinity, marginAll: 8),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pw.ThemeData.withFont(
+          base: regularFont,
+          bold: boldFont,
+          fontFallback: fontBundle.fallback,
+        ),
         build: (ctx) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [

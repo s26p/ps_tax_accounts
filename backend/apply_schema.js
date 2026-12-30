@@ -1,3 +1,9 @@
+const dns = require('node:dns');
+const net = require('node:net');
+
+dns.setDefaultResultOrder('ipv6first');
+net.setDefaultAutoSelectFamily(false);
+
 const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
@@ -34,7 +40,13 @@ async function main() {
       database: process.env.PGDATABASE,
       user: process.env.PGUSER,
       password,
-      ssl: { ca: fs.readFileSync(caPath, 'utf8'), rejectUnauthorized: true },
+      ssl: {
+        ca: fs.readFileSync(caPath, 'utf8'),
+        rejectUnauthorized: true,
+        ...(net.isIP(process.env.PGHOST) === 0
+          ? { servername: process.env.PGHOST }
+          : {}),
+      },
       max: 1,
       connectionTimeoutMillis: 15000,
     });
@@ -60,6 +72,13 @@ async function main() {
     const expected = 7;
     if (check.rowCount !== expected) {
       throw new Error('Schema verification did not find all expected tables');
+    }
+
+    const fnCheck = await client.query(
+      "SELECT to_regprocedure('public.allocate_pstc_invoice_number(text)') IS NOT NULL AS installed",
+    );
+    if (!fnCheck.rows[0]?.installed) {
+      throw new Error('Invoice sequence function was not installed');
     }
 
     console.log('\nPostgreSQL schema setup: PASSED');

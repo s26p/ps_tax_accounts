@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,17 +13,7 @@ class DossierAndPayslipPdfService {
   static Future<Uint8List> generateClientAnnualDossierPdf({
     required Map<String, dynamic> dossier,
   }) async {
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final prefs = await SharedPreferences.getInstance();
     final firmName = InvoicePdfService.firstNonEmpty([
@@ -64,7 +53,7 @@ class DossierAndPayslipPdfService {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(28),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (_) => [
           pw.Text(firmName.toUpperCase(),
               style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
@@ -184,17 +173,7 @@ class DossierAndPayslipPdfService {
   static Future<Uint8List> generateSalarySlipPdf({
     required Map<String, dynamic> payroll,
   }) async {
-    pw.Font regularFont;
-    pw.Font boldFont;
-    try {
-      final regData = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
-      final boldData = await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
-      regularFont = pw.Font.ttf(regData);
-      boldFont = pw.Font.ttf(boldData);
-    } catch (_) {
-      regularFont = pw.Font.helvetica();
-      boldFont = pw.Font.helveticaBold();
-    }
+    final pdfTheme = await InvoicePdfService.loadPdfTheme();
 
     final prefs = await SharedPreferences.getInstance();
     final firmName = InvoicePdfService.firstNonEmpty([
@@ -232,7 +211,7 @@ class DossierAndPayslipPdfService {
       pw.Page(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(32),
-        theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+        theme: pdfTheme,
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [

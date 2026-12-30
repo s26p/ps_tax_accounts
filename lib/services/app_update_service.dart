@@ -26,10 +26,10 @@ class AppUpdateInfo {
 }
 
 class AppUpdateService {
-  static const String currentVersion = '1.2.1';
-  // Update cutoff matches this build timestamp so rolling tags like v1.2.1-latest
+  static const String currentVersion = '1.2.2';
+  // Update cutoff matches this build timestamp so rolling tags like v1.2.2-latest
   // don't prompt on the current build unless a newer release is published later.
-  static final DateTime localBuildCutoffUtc = DateTime.utc(2026, 12, 28);
+  static final DateTime localBuildCutoffUtc = DateTime.utc(2026, 12, 30);
 
   static const String _latestReleaseEndpoint =
       'https://api.github.com/repos/s26p/ps_tax_accounts/releases/latest';
@@ -45,14 +45,17 @@ class AppUpdateService {
     });
   }
 
-  static bool isNewerVersion(String remoteVersion, String localVersion) {
+  static int _compareSemver(String remoteVersion, String localVersion) {
     final r = parseSemver(remoteVersion);
     final l = parseSemver(localVersion);
     for (int i = 0; i < 3; i++) {
-      if (r[i] > l[i]) return true;
-      if (r[i] < l[i]) return false;
+      if (r[i] != l[i]) return r[i].compareTo(l[i]);
     }
-    return false;
+    return 0;
+  }
+
+  static bool isNewerVersion(String remoteVersion, String localVersion) {
+    return _compareSemver(remoteVersion, localVersion) > 0;
   }
 
   static bool isReleaseNewer({
@@ -62,8 +65,10 @@ class AppUpdateService {
     DateTime? buildCutoffUtc,
   }) {
     final tag = (tagName ?? '').trim();
-    if (tag.isNotEmpty && isNewerVersion(tag, localVersion)) {
-      return true;
+    if (tag.isNotEmpty) {
+      final cmp = _compareSemver(tag, localVersion);
+      if (cmp > 0) return true;
+      if (cmp < 0) return false;
     }
     final pub = DateTime.tryParse((publishedAt ?? '').trim())?.toUtc();
     if (pub != null) {
@@ -110,14 +115,18 @@ class AppUpdateService {
       String chosenDownload = releaseUrl;
 
       if (!kIsWeb && Platform.isWindows) {
+        String? installerUrl;
+        String? zipUrl;
         for (final a in assets) {
           final name = (a['name'] ?? '').toString().toLowerCase();
-          if (name.endsWith('.zip') || name.endsWith('.exe')) {
-            chosenDownload =
-                (a['browser_download_url'] ?? releaseUrl).toString();
-            break;
+          final url = (a['browser_download_url'] ?? releaseUrl).toString();
+          if (name.endsWith('.msix') || name.endsWith('.exe')) {
+            installerUrl ??= url;
+          } else if (name.endsWith('.zip')) {
+            zipUrl ??= url;
           }
         }
+        chosenDownload = installerUrl ?? zipUrl ?? releaseUrl;
       } else if (!kIsWeb && Platform.isAndroid) {
         for (final a in assets) {
           final name = (a['name'] ?? '').toString().toLowerCase();

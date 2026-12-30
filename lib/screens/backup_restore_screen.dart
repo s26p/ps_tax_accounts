@@ -86,6 +86,9 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     'is_logged_in',
     'is_offline_mode',
     'logged_in_email',
+    'last_synced_uid',
+    'last_synced_email',
+    'dismissed_app_update_id',
     'login_username',
     'login_password',
     'gst_lookup_api_key',
@@ -376,9 +379,12 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     } catch (_) {}
     FirestoreSyncService.instance.syncEventNotifier.value++;
     await _loadAutoBackupStatus();
+    if (FirestoreSyncService.instance.isFirebaseReady) {
+      await FirestoreSyncService.instance.initialize();
+    }
 
     _message(
-      'Restore completed. Please close and reopen the app.',
+      'Restore completed successfully. Active data has been refreshed.',
     );
   }
 

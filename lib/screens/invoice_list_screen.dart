@@ -296,14 +296,16 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
-          title: const Row(
+          title: Row(
             children: [
               Icon(
                 Icons.delete_outline_rounded,
-                color: Color(0xFF0F172A),
+                color: Theme.of(dialogContext).brightness == Brightness.dark
+                    ? Colors.redAccent
+                    : const Color(0xFF0F172A),
               ),
-              SizedBox(width: 10),
-              Text(
+              const SizedBox(width: 10),
+              const Text(
                 'Delete Invoice?',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
@@ -329,7 +331,7 @@ class _InvoiceListScreenState extends State<InvoiceListScreen> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0F172A),
+                backgroundColor: Colors.red.shade700,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),

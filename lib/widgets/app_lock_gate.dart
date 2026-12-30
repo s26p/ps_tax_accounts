@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 
 import '../screens/login_screen.dart';
 import '../services/firestore_sync_service.dart';
+import '../theme/app_theme.dart';
 
 class AppLockGate extends StatefulWidget {
   const AppLockGate({
@@ -281,8 +282,15 @@ class _AppLockGateState extends State<AppLockGate>
   }
 
   Widget _buildLockOverlay() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
+    final btnBg = isDark ? AppColors.sapphire : const Color(0xFF0F172A);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -296,42 +304,42 @@ class _AppLockGateState extends State<AppLockGate>
                     width: 100,
                     height: 100,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+                      color: accent.withValues(alpha: 0.1),
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: const Color(0xFFCBD5E1),
+                        color: theme.dividerColor,
                         width: 1.5,
                       ),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.lock_rounded,
                       size: 52,
-                      color: Color(0xFF0F172A),
+                      color: accent,
                     ),
                   ),
                 const SizedBox(height: 24),
-                const Text(
+                Text(
                   'PS Tax Consultancy',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 23,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
+                    color: onSurface,
                   ),
                 ),
                 const SizedBox(height: 10),
-                const Text(
+                Text(
                   'Authenticate to unlock the app',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 15,
-                    color: Colors.black54,
+                    color: muted,
                   ),
                 ),
                 if (_isChecking || _isAuthenticating) ...[
                   const SizedBox(height: 24),
-                  const CircularProgressIndicator(
-                    color: Color(0xFF0F172A),
+                  CircularProgressIndicator(
+                    color: accent,
                   ),
                 ],
                 if (_errorMessage != null) ...[
@@ -340,7 +348,7 @@ class _AppLockGateState extends State<AppLockGate>
                     _errorMessage!,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      color: Color(0xFF334155),
+                      color: AppColors.crimson,
                       fontWeight: FontWeight.w600,
                       fontSize: 13,
                     ),
@@ -357,7 +365,7 @@ class _AppLockGateState extends State<AppLockGate>
                     icon: const Icon(Icons.fingerprint),
                     label: const Text('UNLOCK APP'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F172A),
+                      backgroundColor: btnBg,
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
@@ -376,6 +384,7 @@ class _AppLockGateState extends State<AppLockGate>
                       final preferences = await SharedPreferences.getInstance();
                       await preferences.setBool('is_offline_mode', false);
                       await preferences.setBool('is_logged_in', false);
+                      await preferences.remove('logged_in_email');
                       AppLockGate.setSessionActive(false);
                       if (!mounted) return;
                       setState(() {
@@ -401,9 +410,9 @@ class _AppLockGateState extends State<AppLockGate>
                     }
                   },
                   icon: const Icon(Icons.logout_rounded, size: 16),
-                  label: const Text(
+                  label: Text(
                     'Sign Out / Switch Account',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                    style: TextStyle(fontSize: 12, color: muted),
                   ),
                 ),
               ],

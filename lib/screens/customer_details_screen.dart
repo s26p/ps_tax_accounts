@@ -736,7 +736,10 @@ class _CustomerDetailsScreenState
     required bool primary,
   }) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final onSurface = theme.colorScheme.onSurface;
+    final primaryBg =
+        isDark ? const Color(0xFF1E3A8A) : const Color(0xFF0F172A);
     return InkWell(
       borderRadius: BorderRadius.circular(15),
       onTap: onTap,
@@ -747,7 +750,7 @@ class _CustomerDetailsScreenState
         ),
           decoration: BoxDecoration(
             color: primary
-                ? const Color(0xFF0F172A)
+                ? primaryBg
                 : theme.scaffoldBackgroundColor,
             borderRadius:
                 BorderRadius.circular(15),
@@ -771,7 +774,7 @@ class _CustomerDetailsScreenState
                 ),
                 child: Icon(
                   icon,
-                  color: primary ? const Color(0xFF0F172A) : onSurface,
+                  color: primary ? primaryBg : onSurface,
                   size: 21,
                 ),
               ),
@@ -884,7 +887,9 @@ class _CustomerDetailsScreenState
               const SizedBox(width: 8),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F172A),
+                  backgroundColor: theme.brightness == Brightness.dark
+                      ? const Color(0xFF1E3A8A)
+                      : const Color(0xFF0F172A),
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   shape: RoundedRectangleBorder(
@@ -953,12 +958,21 @@ class _CustomerDetailsScreenState
                 final dateStr = (inv['invoice_date']?.toString() ?? '').split('T').first;
                 final service = inv['service']?.toString() ?? 'Service';
                 final totalVal = (inv['total'] as num?)?.toDouble() ?? 0.0;
-                final status = (inv['payment_status']?.toString() ?? 'PENDING').toUpperCase();
+                final docType = (inv['doc_type'] ?? 'INVOICE').toString().trim().toUpperCase();
+                final isInvoiceDoc = docType.isEmpty || docType == 'INVOICE';
+                final rawStatus = (inv['payment_status']?.toString() ?? 'PENDING').toUpperCase();
+                final status = isInvoiceDoc
+                    ? rawStatus
+                    : (docType == 'CREDIT_NOTE' ? 'CREDIT NOTE' : docType);
 
                 Color badgeColor = Colors.red;
-                if (status == 'PAID') {
+                if (!isInvoiceDoc) {
+                  badgeColor = docType == 'CREDIT_NOTE'
+                      ? Colors.green
+                      : Colors.amber.shade800;
+                } else if (rawStatus == 'PAID') {
                   badgeColor = Colors.green;
-                } else if (status == 'PARTIAL') {
+                } else if (rawStatus == 'PARTIAL') {
                   badgeColor = Colors.orange.shade800;
                 }
 
@@ -1455,8 +1469,11 @@ class _CustomerDetailsScreenState
                       hideIfEmpty: true,
                       trailing: email.trim().isNotEmpty
                           ? IconButton(
-                              icon: const Icon(Icons.mail_rounded,
-                                  color: Color(0xFF0F172A), size: 20),
+                              icon: Icon(
+                                Icons.mail_rounded,
+                                color: Theme.of(context).colorScheme.onSurface,
+                                size: 20,
+                              ),
                               tooltip: 'Send Email',
                               constraints: const BoxConstraints(),
                               padding: const EdgeInsets.all(6),
@@ -1879,76 +1896,84 @@ class _CustomerDetailsScreenState
                             'Monthly GSTR-1/3B filings, Annual ITR & Tax Consultation',
                       );
                       final feeCtrl = TextEditingController(text: '12000');
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => StatefulBuilder(
-                          builder: (ctx, setDlg) => AlertDialog(
-                            title: const Text('Engagement Letter Details'),
-                            content: SingleChildScrollView(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  DropdownButtonFormField<String>(
-                                    initialValue: engType,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Engagement Type',
+                      bool? ok;
+                      double fee = 0.0;
+                      String scopeText = '';
+                      try {
+                        ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => StatefulBuilder(
+                            builder: (ctx, setDlg) => AlertDialog(
+                              title: const Text('Engagement Letter Details'),
+                              content: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    DropdownButtonFormField<String>(
+                                      initialValue: engType,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Engagement Type',
+                                      ),
+                                      items: const [
+                                        'ITR, GST & Tax Compliance',
+                                        'Tax Audit u/s 44AB',
+                                        'GST Registration & Returns',
+                                        'ROC & Company Annual Filing',
+                                      ]
+                                          .map((e) => DropdownMenuItem(
+                                                value: e,
+                                                child: Text(e),
+                                              ))
+                                          .toList(),
+                                      onChanged: (v) {
+                                        if (v != null) {
+                                          setDlg(() => engType = v);
+                                        }
+                                      },
                                     ),
-                                    items: const [
-                                      'ITR, GST & Tax Compliance',
-                                      'Tax Audit u/s 44AB',
-                                      'GST Registration & Returns',
-                                      'ROC & Company Annual Filing',
-                                    ]
-                                        .map((e) => DropdownMenuItem(
-                                              value: e,
-                                              child: Text(e),
-                                            ))
-                                        .toList(),
-                                    onChanged: (v) {
-                                      if (v != null) {
-                                        setDlg(() => engType = v);
-                                      }
-                                    },
-                                  ),
-                                  const SizedBox(height: 8),
-                                  TextField(
-                                    controller: scopeCtrl,
-                                    maxLines: 3,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Scope Summary',
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: scopeCtrl,
+                                      maxLines: 3,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Scope Summary',
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  TextField(
-                                    controller: feeCtrl,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                      decimal: true,
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: feeCtrl,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Quoted Professional Fee (₹)',
+                                      ),
                                     ),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Quoted Professional Fee (₹)',
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Generate PDF'),
+                                ),
+                              ],
                             ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('Cancel'),
-                              ),
-                              ElevatedButton(
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('Generate PDF'),
-                              ),
-                            ],
                           ),
-                        ),
-                      );
-                      final fee = double.tryParse(feeCtrl.text.trim()) ?? 0.0;
-                      final scopeText = scopeCtrl.text.trim();
-                      scopeCtrl.dispose();
-                      feeCtrl.dispose();
+                        );
+                        fee = double.tryParse(feeCtrl.text.trim()) ?? 0.0;
+                        scopeText = scopeCtrl.text.trim();
+                      } finally {
+                        Future.delayed(const Duration(milliseconds: 350), () {
+                          scopeCtrl.dispose();
+                          feeCtrl.dispose();
+                        });
+                      }
                       if (ok != true || !mounted) return;
                       await AppLockGate.runWithoutLock(
                         () => Printing.layoutPdf(

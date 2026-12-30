@@ -743,11 +743,15 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     },
                     icon: const Icon(
                       Icons.edit_outlined,
-                      size: 18,
+                      size: 17,
                     ),
-                    label: const Text('Edit'),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Edit'),
+                    ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Theme.of(context).colorScheme.onSurface,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       side: BorderSide(
                         color: Theme.of(context).dividerColor,
                       ),
@@ -768,13 +772,19 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     },
                     icon: const Icon(
                       Icons.receipt_long_outlined,
-                      size: 18,
+                      size: 17,
                     ),
-                    label: const Text('Invoice'),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Invoice'),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor:
-                          const Color(0xFF0F172A),
+                          Theme.of(context).brightness == Brightness.dark
+                              ? AppColors.sapphireBright
+                              : const Color(0xFF0F172A),
                       foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       shape: RoundedRectangleBorder(
                         borderRadius:
                             BorderRadius.circular(11),
@@ -1219,7 +1229,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                                       selected: _partyFilter == f.$1,
                                       selectedColor: f.$1 == 'DUE'
                                           ? AppColors.amber
-                                          : AppColors.obsidian,
+                                          : (theme.brightness == Brightness.dark
+                                              ? AppColors.sapphireBright
+                                              : AppColors.obsidian),
                                       backgroundColor: theme.cardColor,
                                       side: BorderSide(color: theme.dividerColor),
                                       showCheckmark: false,
@@ -1249,7 +1261,10 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                                     ),
                                   ),
                                   selected: _sortByHighestDue,
-                                  selectedColor: AppColors.obsidian,
+                                  selectedColor:
+                                      theme.brightness == Brightness.dark
+                                          ? AppColors.sapphireBright
+                                          : AppColors.obsidian,
                                   backgroundColor: theme.cardColor,
                                   side: BorderSide(color: theme.dividerColor),
                                   showCheckmark: false,

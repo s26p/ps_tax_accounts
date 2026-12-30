@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
@@ -177,6 +179,17 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
       }
 
       final fileName = (doc['file_name'] ?? p.basename(file.path)).toString();
+      final lower = fileName.toLowerCase();
+      if (!shareOnly && lower.endsWith('.pdf')) {
+        final pdfBytes = await file.readAsBytes();
+        await AppLockGate.runWithoutLock(
+          () => Printing.layoutPdf(
+            name: fileName.replaceAll(RegExp(r'[<>:/\\|?*"]'), '_'),
+            onLayout: (_) async => pdfBytes,
+          ),
+        );
+        return;
+      }
       if (!shareOnly && _isImageName(fileName) && mounted) {
         await showDialog<void>(
           context: context,
@@ -230,15 +243,26 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
         return;
       }
 
-      await AppLockGate.runWithoutLock(
-        () => SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(file.path)],
-            text: '${doc['customer_name'] ?? 'Client'} — ${doc['title'] ?? fileName}',
-            subject: (doc['title'] ?? fileName).toString(),
+      try {
+        final res = await AppLockGate.runWithoutLock(
+          () => SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(file.path)],
+              text: '${doc['customer_name'] ?? 'Client'} — ${doc['title'] ?? fileName}',
+              subject: (doc['title'] ?? fileName).toString(),
+            ),
           ),
-        ),
-      );
+        );
+        if (res.status == ShareResultStatus.unavailable) {
+          await _saveAsCopy(file, fileName);
+        }
+      } on UnimplementedError {
+        await _saveAsCopy(file, fileName);
+      } on MissingPluginException {
+        await _saveAsCopy(file, fileName);
+      } on PlatformException {
+        await _saveAsCopy(file, fileName);
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -248,12 +272,13 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
   }
 
   Future<void> _saveAsCopy(File file, String fileName) async {
+    final safeName = fileName.replaceAll(RegExp(r'[<>:/\\|?*"]'), '_');
     final bytes = await file.readAsBytes();
-    final ext = p.extension(fileName).replaceAll('.', '');
+    final ext = p.extension(safeName).replaceAll('.', '');
     final saved = await AppLockGate.runWithoutLock(
       () => FilePicker.saveFile(
         dialogTitle: 'Save Document Copy',
-        fileName: fileName,
+        fileName: safeName,
         type: ext.isNotEmpty ? FileType.custom : FileType.any,
         allowedExtensions: ext.isNotEmpty ? [ext] : null,
         bytes: bytes,
@@ -265,7 +290,7 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
     if (saved != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Saved: $fileName'),
+          content: Text('Saved: $safeName'),
           backgroundColor: AppColors.emerald,
         ),
       );
@@ -449,52 +474,65 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
                         ),
                       );
                       if (picked.isEmpty) return;
-                      final pf = picked.first;
-                      final name = pf.name;
-                      final bytes = await pf.readAsBytes();
-                      String targetPath = pf.path ?? '';
-                      if (!kIsWeb) {
-                        final appDir = await getApplicationDocumentsDirectory();
-                        final vaultDir =
-                            Directory(p.join(appDir.path, 'client_vault'));
-                        if (!await vaultDir.exists()) {
-                          await vaultDir.create(recursive: true);
+                      try {
+                        final pf = picked.first;
+                        final name = pf.name;
+                        final bytes = await pf.readAsBytes();
+                        String targetPath = pf.path ?? '';
+                        if (!kIsWeb) {
+                          final appDir =
+                              await getApplicationDocumentsDirectory();
+                          final vaultDir =
+                              Directory(p.join(appDir.path, 'client_vault'));
+                          if (!await vaultDir.exists()) {
+                            await vaultDir.create(recursive: true);
+                          }
+                          final cleanName = name.replaceAll(
+                            RegExp(r'[^a-zA-Z0-9._-]'),
+                            '_',
+                          );
+                          final dest = File(
+                            p.join(
+                              vaultDir.path,
+                              '${DateTime.now().millisecondsSinceEpoch}_$cleanName',
+                            ),
+                          );
+                          await dest.writeAsBytes(bytes, flush: true);
+                          targetPath = dest.path;
                         }
-                        final cleanName = name.replaceAll(
-                          RegExp(r'[^a-zA-Z0-9._-]'),
-                          '_',
-                        );
-                        final dest = File(
-                          p.join(
-                            vaultDir.path,
-                            '${DateTime.now().millisecondsSinceEpoch}_$cleanName',
+                        if (!ctx.mounted) return;
+                        final ext = p.extension(name).toLowerCase();
+                        final detectedMime = switch (ext) {
+                          '.pdf' => 'application/pdf',
+                          '.jpg' || '.jpeg' => 'image/jpeg',
+                          '.png' => 'image/png',
+                          '.webp' => 'image/webp',
+                          '.json' => 'application/json',
+                          '.csv' => 'text/csv',
+                          _ => 'application/octet-stream',
+                        };
+                        setModalState(() {
+                          pickedName = name;
+                          savedVaultPath = targetPath;
+                          fileSize = bytes.length;
+                          mimeType = detectedMime;
+                          // Keep cloud sync lightweight (<= 250 KB embedded)
+                          b64Data = bytes.length <= 250 * 1024
+                              ? base64Encode(bytes)
+                              : null;
+                          if (titleCtrl.text.trim().isEmpty) {
+                            titleCtrl.text = p.basenameWithoutExtension(name);
+                          }
+                        });
+                      } catch (e) {
+                        if (!ctx.mounted) return;
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(
+                            content: Text('Failed to read file: $e'),
+                            backgroundColor: AppColors.crimson,
                           ),
                         );
-                        await dest.writeAsBytes(bytes, flush: true);
-                        targetPath = dest.path;
                       }
-                      final ext = p.extension(name).toLowerCase();
-                      final detectedMime = switch (ext) {
-                        '.pdf' => 'application/pdf',
-                        '.jpg' || '.jpeg' => 'image/jpeg',
-                        '.png' => 'image/png',
-                        '.webp' => 'image/webp',
-                        '.json' => 'application/json',
-                        '.csv' => 'text/csv',
-                        _ => 'application/octet-stream',
-                      };
-                      setModalState(() {
-                        pickedName = name;
-                        savedVaultPath = targetPath;
-                        fileSize = bytes.length;
-                        mimeType = detectedMime;
-                        // Keep cloud sync lightweight (<= 250 KB embedded)
-                        b64Data =
-                            bytes.length <= 250 * 1024 ? base64Encode(bytes) : null;
-                        if (titleCtrl.text.trim().isEmpty) {
-                          titleCtrl.text = p.basenameWithoutExtension(name);
-                        }
-                      });
                     },
                     icon: const Icon(Icons.attach_file_rounded),
                     label: Text(
@@ -522,7 +560,10 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.obsidian,
+                  backgroundColor:
+                      Theme.of(ctx).brightness == Brightness.dark
+                          ? AppColors.sapphireBright
+                          : AppColors.obsidian,
                   foregroundColor: Colors.white,
                 ),
                 onPressed: () async {
@@ -553,16 +594,20 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
         },
       ),
     );
-    titleCtrl.dispose();
-    notesCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      titleCtrl.dispose();
+      notesCtrl.dispose();
+    });
     if (saved == true) _loadData();
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = _filteredDocs;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -580,7 +625,7 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppColors.obsidian,
+        backgroundColor: isDark ? AppColors.sapphireBright : AppColors.obsidian,
         foregroundColor: Colors.white,
         onPressed: _openAddDocumentDialog,
         icon: const Icon(Icons.upload_file_rounded),
@@ -589,7 +634,7 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
       body: Column(
         children: [
           Container(
-            color: Colors.white,
+            color: theme.cardColor,
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
             child: Column(
               children: [
@@ -687,7 +732,10 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
                               'இன்னும் ஆவணங்கள் இல்லை. + ஆவணம் சேர் பொத்தானை அழுத்தவும்.',
                             ),
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: AppColors.textSecondary),
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.68),
+                            ),
                           ),
                         ),
                       )
@@ -710,13 +758,17 @@ class _ClientVaultScreenState extends State<ClientVaultScreen> {
                             ),
                             child: ListTile(
                               leading: CircleAvatar(
-                                backgroundColor:
-                                    AppColors.sapphire.withValues(alpha: 0.12),
+                                backgroundColor: (isDark
+                                        ? AppColors.sapphireBright
+                                        : AppColors.sapphire)
+                                    .withValues(alpha: 0.14),
                                 child: Icon(
                                   _isImageName(fileName)
                                       ? Icons.image_rounded
                                       : Icons.description_rounded,
-                                  color: AppColors.sapphire,
+                                  color: isDark
+                                      ? AppColors.sapphireBright
+                                      : AppColors.sapphire,
                                 ),
                               ),
                               title: Text(

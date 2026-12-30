@@ -81,8 +81,16 @@ class BankStatementReconciler {
 
     int findCol(List<String> keywords, {int fallback = -1}) {
       for (int i = 0; i < headers.length; i++) {
+        final h = headers[i];
         for (final kw in keywords) {
-          if (headers[i].contains(kw)) return i;
+          if (kw.length <= 3 && (h.contains('dr/cr') || h.contains('cr/dr'))) {
+            continue;
+          }
+          final isMatch = (kw.contains(' ') || kw.length >= 4)
+              ? h.contains(kw)
+              : RegExp('(?:^|[^a-z0-9])${RegExp.escape(kw)}(?:\$|[^a-z0-9])')
+                  .hasMatch(h);
+          if (isMatch) return i;
         }
       }
       return fallback;
@@ -177,6 +185,8 @@ class BankStatementReconciler {
       for (final p in payments) {
         final pid = (p['id'] as num?)?.toInt();
         if (pid == null || usedPaymentIds.contains(pid)) continue;
+        final mode = (p['payment_mode'] ?? '').toString().trim().toLowerCase();
+        if (mode == 'cash') continue;
         final amt = (p['amount'] as num?)?.toDouble() ?? 0.0;
         if ((amt - credit).abs() <= 0.5 && closeDate(p['payment_date'])) {
           usedPaymentIds.add(pid);
@@ -195,6 +205,8 @@ class BankStatementReconciler {
       for (final e in expenses) {
         final eid = (e['id'] as num?)?.toInt();
         if (eid == null || usedExpenseIds.contains(eid)) continue;
+        final mode = (e['payment_mode'] ?? '').toString().trim().toLowerCase();
+        if (mode == 'cash') continue;
         final amt = (e['amount'] as num?)?.toDouble() ?? 0.0;
         if ((amt - debit).abs() <= 0.5 && closeDate(e['expense_date'])) {
           usedExpenseIds.add(eid);
@@ -276,33 +288,37 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
 
   Future<void> _pasteCsvDialog() async {
     final ctrl = TextEditingController();
-    final content = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Paste Bank Statement CSV'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 8,
-          decoration: const InputDecoration(
-            hintText:
-                'Date,Description,Ref,Withdrawal,Deposit,Balance\n25-12-2026,NEFT ABC Traders,UTR123,,5000.00,45000.00',
-            border: OutlineInputBorder(),
+    String? content;
+    try {
+      content = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Paste Bank Statement CSV'),
+          content: TextField(
+            controller: ctrl,
+            maxLines: 8,
+            decoration: const InputDecoration(
+              hintText:
+                  'Date,Description,Ref,Withdrawal,Deposit,Balance\n25-12-2026,NEFT ABC Traders,UTR123,,5000.00,45000.00',
+              border: OutlineInputBorder(),
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text('Import & Match'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('Import & Match'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (content != null && content.trim().isNotEmpty) {
+      );
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), ctrl.dispose);
+    }
+    if (content != null && content.trim().isNotEmpty && mounted) {
       await _processImportedCsv(content, batchName: 'Pasted CSV');
     }
   }
@@ -333,6 +349,16 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
     final expenses = await db.getExpenses();
     final usedPayments = <int>{};
     final usedExpenses = <int>{};
+    for (final existing in _rows) {
+      final eId = (existing['matched_entity_id'] as num?)?.toInt();
+      if (eId == null) continue;
+      final eType = (existing['matched_entity_type'] ?? '').toString();
+      if (eType == 'payment') {
+        usedPayments.add(eId);
+      } else if (eType == 'expense') {
+        usedExpenses.add(eId);
+      }
+    }
 
     final enriched = <Map<String, dynamic>>[];
     int matched = 0;
@@ -368,7 +394,17 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
   }
 
   Future<void> _recordCreditAsPayment(Map<String, dynamic> bankRow) async {
-    if (_customers.isEmpty) return;
+    if (_customers.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please add a client first before recording a receipt.'),
+            backgroundColor: AppColors.amber,
+          ),
+        );
+      }
+      return;
+    }
     int selectedCustId = (_customers.first['id'] as num).toInt();
     int? selectedInvId;
     final creditAmt = (bankRow['credit_amount'] as num?)?.toDouble() ?? 0.0;
@@ -400,9 +436,12 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
               children: [
                 Text(
                   '${bankRow['description'] ?? ''}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppColors.textSecondary,
+                    color: Theme.of(ctx)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.7),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -527,93 +566,102 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
     );
     String category = 'Miscellaneous';
 
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Add Expense ₹${debitAmt.toStringAsFixed(2)}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Expense Title',
-                  border: OutlineInputBorder(),
+    bool? saved;
+    try {
+      saved = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            title: Text('Add Expense ₹${debitAmt.toStringAsFixed(2)}'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Expense Title',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    'Office Rent',
+                    'Staff Salary',
+                    'Electricity & Internet',
+                    'Software & Subscriptions',
+                    'Travel & Conveyance',
+                    'Stationery & Printing',
+                    'Professional & Audit Fees',
+                    'Taxes & Govt Fees',
+                    'Miscellaneous',
+                  ]
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setModalState(() => category = v);
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
               ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: category,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor:
+                      Theme.of(ctx).brightness == Brightness.dark
+                          ? AppColors.sapphireBright
+                          : AppColors.obsidian,
+                  foregroundColor: Colors.white,
                 ),
-                items: const [
-                  'Office Rent',
-                  'Staff Salary',
-                  'Electricity & Internet',
-                  'Software & Subscriptions',
-                  'Travel & Conveyance',
-                  'Stationery & Printing',
-                  'Professional & Audit Fees',
-                  'Taxes & Govt Fees',
-                  'Miscellaneous',
-                ]
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setModalState(() => category = v);
+                onPressed: () async {
+                  final db = DatabaseHelper.instance;
+                  final eid = await db.insertExpense({
+                    'title': titleCtrl.text.trim().isNotEmpty
+                        ? titleCtrl.text.trim()
+                        : 'Bank Expense',
+                    'category': category,
+                    'amount': debitAmt,
+                    'gst_amount': 0.0,
+                    'gst_type': 'LOCAL',
+                    'payment_mode': 'Bank Transfer',
+                    'expense_date': txnDt.toIso8601String(),
+                    'receipt_ref': (bankRow['reference_no'] ?? '').toString(),
+                    'notes': (bankRow['description'] ?? '').toString(),
+                  });
+                  await db.updateBankTransactionMatch(
+                    id: (bankRow['id'] as num).toInt(),
+                    matchStatus: 'MATCHED_EXPENSE',
+                    matchedEntityType: 'expense',
+                    matchedEntityId: eid,
+                    matchedLabel: 'Recorded Expense #$eid',
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx, true);
                 },
+                child: const Text('Save Expense'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.obsidian,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () async {
-                final db = DatabaseHelper.instance;
-                final eid = await db.insertExpense({
-                  'title': titleCtrl.text.trim().isNotEmpty
-                      ? titleCtrl.text.trim()
-                      : 'Bank Expense',
-                  'category': category,
-                  'amount': debitAmt,
-                  'gst_amount': 0.0,
-                  'gst_type': 'LOCAL',
-                  'payment_mode': 'Bank Transfer',
-                  'expense_date': txnDt.toIso8601String(),
-                  'receipt_ref': (bankRow['reference_no'] ?? '').toString(),
-                  'notes': (bankRow['description'] ?? '').toString(),
-                });
-                await db.updateBankTransactionMatch(
-                  id: (bankRow['id'] as num).toInt(),
-                  matchStatus: 'MATCHED_EXPENSE',
-                  matchedEntityType: 'expense',
-                  matchedEntityId: eid,
-                  matchedLabel: 'Recorded Expense #$eid',
-                );
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              },
-              child: const Text('Save Expense'),
-            ),
-          ],
         ),
-      ),
-    );
-    titleCtrl.dispose();
-    if (saved == true) _loadData();
+      );
+    } finally {
+      Future.delayed(const Duration(milliseconds: 350), titleCtrl.dispose);
+    }
+    if (saved == true && mounted) _loadData();
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final total = _rows.length;
     final matched = _rows
         .where((r) =>
@@ -627,7 +675,7 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
         : _rows.where((r) => r['match_status'] == _statusFilter).toList();
 
     return Scaffold(
-      backgroundColor: AppColors.canvas,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: AppColors.obsidian,
         foregroundColor: Colors.white,
@@ -639,6 +687,42 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
             IconButton(
               tooltip: 'Clear Imported Rows',
               onPressed: () async {
+                final canDel =
+                    await DatabaseHelper.instance.canActiveStaffDelete();
+                if (!context.mounted) return;
+                if (!canDel) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Delete permission is restricted for this Staff role.'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (dCtx) => AlertDialog(
+                    title: const Text('Clear Bank Statement Rows?'),
+                    content: const Text(
+                      'This will remove all imported bank statement rows from the reconciliation register.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dCtx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red.shade700,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(dCtx, true),
+                        child: const Text('Clear All'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirm != true) return;
                 await DatabaseHelper.instance.clearBankTransactions();
                 _loadData();
               },
@@ -649,7 +733,7 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
       body: Column(
         children: [
           Container(
-            color: Colors.white,
+            color: theme.cardColor,
             padding: const EdgeInsets.all(14),
             child: Column(
               children: [
@@ -658,7 +742,9 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
                     Expanded(
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.obsidian,
+                          backgroundColor: isDark
+                              ? AppColors.sapphireBright
+                              : AppColors.obsidian,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
@@ -670,6 +756,8 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.colorScheme.onSurface,
+                        side: BorderSide(color: theme.dividerColor),
                         padding: const EdgeInsets.symmetric(
                           vertical: 12,
                           horizontal: 14,
@@ -685,7 +773,11 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _miniStat('Total', '$total', AppColors.obsidian),
+                    _miniStat(
+                      'Total',
+                      '$total',
+                      isDark ? AppColors.sapphireBright : AppColors.obsidian,
+                    ),
                     _miniStat('Matched', '$matched', AppColors.emerald),
                     _miniStat('Unmatched', '$unmatched', AppColors.amber),
                   ],
@@ -720,13 +812,16 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : visible.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Padding(
-                          padding: EdgeInsets.all(24),
+                          padding: const EdgeInsets.all(24),
                           child: Text(
                             'Upload your bank statement CSV (SBI / HDFC / ICICI / Axis / Canara) to auto-match receipts and expenses.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: AppColors.textSecondary),
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface
+                                  .withValues(alpha: 0.65),
+                            ),
                           ),
                         ),
                       )
@@ -764,9 +859,10 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
                                     children: [
                                       Text(
                                         '${row['txn_date']} ${(row['reference_no'] ?? '').toString().isNotEmpty ? '• Ref: ${row['reference_no']}' : ''}',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 11.5,
-                                          color: AppColors.textSecondary,
+                                          color: theme.colorScheme.onSurface
+                                              .withValues(alpha: 0.65),
                                         ),
                                       ),
                                       Text(
@@ -837,7 +933,9 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
                                           style: ElevatedButton.styleFrom(
                                             backgroundColor: isCredit
                                                 ? AppColors.emerald
-                                                : AppColors.obsidian,
+                                                : (isDark
+                                                    ? AppColors.sapphireBright
+                                                    : AppColors.obsidian),
                                             foregroundColor: Colors.white,
                                             visualDensity:
                                                 VisualDensity.compact,
@@ -879,7 +977,13 @@ class _BankReconciliationScreenState extends State<BankReconciliationScreen> {
         ),
         Text(
           label,
-          style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+          style: TextStyle(
+            fontSize: 11,
+            color: Theme.of(context)
+                .colorScheme
+                .onSurface
+                .withValues(alpha: 0.65),
+          ),
         ),
       ],
     );

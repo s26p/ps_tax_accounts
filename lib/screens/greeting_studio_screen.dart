@@ -52,7 +52,6 @@ class GreetingStudioScreen extends StatefulWidget {
 class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   static const Color obsidian = Color(0xFF0F172A);
   static const Color charcoal = Color(0xFF1E293B);
-  static const Color slateBg = Color(0xFFF8FAFC);
   static const Color slateBorder = Color(0xFFE2E8F0);
   static const Color slateText = Color(0xFF475569);
   static const Color warmGold = Color(0xFFF5C84C);
@@ -366,17 +365,28 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
       firstDate: DateTime(2024, 1, 1),
       lastDate: DateTime(2030, 12, 31),
       helpText: 'Select Date (365-Day Observances)',
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: const ColorScheme.light(
-            primary: obsidian,
-            onPrimary: Colors.white,
-            surface: Colors.white,
-            onSurface: obsidian,
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        final isDark = theme.brightness == Brightness.dark;
+        return Theme(
+          data: theme.copyWith(
+            colorScheme: isDark
+                ? ColorScheme.dark(
+                    primary: AppColors.sapphireBright,
+                    onPrimary: Colors.white,
+                    surface: theme.cardColor,
+                    onSurface: theme.colorScheme.onSurface,
+                  )
+                : const ColorScheme.light(
+                    primary: obsidian,
+                    onPrimary: Colors.white,
+                    surface: Colors.white,
+                    onSurface: obsidian,
+                  ),
           ),
-        ),
-        child: child!,
-      ),
+          child: child!,
+        );
+      },
     );
     if (picked != null && mounted) {
       setState(() => _activeCategoryFilter = 'Today');
@@ -424,6 +434,8 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         _selectCustomer(cust, birthdayWish: occ == GreetingOccasion.birthday);
         if (evt != null && occ != GreetingOccasion.birthday) {
           _applyDate(dt, specificEvent: evt);
+        } else if (lang != null && occ != GreetingOccasion.birthday) {
+          _applyLanguage(lang);
         }
       } else if (occ == GreetingOccasion.birthday) {
         _selectEventPoster(DailyCalendarEvents.birthdayPoster, isBirthday: true);
@@ -553,6 +565,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           );
         }
         if (result.status == ShareResultStatus.unavailable &&
+            !kIsWeb &&
             !Platform.isWindows &&
             mounted) {
           setState(() => _isExporting = false);
@@ -727,11 +740,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
     final isWideDesktop = screenWidth >= 900;
 
     return Scaffold(
-      backgroundColor: slateBg,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: obsidian,
         foregroundColor: Colors.white,
@@ -770,6 +784,8 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   // DESKTOP SPLIT WORKSPACE (>= 900px)
   // ===========================================================================
   Widget _buildDesktopWorkspace() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -777,7 +793,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         Expanded(
           flex: 5,
           child: Container(
-            color: const Color(0xFFF1F5F9),
+            color: isDark
+                ? theme.cardColor.withValues(alpha: 0.45)
+                : const Color(0xFFF1F5F9),
             padding: const EdgeInsets.all(20),
             child: SingleChildScrollView(
               child: Column(
@@ -794,7 +812,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             ),
           ),
         ),
-        const VerticalDivider(width: 1, color: slateBorder),
+        VerticalDivider(width: 1, color: theme.dividerColor),
         // Right Workbench: Occasions + Tabbed Inspector
         Expanded(
           flex: 6,
@@ -996,6 +1014,10 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Widget _buildBirthdayRadarStrip() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     return Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
@@ -1010,13 +1032,13 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             children: [
               const Icon(Icons.cake_outlined, size: 16, color: AppColors.amber),
               const SizedBox(width: 6),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Client Birthday Radar',
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: obsidian,
+                    color: onSurface,
                   ),
                 ),
               ),
@@ -1047,18 +1069,18 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                 avatar: Icon(
                   Icons.celebration_outlined,
                   size: 14,
-                  color: isSelected ? Colors.white : obsidian,
+                  color: isSelected ? Colors.white : onSurface,
                 ),
                 label: Text(
                   '$cName • $dayTag',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: isSelected ? Colors.white : obsidian,
+                    color: isSelected ? Colors.white : onSurface,
                   ),
                 ),
-                backgroundColor: isSelected ? obsidian : slateBg,
-                side: BorderSide(color: isSelected ? obsidian : slateBorder),
+                backgroundColor: isSelected ? selBg : theme.cardColor,
+                side: BorderSide(color: isSelected ? selBg : theme.dividerColor),
                 onPressed: () =>
                     _selectCustomer(match.customer, birthdayWish: true),
               );
@@ -1070,6 +1092,11 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Widget _buildCategoryFilterWrap() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     const categories = [
       ('Today', Icons.today_rounded, 'Today'),
       ('Templates', Icons.workspace_premium_rounded, 'Client & Tax'),
@@ -1090,22 +1117,22 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           avatar: Icon(
             icon,
             size: 13.5,
-            color: isSelected ? Colors.white : slateText,
+            color: isSelected ? Colors.white : muted,
           ),
           label: Text(
             label,
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
-              color: isSelected ? Colors.white : obsidian,
+              color: isSelected ? Colors.white : onSurface,
             ),
           ),
           selected: isSelected,
-          selectedColor: obsidian,
-          backgroundColor: Colors.white,
+          selectedColor: selBg,
+          backgroundColor: theme.cardColor,
           showCheckmark: false,
           visualDensity: VisualDensity.compact,
-          side: BorderSide(color: isSelected ? obsidian : slateBorder),
+          side: BorderSide(color: isSelected ? selBg : theme.dividerColor),
           onSelected: (selected) {
             if (!selected) return;
             setState(() {
@@ -1313,12 +1340,14 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Widget _buildStageControlBar() {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: slateBorder),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1327,12 +1356,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                const Text(
+                Text(
                   'Style:',
                   style: TextStyle(
                     fontSize: 11.2,
                     fontWeight: FontWeight.w800,
-                    color: obsidian,
+                    color: onSurface,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1377,12 +1406,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              const Text(
+              Text(
                 'Format:',
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,
-                  color: obsidian,
+                  color: onSurface,
                 ),
               ),
               const SizedBox(width: 8),
@@ -1417,6 +1446,10 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     required VoidCallback onTap,
     bool expanded = true,
   }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     final pill = InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -1427,9 +1460,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         ),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? obsidian : slateBg,
+          color: selected ? selBg : theme.scaffoldBackgroundColor,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: selected ? obsidian : slateBorder),
+          border: Border.all(color: selected ? selBg : theme.dividerColor),
         ),
         child: Text(
           label,
@@ -1438,7 +1471,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           style: TextStyle(
             fontSize: 10.8,
             fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : obsidian,
+            color: selected ? Colors.white : onSurface,
           ),
         ),
       ),
@@ -1489,6 +1522,11 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Widget _buildExportActionBar() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final accent = isDark ? AppColors.sapphireBright : obsidian;
+    final btnBg = isDark ? AppColors.sapphire : obsidian;
     final hasMobile = _selectedCustomer?['mobile'] != null &&
         _selectedCustomer!['mobile'].toString().trim().isNotEmpty;
 
@@ -1503,7 +1541,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                 height: 48,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: obsidian,
+                    backgroundColor: btnBg,
                     foregroundColor: Colors.white,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
@@ -1538,9 +1576,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                 height: 48,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: obsidian,
-                    backgroundColor: Colors.white,
-                    side: const BorderSide(color: obsidian, width: 1.2),
+                    foregroundColor: accent,
+                    backgroundColor: theme.cardColor,
+                    side: BorderSide(color: accent, width: 1.2),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -1562,9 +1600,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             Expanded(
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: obsidian,
-                  backgroundColor: Colors.white,
-                  side: const BorderSide(color: slateBorder),
+                  foregroundColor: onSurface,
+                  backgroundColor: theme.cardColor,
+                  side: BorderSide(color: theme.dividerColor),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
@@ -1586,9 +1624,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             Expanded(
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: obsidian,
-                  backgroundColor: Colors.white,
-                  side: const BorderSide(color: slateBorder),
+                  foregroundColor: onSurface,
+                  backgroundColor: theme.cardColor,
+                  side: BorderSide(color: theme.dividerColor),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
@@ -1611,8 +1649,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               Expanded(
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF047857),
-                    backgroundColor: const Color(0xFFECFDF5),
+                    foregroundColor: isDark
+                        ? AppColors.emeraldBright
+                        : const Color(0xFF047857),
+                    backgroundColor: isDark
+                        ? AppColors.emerald.withValues(alpha: 0.16)
+                        : const Color(0xFFECFDF5),
                     side: const BorderSide(color: Color(0xFF10B981)),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
@@ -1640,6 +1682,11 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   // TABBED EDITOR WORKBENCH
   // ===========================================================================
   Widget _buildTabbedEditorCard() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     const tabs = [
       (0, Icons.translate_rounded, 'Client & தமிழ்'),
       (1, Icons.palette_outlined, 'Frame & Art'),
@@ -1648,10 +1695,10 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     ];
 
     return Material(
-      color: Colors.white,
+      color: theme.cardColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: slateBorder),
+        side: BorderSide(color: theme.dividerColor),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1670,10 +1717,10 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                       margin: EdgeInsets.only(right: index < 3 ? 6 : 0),
                       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                       decoration: BoxDecoration(
-                        color: selected ? obsidian : slateBg,
+                        color: selected ? selBg : theme.scaffoldBackgroundColor,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: selected ? obsidian : slateBorder,
+                          color: selected ? selBg : theme.dividerColor,
                         ),
                       ),
                       child: Column(
@@ -1682,7 +1729,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                           Icon(
                             icon,
                             size: 16,
-                            color: selected ? Colors.white : slateText,
+                            color: selected ? Colors.white : muted,
                           ),
                           const SizedBox(height: 3),
                           Text(
@@ -1692,7 +1739,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
-                              color: selected ? Colors.white : obsidian,
+                              color: selected ? Colors.white : onSurface,
                             ),
                           ),
                         ],
@@ -1703,7 +1750,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
               }).toList(),
             ),
           ),
-          const Divider(height: 1, color: slateBorder),
+          Divider(height: 1, color: theme.dividerColor),
           Padding(
             padding: const EdgeInsets.all(14),
             child: switch (_activeEditorTab) {
@@ -1732,9 +1779,13 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Poster Language Mode',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1759,9 +1810,13 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           ],
         ),
         const SizedBox(height: 14),
-        const Text(
+        Text(
           'Recipient / Client Personalization',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -1834,6 +1889,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Widget _buildDesignAndArtworkTab() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final selBg = isDark ? AppColors.sapphire : obsidian;
+    final accent = isDark ? AppColors.sapphireBright : obsidian;
     const frames = [
       (PosterFrameStyle.festivalPostApp, 'Executive Obsidian', 'Deep Slate & Platinum', Color(0xFF0F172A)),
       (PosterFrameStyle.modernMinimalist, 'Platinum Pearl', 'Clean White Editorial', Color(0xFFF1F5F9)),
@@ -1849,9 +1910,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Frame & Brand Styling',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: onSurface),
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -1869,10 +1930,10 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                   width: 142,
                   padding: const EdgeInsets.all(9),
                   decoration: BoxDecoration(
-                    color: selected ? obsidian : slateBg,
+                    color: selected ? selBg : theme.scaffoldBackgroundColor,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: selected ? obsidian : slateBorder,
+                      color: selected ? selBg : theme.dividerColor,
                       width: selected ? 2 : 1,
                     ),
                   ),
@@ -1903,7 +1964,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          color: selected ? Colors.white : obsidian,
+                          color: selected ? Colors.white : onSurface,
                         ),
                       ),
                       Text(
@@ -1912,7 +1973,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 9.5,
-                          color: selected ? Colors.white70 : slateText,
+                          color: selected ? Colors.white70 : muted,
                         ),
                       ),
                     ],
@@ -1923,9 +1984,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        const Text(
+        Text(
           'Accent Highlight Color',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: onSurface),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -1951,10 +2012,10 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                   width: 30,
                   height: 30,
                   decoration: BoxDecoration(
-                    color: col ?? slateBg,
+                    color: col ?? theme.scaffoldBackgroundColor,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: isSel ? obsidian : slateBorder,
+                      color: isSel ? accent : theme.dividerColor,
                       width: isSel ? 2.4 : 1.2,
                     ),
                   ),
@@ -1965,7 +2026,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w900,
-                              color: isSel ? obsidian : slateText,
+                              color: isSel ? accent : muted,
                             ),
                           ),
                         )
@@ -1982,9 +2043,9 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
+            Text(
               'Poster Artwork Theme',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: onSurface),
             ),
             TextButton.icon(
               onPressed: _pickCustomBackgroundPhoto,
@@ -2017,14 +2078,19 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
                         fontWeight: FontWeight.w700,
                         color: _artworkCategoryFilter == cat
                             ? Colors.white
-                            : obsidian,
+                            : onSurface,
                       ),
                     ),
                     selected: _artworkCategoryFilter == cat,
-                    selectedColor: obsidian,
-                    backgroundColor: slateBg,
+                    selectedColor: selBg,
+                    backgroundColor: theme.scaffoldBackgroundColor,
                     showCheckmark: false,
                     visualDensity: VisualDensity.compact,
+                    side: BorderSide(
+                      color: _artworkCategoryFilter == cat
+                          ? selBg
+                          : theme.dividerColor,
+                    ),
                     onSelected: (sel) {
                       if (sel) setState(() => _artworkCategoryFilter = cat);
                     },
@@ -2228,57 +2294,68 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            FilterChip(
-              label: const Text('Poster Text'),
-              selected: _showTextOverlay,
-              selectedColor: obsidian,
-              labelStyle: TextStyle(
-                color: _showTextOverlay ? Colors.white : obsidian,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-              checkmarkColor: Colors.white,
-              onSelected: (v) => setState(() => _showTextOverlay = v),
-            ),
-            FilterChip(
-              label: const Text('Date Pill'),
-              selected: _showDateBadge,
-              selectedColor: obsidian,
-              labelStyle: TextStyle(
-                color: _showDateBadge ? Colors.white : obsidian,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-              checkmarkColor: Colors.white,
-              onSelected: (v) => setState(() => _showDateBadge = v),
-            ),
-            FilterChip(
-              label: const Text('Client Banner'),
-              selected: _showRecipientBanner,
-              selectedColor: obsidian,
-              labelStyle: TextStyle(
-                color: _showRecipientBanner ? Colors.white : obsidian,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-              checkmarkColor: Colors.white,
-              onSelected: (v) => setState(() => _showRecipientBanner = v),
-            ),
-          ],
+        Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            final isDark = theme.brightness == Brightness.dark;
+            final onSurface = theme.colorScheme.onSurface;
+            final selBg = isDark ? AppColors.sapphire : obsidian;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilterChip(
+                  label: const Text('Poster Text'),
+                  selected: _showTextOverlay,
+                  selectedColor: selBg,
+                  backgroundColor: theme.scaffoldBackgroundColor,
+                  labelStyle: TextStyle(
+                    color: _showTextOverlay ? Colors.white : onSurface,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  checkmarkColor: Colors.white,
+                  onSelected: (v) => setState(() => _showTextOverlay = v),
+                ),
+                FilterChip(
+                  label: const Text('Date Pill'),
+                  selected: _showDateBadge,
+                  selectedColor: selBg,
+                  backgroundColor: theme.scaffoldBackgroundColor,
+                  labelStyle: TextStyle(
+                    color: _showDateBadge ? Colors.white : onSurface,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  checkmarkColor: Colors.white,
+                  onSelected: (v) => setState(() => _showDateBadge = v),
+                ),
+                FilterChip(
+                  label: const Text('Client Banner'),
+                  selected: _showRecipientBanner,
+                  selectedColor: selBg,
+                  backgroundColor: theme.scaffoldBackgroundColor,
+                  labelStyle: TextStyle(
+                    color: _showRecipientBanner ? Colors.white : onSurface,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  checkmarkColor: Colors.white,
+                  onSelected: (v) => setState(() => _showRecipientBanner = v),
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 10),
         Row(
           children: [
-            const Text(
+            Text(
               'Text Size:',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: obsidian,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
             const SizedBox(width: 8),
@@ -2302,12 +2379,12 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        const Text(
+        Text(
           'Canva / Festival Wordings (1-Tap):',
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w800,
-            color: obsidian,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
         const SizedBox(height: 6),
@@ -2316,21 +2393,25 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
           child: Row(
             children: GreetingPresets.copyVariationsFor(_currentEvent, _language)
                 .map((v) {
+              final theme = Theme.of(context);
+              final isDark = theme.brightness == Brightness.dark;
+              final onSurface = theme.colorScheme.onSurface;
+              final accent = isDark ? AppColors.sapphireBright : obsidian;
               return Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: ActionChip(
-                  avatar: const Icon(Icons.auto_awesome_rounded,
-                      size: 13, color: obsidian),
+                  avatar: Icon(Icons.auto_awesome_rounded,
+                      size: 13, color: accent),
                   label: Text(
                     v.label,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: obsidian,
+                      color: onSurface,
                     ),
                   ),
-                  backgroundColor: slateBg,
-                  side: const BorderSide(color: slateBorder),
+                  backgroundColor: theme.scaffoldBackgroundColor,
+                  side: BorderSide(color: theme.dividerColor),
                   onPressed: () {
                     setState(() {
                       _titleController.text = v.title;
@@ -2418,44 +2499,49 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
   }
 
   Widget _buildBrandIdentityTab() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final btnBg = isDark ? AppColors.sapphire : obsidian;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: slateBg,
+            color: theme.scaffoldBackgroundColor,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: slateBorder),
+            border: Border.all(color: theme.dividerColor),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 _brandProfile.businessName,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w800,
-                  color: obsidian,
+                  color: onSurface,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 _brandProfile.displayDesignation,
-                style: const TextStyle(fontSize: 11.5, color: slateText),
+                style: TextStyle(fontSize: 11.5, color: muted),
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Synced automatically from Business Profile Settings.',
-                style: TextStyle(fontSize: 10.5, color: slateText),
+                style: TextStyle(fontSize: 10.5, color: muted),
               ),
             ],
           ),
         ),
         const SizedBox(height: 10),
-        const Text(
+        Text(
           'Footer Fields Visibility',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: obsidian),
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: onSurface),
         ),
         const SizedBox(height: 6),
         Wrap(
@@ -2502,7 +2588,7 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
             const SizedBox(width: 8),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: obsidian,
+                backgroundColor: btnBg,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 shape: RoundedRectangleBorder(
@@ -2550,18 +2636,22 @@ class _GreetingStudioScreenState extends State<GreetingStudioScreen> {
     bool value,
     void Function(bool) updater,
   ) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     return FilterChip(
       label: Text(
         label,
         style: TextStyle(
           fontSize: 11.5,
           fontWeight: FontWeight.w700,
-          color: value ? Colors.white : obsidian,
+          color: value ? Colors.white : onSurface,
         ),
       ),
       selected: value,
-      selectedColor: obsidian,
-      backgroundColor: slateBg,
+      selectedColor: selBg,
+      backgroundColor: theme.scaffoldBackgroundColor,
       checkmarkColor: Colors.white,
       onSelected: (v) => setState(() => updater(v)),
     );

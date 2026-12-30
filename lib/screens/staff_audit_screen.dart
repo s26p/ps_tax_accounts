@@ -152,6 +152,19 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
   }
 
   Future<void> _openStaffDialog([Map<String, dynamic>? existing]) async {
+    final canEdit = await DatabaseHelper.instance.canActiveStaffEditSettings();
+    if (!canEdit) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Only Administrator / Partner can modify staff operators or PINs.'),
+            backgroundColor: AppColors.crimson,
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     final nameCtrl =
         TextEditingController(text: existing?['name']?.toString() ?? '');
     final pinCtrl =
@@ -293,8 +306,10 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
         await _loadData();
       }
     } finally {
-      nameCtrl.dispose();
-      pinCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        nameCtrl.dispose();
+        pinCtrl.dispose();
+      });
     }
   }
 
@@ -403,7 +418,9 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
         builder: (_, _) {
           if (_tabController.index == 0) {
             return FloatingActionButton.extended(
-              backgroundColor: AppColors.obsidian,
+              backgroundColor: theme.brightness == Brightness.dark
+                  ? AppColors.sapphireBright
+                  : AppColors.obsidian,
               foregroundColor: Colors.white,
               onPressed: () => _openStaffDialog(),
               icon: const Icon(Icons.person_add_alt_1_rounded),
@@ -412,7 +429,9 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
           }
           if (_tabController.index == 1) {
             return FloatingActionButton.extended(
-              backgroundColor: AppColors.obsidian,
+              backgroundColor: theme.brightness == Brightness.dark
+                  ? AppColors.sapphireBright
+                  : AppColors.obsidian,
               foregroundColor: Colors.white,
               onPressed: () => _openTaskDialog(),
               icon: const Icon(Icons.add_task_rounded),
@@ -448,8 +467,18 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
     );
     int? customerId = (existing?['customer_id'] as num?)?.toInt();
     String taskType = (existing?['task_type'] ?? 'GST').toString();
+    if (!const {'GST', 'ITR', 'TDS', 'AUDIT', 'ROC', 'OTHER'}
+        .contains(taskType)) {
+      taskType = 'OTHER';
+    }
     String status = (existing?['status'] ?? 'PENDING').toString().toUpperCase();
+    if (!const {'PENDING', 'WORKING', 'REVIEW', 'FILED'}.contains(status)) {
+      status = 'PENDING';
+    }
     String priority = (existing?['priority'] ?? 'NORMAL').toString().toUpperCase();
+    if (!const {'HIGH', 'NORMAL', 'LOW'}.contains(priority)) {
+      priority = 'NORMAL';
+    }
     final staffNames = _staff
         .map((s) => (s['name'] ?? '').toString().trim())
         .where((n) => n.isNotEmpty)
@@ -633,9 +662,11 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
         await _loadData();
       }
     } finally {
-      titleCtrl.dispose();
-      notesCtrl.dispose();
-      dueCtrl.dispose();
+      Future.delayed(const Duration(milliseconds: 350), () {
+        titleCtrl.dispose();
+        notesCtrl.dispose();
+        dueCtrl.dispose();
+      });
     }
   }
 
@@ -749,7 +780,7 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                               ),
                               onPressed: () async {
                                 await DatabaseHelper.instance.saveStaffTask({
-                                  ...task,
+                                  'id': id,
                                   'status': nextStage,
                                 });
                                 FirestoreSyncService.instance.triggerBackgroundSync();
@@ -936,6 +967,22 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                       icon: const Icon(Icons.delete_outline_rounded,
                           size: 20, color: AppColors.crimson),
                       onPressed: () async {
+                        final canEdit = await DatabaseHelper.instance
+                            .canActiveStaffEditSettings();
+                        final canDel = await DatabaseHelper.instance
+                            .canActiveStaffDelete();
+                        if (!canEdit || !canDel) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Only Administrator / Partner can remove operators.'),
+                                backgroundColor: AppColors.crimson,
+                              ),
+                            );
+                          }
+                          return;
+                        }
+                        if (!mounted) return;
                         final confirm = await showDialog<bool>(
                           context: context,
                           builder: (ctx) => AlertDialog(
@@ -1038,12 +1085,14 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                         ?.toLocal();
                     final dtLabel = dt != null ? _formatDateTime(dt) : '';
                     final isDelete = action == 'DELETE';
+                    final theme = Theme.of(context);
+                    final isDark = theme.brightness == Brightness.dark;
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: theme.cardColor,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.border),
+                        border: Border.all(color: theme.dividerColor),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1053,8 +1102,9 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                                 horizontal: 7, vertical: 3),
                             decoration: BoxDecoration(
                               color: isDelete
-                                  ? const Color(0xFFFEE2E2)
-                                  : const Color(0xFFEFF6FF),
+                                  ? AppColors.crimson.withValues(alpha: isDark ? 0.22 : 0.12)
+                                  : (isDark ? AppColors.sapphireBright : AppColors.sapphire)
+                                      .withValues(alpha: isDark ? 0.20 : 0.10),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -1064,7 +1114,9 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                                 fontWeight: FontWeight.w800,
                                 color: isDelete
                                     ? AppColors.crimson
-                                    : AppColors.sapphire,
+                                    : (isDark
+                                        ? AppColors.sapphireBright
+                                        : AppColors.sapphire),
                               ),
                             ),
                           ),
@@ -1083,9 +1135,10 @@ class _StaffAuditScreenState extends State<StaffAuditScreen>
                                 const SizedBox(height: 3),
                                 Text(
                                   '$staff • $dtLabel',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 11,
-                                    color: AppColors.textMuted,
+                                    color: theme.colorScheme.onSurface
+                                        .withValues(alpha: 0.62),
                                   ),
                                 ),
                               ],

@@ -12,7 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../database/database_helper.dart';
 import 'add_customer_screen.dart';
 import 'ais_reconciliation_screen.dart';
-import 'client_vault_screen.dart';
 import 'compliance_retainer_screen.dart';
 import 'create_invoice_screen.dart';
 import 'customer_details_screen.dart';
@@ -112,6 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _firmTitle = 'PS Tax Consultancy';
 
   bool isDashboardLoading = true;
+  bool _isSearchOpen = false;
   String? _dashboardError;
   AppUpdateInfo? _availableUpdate;
 
@@ -207,6 +207,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onRemoteSyncReceived() {
     if (mounted) {
       _loadDashboardData();
+    }
+  }
+
+  Future<void> _openGlobalSearch() async {
+    if (_isSearchOpen || !mounted) return;
+    _isSearchOpen = true;
+    try {
+      if (await GlobalSearchDialog.open(context) && mounted) {
+        await _loadDashboardData();
+      }
+    } finally {
+      _isSearchOpen = false;
     }
   }
 
@@ -309,6 +321,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final picked = await showDialog<String>(
       context: context,
       builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final isDark = theme.brightness == Brightness.dark;
+        final selColor = isDark ? AppColors.sapphireBright : primaryRed;
         return SimpleDialog(
           title: const Text('Select Financial Year (FY)'),
           children: FinancialYear.options.map((fy) {
@@ -325,11 +340,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(
                       fontWeight:
                           isSel ? FontWeight.bold : FontWeight.normal,
-                      color: isSel ? primaryRed : darkBlack,
+                      color: isSel ? selColor : theme.colorScheme.onSurface,
                     ),
                   ),
                   if (isSel)
-                    const Icon(Icons.check, color: primaryRed, size: 18),
+                    Icon(Icons.check, color: selColor, size: 18),
                 ],
               ),
             );
@@ -672,7 +687,6 @@ class _HomeScreenState extends State<HomeScreen> {
         int.tryParse('${sortedCustomers.first['id'] ?? ''}') ?? 0;
     Map<String, dynamic> selectedCust = sortedCustomers.first;
     double custDue = customerBalances[selectedCustomerId] ?? 0.0;
-    int? selectedInvoiceId;
     List<Map<String, dynamic>> customerPendingInvoices = [];
 
     try {
@@ -685,15 +699,15 @@ class _HomeScreenState extends State<HomeScreen> {
       }).toList();
     } catch (_) {}
 
-    DateTime paymentDate = DateTime.now();
-    final amountController = TextEditingController();
-    final tdsController = TextEditingController();
-    if (custDue > 0) {
-      amountController.text = custDue.toStringAsFixed(2);
-    }
-    final notesController = TextEditingController();
+    final DateTime paymentDate = DateTime.now();
 
-    List<String> availablePaymentModes = ['UPI', 'Cash', 'Bank Transfer', 'Card', 'Cheque'];
+    List<String> availablePaymentModes = [
+      'UPI',
+      'Cash',
+      'Bank Transfer',
+      'Card',
+      'Cheque',
+    ];
     String paymentMode = 'UPI';
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -717,777 +731,43 @@ class _HomeScreenState extends State<HomeScreen> {
           : availablePaymentModes.first;
     } catch (_) {}
 
-    bool isSavingPayment = false;
-    String? paymentModalError;
-    int custFetchSeq = 0;
+    if (!mounted) return;
 
-    if (!mounted) {
-      amountController.dispose();
-      tdsController.dispose();
-      notesController.dispose();
-      return;
-    }
-
-    await showModalBottomSheet(
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final double due = custDue;
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 12,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Handle Bar
-                    Center(
-                      child: Container(
-                        width: 44,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFCBD5E1),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Executive Header
-                    Row(
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: const Color(0xFFFFD700).withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: const Icon(
-                            Icons.account_balance_wallet_rounded,
-                            color: Color(0xFFFFD700),
-                            size: 22,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'TREASURY DESK',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF00897B),
-                                  letterSpacing: 1.0,
-                                ),
-                              ),
-                              Text(
-                                'Record Client Inflow',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0F172A),
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 22),
-                          style: IconButton.styleFrom(
-                            backgroundColor: const Color(0xFFF1F5F9),
-                            foregroundColor: const Color(0xFF475569),
-                          ),
-                          onPressed:
-                              isSavingPayment ? null : () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Client Financial Position Banner
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: due > 0
-                              ? [const Color(0xFFFEF2F2), const Color(0xFFFFF1F2)]
-                              : [const Color(0xFFF0FDF4), const Color(0xFFECFDF5)],
-                        ),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color(0xFFCBD5E1),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            due > 0
-                                ? Icons.pending_actions_rounded
-                                : Icons.verified_rounded,
-                            color: due > 0
-                                ? const Color(0xFF0F172A)
-                                : const Color(0xFF475569),
-                            size: 24,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  due > 0 ? 'Pending Receivables' : 'Fully Reconciled',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF475569),
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                                const SizedBox(height: 1),
-                                Text(
-                                  due > 0
-                                      ? '₹${due.toStringAsFixed(2)} Balance Due'
-                                      : 'No outstanding balance pending',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: due > 0
-                                        ? const Color(0xFF0F172A)
-                                        : const Color(0xFF334155),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: due > 0
-                                  ? const Color(0xFF0F172A)
-                                  : const Color(0xFFE2E8F0),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              due > 0 ? 'UNPAID' : 'PAID',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: due > 0
-                                    ? Colors.white
-                                    : const Color(0xFF334155),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    // Customer Selector
-                    const Text('CLIENT / TAXPAYER ENTITY *',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: Color(0xFF64748B))),
-                    const SizedBox(height: 6),
-                    DropdownButtonFormField<int>(
-                      initialValue: selectedCustomerId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                      ),
-                      items: sortedCustomers.map((c) {
-                        final id = int.tryParse('${c['id'] ?? ''}') ?? 0;
-                        final bal = customerBalances[id] ?? 0.0;
-                        final bName = (c['business_name'] ?? '').toString().trim();
-                        final cName = (c['name'] ?? 'Customer').toString().trim();
-                        final displayName = bName.isNotEmpty ? bName : cName;
-                        return DropdownMenuItem<int>(
-                          value: id,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  displayName,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: bal > 0
-                                        ? FontWeight.bold
-                                        : FontWeight.normal,
-                                    color: darkBlack,
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: bal > 0
-                                      ? primaryRed.withValues(alpha: 0.12)
-                                      : Colors.green.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  bal > 0
-                                      ? 'Due: ₹${bal.toStringAsFixed(0)}'
-                                      : 'Paid',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: bal > 0
-                                        ? primaryRed
-                                        : Colors.green.shade700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: isSavingPayment
-                          ? null
-                          : (newId) async {
-                              if (newId == null) return;
-                              final reqSeq = ++custFetchSeq;
-                              final cust = sortedCustomers.firstWhere(
-                                (c) =>
-                                    (int.tryParse('${c['id'] ?? ''}') ?? 0) ==
-                                    newId,
-                                orElse: () => sortedCustomers.first,
-                              );
-                              final newDue = customerBalances[newId] ?? 0.0;
-                              List<Map<String, dynamic>> unpaidInvs = [];
-                              try {
-                                final allCustInvs = await DatabaseHelper
-                                    .instance
-                                    .getCustomerInvoices(newId);
-                                unpaidInvs = allCustInvs.where((i) {
-                                  final dt = (i['doc_type'] ?? 'INVOICE')
-                                      .toString()
-                                      .trim()
-                                      .toUpperCase();
-                                  final st = (i['payment_status'] ?? '')
-                                      .toString()
-                                      .toUpperCase();
-                                  return (dt.isEmpty || dt == 'INVOICE') &&
-                                      st != 'PAID';
-                                }).toList();
-                              } catch (_) {}
-
-                              if (!ctx.mounted || reqSeq != custFetchSeq) return;
-                              setModalState(() {
-                                selectedCustomerId = newId;
-                                selectedCust = cust;
-                                custDue = newDue;
-                                selectedInvoiceId = null;
-                                customerPendingInvoices = unpaidInvs;
-                                if (custDue > 0) {
-                                  amountController.text =
-                                      custDue.toStringAsFixed(2);
-                                } else {
-                                  amountController.clear();
-                                }
-                              });
-                            },
-                    ),
-
-                    if (customerPendingInvoices.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                          AppStrings.t(
-                            'Select Invoice to Settle (Optional)',
-                            'கட்டணம் சேர்க்க பில்லைத் தேர்ந்தெடுக்க (விருப்பத்தேர்வு)',
-                          ),
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.grey)),
-                      const SizedBox(height: 6),
-                      DropdownButtonFormField<int?>(
-                        key: ValueKey('inv_${selectedCustomerId}_${customerPendingInvoices.length}'),
-                        initialValue: customerPendingInvoices.any((i) =>
-                                (int.tryParse('${i['id'] ?? ''}') ?? 0) ==
-                                selectedInvoiceId)
-                            ? selectedInvoiceId
-                            : null,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
-                        ),
-                        items: [
-                          DropdownMenuItem<int?>(
-                            value: null,
-                            child: Text(
-                              AppStrings.t(
-                                'Auto-settle pending invoices (Oldest first)',
-                                'பழைய நிலுவை பில்களில் தானாக வரவு வை',
-                              ),
-                              style: const TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          ...customerPendingInvoices.map((inv) {
-                            final invId =
-                                int.tryParse('${inv['id'] ?? ''}') ?? 0;
-                            final invNo =
-                                (inv['invoice_number'] ?? 'INV').toString();
-                            final total =
-                                (inv['total'] as num?)?.toDouble() ?? 0.0;
-                            final paid =
-                                (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
-                            final invDue =
-                                (total - paid).clamp(0.0, double.infinity);
-                            return DropdownMenuItem<int?>(
-                              value: invId,
-                              child: Text(
-                                '$invNo (Due: ₹${invDue.toStringAsFixed(2)})',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            );
-                          }),
-                        ],
-                        onChanged: isSavingPayment
-                            ? null
-                            : (invId) {
-                                setModalState(() {
-                                  selectedInvoiceId = invId;
-                                  if (invId != null) {
-                                    final matched = customerPendingInvoices
-                                        .firstWhere((i) =>
-                                            (int.tryParse('${i['id'] ?? ''}') ??
-                                                0) ==
-                                            invId);
-                                    final total =
-                                        (matched['total'] as num?)?.toDouble() ??
-                                            0.0;
-                                    final paid = (matched['paid_amount'] as num?)
-                                            ?.toDouble() ??
-                                        0.0;
-                                    final invDue = (total - paid)
-                                        .clamp(0.0, double.infinity);
-                                    amountController.text =
-                                        invDue.toStringAsFixed(2);
-                                  } else {
-                                    amountController.text = custDue > 0
-                                        ? custDue.toStringAsFixed(2)
-                                        : '';
-                                  }
-                                });
-                              },
-                      ),
-                    ],
-
-                    const SizedBox(height: 12),
-
-                    // Payment Date Selector Row
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.calendar_today_rounded,
-                              size: 16, color: Color(0xFF00897B)),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Value Date: ${_formatDate(paymentDate.toIso8601String())}',
-                            style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF0F172A)),
-                          ),
-                          const Spacer(),
-                          TextButton(
-                            onPressed: () async {
-                              final picked = await showDatePicker(
-                                context: ctx,
-                                initialDate: paymentDate,
-                                firstDate: DateTime(2020),
-                                lastDate:
-                                    DateTime.now().add(const Duration(days: 365)),
-                              );
-                              if (picked != null && ctx.mounted) {
-                                setModalState(() => paymentDate = picked);
-                              }
-                            },
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            child: const Text('Change Date',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF00897B))),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // Amount Field
-                    TextField(
-                      controller: amountController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true),
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0F172A),
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Payment Amount (₹) *',
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        prefixIcon: const Icon(Icons.currency_rupee_rounded,
-                            color: Color(0xFF00897B)),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        focusedBorder: const OutlineInputBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(12)),
-                          borderSide: BorderSide(color: Color(0xFF00897B), width: 1.5),
-                        ),
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () => amountController.clear(),
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    // Quick Fill Chips
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (due > 0)
-                          ActionChip(
-                            label: Text(
-                                'Full Due (₹${due.toStringAsFixed(0)})'),
-                            backgroundColor: const Color(0xFF0F172A),
-                            side: const BorderSide(color: Color(0xFF0F172A)),
-                            labelStyle: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 11,
-                            ),
-                            onPressed: () {
-                              setModalState(() {
-                                amountController.text =
-                                    due.toStringAsFixed(2);
-                              });
-                            },
-                          ),
-                        ActionChip(
-                          label: const Text('₹500'),
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          labelStyle: const TextStyle(
-                            color: Color(0xFF334155),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11,
-                          ),
-                          onPressed: () => setModalState(
-                              () => amountController.text = '500'),
-                        ),
-                        ActionChip(
-                          label: const Text('₹1,000'),
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          labelStyle: const TextStyle(
-                            color: Color(0xFF334155),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11,
-                          ),
-                          onPressed: () => setModalState(
-                              () => amountController.text = '1000'),
-                        ),
-                        ActionChip(
-                          label: const Text('₹2,000'),
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          labelStyle: const TextStyle(
-                            color: Color(0xFF334155),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11,
-                          ),
-                          onPressed: () => setModalState(
-                              () => amountController.text = '2000'),
-                        ),
-                        ActionChip(
-                          label: const Text('₹5,000'),
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          labelStyle: const TextStyle(
-                            color: Color(0xFF334155),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 11,
-                          ),
-                          onPressed: () => setModalState(
-                              () => amountController.text = '5000'),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // Payment Mode Selector
-                    const Text('REMITTANCE CHANNEL',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: Color(0xFF64748B))),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: availablePaymentModes.map((mode) {
-                        final isSel = paymentMode == mode;
-                        return ChoiceChip(
-                          label: Text(mode),
-                          selected: isSel,
-                          selectedColor: const Color(0xFF0F172A),
-                          backgroundColor: const Color(0xFFF1F5F9),
-                          side: BorderSide(
-                            color: isSel
-                                ? const Color(0xFFFFD700)
-                                : const Color(0xFFCBD5E1),
-                            width: isSel ? 1 : 0.8,
-                          ),
-                          labelStyle: TextStyle(
-                            color: isSel ? const Color(0xFFFFD700) : const Color(0xFF334155),
-                            fontWeight: FontWeight.bold,
-                            fontSize: 11.5,
-                          ),
-                          onSelected: isSavingPayment
-                              ? null
-                              : (_) => setModalState(() => paymentMode = mode),
-                        );
-                      }).toList(),
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // Notes / Reference
-                    TextField(
-                      controller: tdsController,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: 'TDS Deducted (₹, Optional - 194J/194C)',
-                        hintText: '0.00',
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        prefixIcon: const Icon(Icons.percent_rounded,
-                            color: Color(0xFF00897B)),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: notesController,
-                      decoration: InputDecoration(
-                        labelText: 'Transaction Reference / Notes (Optional)',
-                        hintText: 'e.g. UPI Ref #, NEFT/IMPS, Cheque #',
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        prefixIcon: const Icon(Icons.notes_rounded,
-                            color: Color(0xFF00897B)),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        focusedBorder: const OutlineInputBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(12)),
-                          borderSide: BorderSide(color: Color(0xFF00897B), width: 1.5),
-                        ),
-                      ),
-                    ),
-
-                    if (paymentModalError != null) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: AppColors.crimsonSoft,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.crimsonBorder),
-                        ),
-                        child: Text(
-                          paymentModalError!,
-                          style: const TextStyle(
-                            color: AppColors.crimson,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 18),
-
-                    // Save Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            side: const BorderSide(
-                              color: Color(0xFFFFD700),
-                              width: 1,
-                            ),
-                          ),
-                          elevation: 4,
-                        ),
-                        icon: isSavingPayment
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                    color: Color(0xFFFFD700), strokeWidth: 2.2))
-                            : const Icon(Icons.check_circle_rounded,
-                                color: Color(0xFFFFD700)),
-                        label: Text(
-                          isSavingPayment
-                              ? 'Reconciling Ledger...'
-                              : 'Confirm & Reconcile Payment',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                        onPressed: isSavingPayment
-                            ? null
-                            : () async {
-                                final amt = amountController.text.trim().isEmpty
-                                    ? 0.0
-                                    : (double.tryParse(
-                                            amountController.text.trim()) ??
-                                        -1.0);
-                                final tds = tdsController.text.trim().isEmpty
-                                    ? 0.0
-                                    : (double.tryParse(
-                                            tdsController.text.trim()) ??
-                                        -1.0);
-                                if (amt < 0 || tds < 0 || (amt + tds) <= 0) {
-                                  setModalState(() => paymentModalError =
-                                      'Please enter a valid payment or TDS amount greater than 0.');
-                                  return;
-                                }
-
-                                setModalState(() {
-                                  paymentModalError = null;
-                                  isSavingPayment = true;
-                                });
-                                try {
-                                  await DatabaseHelper.instance
-                                      .recordQuickPayment(
-                                    customerId: selectedCustomerId,
-                                    amount: amt,
-                                    tdsAmount: tds,
-                                    paymentMode: paymentMode,
-                                    notes: notesController.text.trim(),
-                                    paymentDate: paymentDate,
-                                    specificInvoiceId: selectedInvoiceId,
-                                  );
-
-                                  FirestoreSyncService.instance
-                                      .triggerBackgroundSync();
-
-                                  if (ctx.mounted) {
-                                    Navigator.pop(ctx);
-                                  }
-                                  await _loadDashboardData();
-
-                                  if (!mounted) return;
-                                  final bName = (selectedCust['business_name'] ??
-                                          selectedCust['name'] ??
-                                          'Customer')
-                                      .toString();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                          'Payment of ₹${amt.toStringAsFixed(2)} for $bName recorded successfully'),
-                                      backgroundColor: Colors.green,
-                                      duration: const Duration(seconds: 3),
-                                    ),
-                                  );
-                                } catch (e) {
-                                  if (ctx.mounted) {
-                                    setModalState(() {
-                                      isSavingPayment = false;
-                                      paymentModalError = 'Payment save failed: $e';
-                                    });
-                                  }
-                                }
-                              },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      builder: (ctx) => _QuickPaymentBottomSheet(
+        sortedCustomers: sortedCustomers,
+        customerBalances: customerBalances,
+        initialCustomerId: selectedCustomerId,
+        initialCustomer: selectedCust,
+        initialDue: custDue,
+        initialPendingInvoices: customerPendingInvoices,
+        availablePaymentModes: availablePaymentModes,
+        initialPaymentMode: paymentMode,
+        initialPaymentDate: paymentDate,
+        formatDate: _formatDate,
+      ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      amountController.dispose();
-      tdsController.dispose();
-      notesController.dispose();
-    });
+
+    if (result != null && mounted) {
+      await _loadDashboardData();
+      if (!mounted) return;
+      final bName = (result['bName'] ?? 'Customer').toString();
+      final amt = (result['amt'] as num?)?.toDouble() ?? 0.0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Payment of ₹${amt.toStringAsFixed(2)} for $bName recorded successfully'),
+          backgroundColor: Colors.green,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
   }
 
   // ============================================================
@@ -1548,10 +828,15 @@ class _HomeScreenState extends State<HomeScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final isDark = theme.brightness == Brightness.dark;
+        final onSurface = theme.colorScheme.onSurface;
+        final accent = isDark ? AppColors.sapphireBright : primaryRed;
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final filtered = customers.where((c) {
@@ -1580,22 +865,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       Expanded(
                         child: Text(
                           'Select Customer for $docLabel',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
-                            color: darkBlack,
+                            color: onSurface,
                           ),
                         ),
                       ),
                       TextButton.icon(
                         style: TextButton.styleFrom(
-                          foregroundColor: primaryRed,
+                          foregroundColor: accent,
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         ),
                         onPressed: () async {
+                          final navigator = Navigator.of(context);
                           Navigator.pop(ctx);
-                          final added = await Navigator.push(
-                            context,
+                          final added = await navigator.push(
                             MaterialPageRoute(
                               builder: (context) => const AddCustomerScreen(),
                             ),
@@ -1604,9 +889,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             try {
                               await _loadDashboardData();
                               final updatedCustomers = await DatabaseHelper.instance.getCustomers();
-                              if (updatedCustomers.isNotEmpty && mounted) {
-                                await Navigator.push(
-                                  context,
+                              if (updatedCustomers.isNotEmpty &&
+                                  mounted &&
+                                  navigator.mounted) {
+                                await navigator.push(
                                   MaterialPageRoute(
                                     builder: (context) => CreateInvoiceScreen(
                                       customer: updatedCustomers.first,
@@ -1638,7 +924,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       filled: true,
-                      fillColor: Colors.grey.shade100,
+                      fillColor: theme.scaffoldBackgroundColor,
                     ),
                     onChanged: (val) {
                       setModalState(() => searchQuery = val);
@@ -1647,10 +933,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 12),
                   Expanded(
                     child: filtered.isEmpty
-                        ? const Center(
+                        ? Center(
                             child: Text(
                               'No matching customer found',
-                              style: TextStyle(color: Colors.grey),
+                              style: TextStyle(
+                                color: onSurface.withValues(alpha: 0.6),
+                              ),
                             ),
                           )
                         : ListView.separated(
@@ -1661,12 +949,15 @@ class _HomeScreenState extends State<HomeScreen> {
                               return ListTile(
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                 leading: CircleAvatar(
-                                  backgroundColor: primaryRed.withValues(alpha: 0.12),
+                                  backgroundColor: accent.withValues(alpha: 0.14),
                                   child: Text(
                                     (c['name']?.toString().isNotEmpty == true)
                                         ? c['name'][0].toUpperCase()
                                         : 'C',
-                                    style: const TextStyle(color: primaryRed, fontWeight: FontWeight.bold),
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ),
                                 title: Text(
@@ -1851,11 +1142,9 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () async {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
           if (!isHomeActive()) return;
-          if (await GlobalSearchDialog.open(context) && mounted) {
-            _loadDashboardData();
-          }
+          _openGlobalSearch();
         },
         const SingleActivator(LogicalKeyboardKey.keyN, control: true):
             () => ifHomeActive(_quickCreateInvoice),
@@ -1967,11 +1256,7 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           IconButton(
             tooltip: 'Quick Search (Ctrl+K)',
-            onPressed: () async {
-              if (await GlobalSearchDialog.open(context) && mounted) {
-                _loadDashboardData();
-              }
-            },
+            onPressed: _openGlobalSearch,
             icon: const Icon(Icons.search_rounded, size: 24),
           ),
           TextButton(
@@ -2592,10 +1877,21 @@ class _HomeScreenState extends State<HomeScreen> {
   void _showComplianceAlertsSheet() {
     showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Theme.of(context).cardColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (sheetCtx) {
+        final theme = Theme.of(sheetCtx);
+        final isDark = theme.brightness == Brightness.dark;
+        final onSurface = theme.colorScheme.onSurface;
+        final muted = onSurface.withValues(alpha: 0.65);
+        final iconColor =
+            isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
+        final tileShape = RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: theme.dividerColor),
+        );
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
@@ -2609,7 +1905,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A),
+                        color: isDark
+                            ? AppColors.sapphire
+                            : const Color(0xFF0F172A),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: const Icon(
@@ -2619,7 +1917,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -2628,12 +1926,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
+                              color: onSurface,
                             ),
                           ),
                           Text(
                             'Live receivables, DSC renewals & client wishes',
-                            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                            style: TextStyle(fontSize: 11, color: muted),
                           ),
                         ],
                       ),
@@ -2646,12 +1944,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 14),
                 ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: const BorderSide(color: Color(0xFFE2E8F0)),
-                  ),
-                  leading: const Icon(Icons.account_balance_wallet_outlined,
-                      color: Color(0xFF0F172A)),
+                  shape: tileShape,
+                  leading: Icon(Icons.account_balance_wallet_outlined,
+                      color: iconColor),
                   title: Text(
                     totalOutstanding > 0
                         ? 'Pending Receivables: ${_money(totalOutstanding)}'
@@ -2672,12 +1967,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: const BorderSide(color: Color(0xFFE2E8F0)),
-                  ),
-                  leading: const Icon(Icons.verified_user_outlined,
-                      color: Color(0xFF0F172A)),
+                  shape: tileShape,
+                  leading: Icon(Icons.verified_user_outlined,
+                      color: iconColor),
                   title: Text(
                     expiringDscCustomers.isNotEmpty
                         ? '${expiringDscCustomers.length} Client DSC Expiring Soon'
@@ -2696,12 +1988,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: const BorderSide(color: Color(0xFFE2E8F0)),
-                  ),
-                  leading: const Icon(Icons.celebration_outlined,
-                      color: Color(0xFF0F172A)),
+                  shape: tileShape,
+                  leading: Icon(Icons.celebration_outlined,
+                      color: iconColor),
                   title: Text(
                     _todayBirthdays.isNotEmpty
                         ? '${_todayBirthdays.length} Client Birthday(s) Today'
@@ -3849,11 +3138,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         (
           title: 'Licenses & File Rack',
-          sub: 'Renewals, Rule 33 & Vault',
-          badge: 'VAULT',
+          sub: 'Renewals, Rule 33 & Rack Log',
+          badge: 'RULE 33',
           icon: Icons.folder_shared_rounded,
           color: AppColors.amber,
-          onTap: () => _pushAndRefresh(const ClientVaultScreen()),
+          onTap: () => _pushAndRefresh(const PracticeRegistersScreen()),
         ),
         (
           title: 'Staff Payroll & Slips',
@@ -4374,6 +3663,770 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuickPaymentBottomSheet extends StatefulWidget {
+  final List<Map<String, dynamic>> sortedCustomers;
+  final Map<int, double> customerBalances;
+  final int initialCustomerId;
+  final Map<String, dynamic> initialCustomer;
+  final double initialDue;
+  final List<Map<String, dynamic>> initialPendingInvoices;
+  final List<String> availablePaymentModes;
+  final String initialPaymentMode;
+  final DateTime initialPaymentDate;
+  final String Function(String) formatDate;
+
+  const _QuickPaymentBottomSheet({
+    required this.sortedCustomers,
+    required this.customerBalances,
+    required this.initialCustomerId,
+    required this.initialCustomer,
+    required this.initialDue,
+    required this.initialPendingInvoices,
+    required this.availablePaymentModes,
+    required this.initialPaymentMode,
+    required this.initialPaymentDate,
+    required this.formatDate,
+  });
+
+  @override
+  State<_QuickPaymentBottomSheet> createState() =>
+      _QuickPaymentBottomSheetState();
+}
+
+class _QuickPaymentBottomSheetState extends State<_QuickPaymentBottomSheet> {
+  late int _selectedCustomerId;
+  late Map<String, dynamic> _selectedCust;
+  late double _custDue;
+  int? _selectedInvoiceId;
+  late List<Map<String, dynamic>> _customerPendingInvoices;
+  late DateTime _paymentDate;
+  late String _paymentMode;
+  late final TextEditingController _amountController;
+  late final TextEditingController _tdsController;
+  late final TextEditingController _notesController;
+  bool _isSavingPayment = false;
+  String? _paymentModalError;
+  int _custFetchSeq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCustomerId = widget.initialCustomerId;
+    _selectedCust = widget.initialCustomer;
+    _custDue = widget.initialDue;
+    _customerPendingInvoices = widget.initialPendingInvoices;
+    _paymentDate = widget.initialPaymentDate;
+    _paymentMode = widget.initialPaymentMode;
+    _amountController = TextEditingController(
+      text: _custDue > 0 ? _custDue.toStringAsFixed(2) : '',
+    );
+    _tdsController = TextEditingController();
+    _notesController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _tdsController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : const Color(0xFF00897B);
+    final primaryBtnBg =
+        isDark ? AppColors.sapphire : const Color(0xFF0F172A);
+    final dueColor = isDark ? AppColors.sapphireBright : const Color(0xFF0F172A);
+    final double due = _custDue;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 12,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.dividerColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: const Color(0xFFFFD700).withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.account_balance_wallet_rounded,
+                    color: Color(0xFFFFD700),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'TREASURY DESK',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                      Text(
+                        'Record Client Inflow',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: onSurface,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 22),
+                  style: IconButton.styleFrom(
+                    backgroundColor: theme.scaffoldBackgroundColor,
+                    foregroundColor: onSurface,
+                  ),
+                  onPressed:
+                      _isSavingPayment ? null : () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: due > 0
+                      ? (isDark
+                          ? const [Color(0xFF3F1D24), Color(0xFF2B1419)]
+                          : const [Color(0xFFFEF2F2), Color(0xFFFFF1F2)])
+                      : (isDark
+                          ? const [Color(0xFF122C23), Color(0xFF0E221B)]
+                          : const [Color(0xFFF0FDF4), Color(0xFFECFDF5)]),
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: theme.dividerColor),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    due > 0
+                        ? Icons.pending_actions_rounded
+                        : Icons.verified_rounded,
+                    color: due > 0 ? dueColor : AppColors.emerald,
+                    size: 24,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          due > 0
+                              ? 'Pending Receivables'
+                              : 'Fully Reconciled',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: muted,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          due > 0
+                              ? '₹${due.toStringAsFixed(2)} Balance Due'
+                              : 'No outstanding balance pending',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: due > 0
+                          ? (isDark
+                              ? AppColors.crimson
+                              : const Color(0xFF0F172A))
+                          : (isDark
+                              ? Colors.white12
+                              : const Color(0xFFE2E8F0)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      due > 0 ? 'UNPAID' : 'PAID',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: due > 0 ? Colors.white : onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'CLIENT / TAXPAYER ENTITY *',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+                color: muted,
+              ),
+            ),
+            const SizedBox(height: 6),
+            DropdownButtonFormField<int>(
+              initialValue: _selectedCustomerId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              items: widget.sortedCustomers.map((c) {
+                final id = int.tryParse('${c['id'] ?? ''}') ?? 0;
+                final bal = widget.customerBalances[id] ?? 0.0;
+                final bName = (c['business_name'] ?? '').toString().trim();
+                final cName = (c['name'] ?? 'Customer').toString().trim();
+                final displayName = bName.isNotEmpty ? bName : cName;
+                return DropdownMenuItem<int>(
+                  value: id,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          displayName,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                bal > 0 ? FontWeight.bold : FontWeight.normal,
+                            color: onSurface,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: bal > 0
+                              ? dueColor.withValues(alpha: 0.14)
+                              : Colors.green.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          bal > 0
+                              ? 'Due: ₹${bal.toStringAsFixed(0)}'
+                              : 'Paid',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: bal > 0
+                                ? dueColor
+                                : (isDark
+                                    ? AppColors.emeraldBright
+                                    : Colors.green.shade700),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+              onChanged: _isSavingPayment
+                  ? null
+                  : (newId) async {
+                      if (newId == null) return;
+                      final reqSeq = ++_custFetchSeq;
+                      final cust = widget.sortedCustomers.firstWhere(
+                        (c) => (int.tryParse('${c['id'] ?? ''}') ?? 0) == newId,
+                        orElse: () => widget.sortedCustomers.first,
+                      );
+                      final newDue = widget.customerBalances[newId] ?? 0.0;
+                      List<Map<String, dynamic>> unpaidInvs = [];
+                      try {
+                        final allCustInvs = await DatabaseHelper.instance
+                            .getCustomerInvoices(newId);
+                        unpaidInvs = allCustInvs.where((i) {
+                          final dt = (i['doc_type'] ?? 'INVOICE')
+                              .toString()
+                              .trim()
+                              .toUpperCase();
+                          final st = (i['payment_status'] ?? '')
+                              .toString()
+                              .toUpperCase();
+                          return (dt.isEmpty || dt == 'INVOICE') &&
+                              st != 'PAID';
+                        }).toList();
+                      } catch (_) {}
+
+                      if (!mounted || reqSeq != _custFetchSeq) return;
+                      setState(() {
+                        _selectedCustomerId = newId;
+                        _selectedCust = cust;
+                        _custDue = newDue;
+                        _selectedInvoiceId = null;
+                        _customerPendingInvoices = unpaidInvs;
+                        if (_custDue > 0) {
+                          _amountController.text =
+                              _custDue.toStringAsFixed(2);
+                        } else {
+                          _amountController.clear();
+                        }
+                      });
+                    },
+            ),
+            if (_customerPendingInvoices.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                AppStrings.t(
+                  'Select Invoice to Settle (Optional)',
+                  'கட்டணம் சேர்க்க பில்லைத் தேர்ந்தெடுக்க (விருப்பத்தேர்வு)',
+                ),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: muted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int?>(
+                key: ValueKey(
+                    'inv_${_selectedCustomerId}_${_customerPendingInvoices.length}'),
+                initialValue: _customerPendingInvoices.any((i) =>
+                        (int.tryParse('${i['id'] ?? ''}') ?? 0) ==
+                        _selectedInvoiceId)
+                    ? _selectedInvoiceId
+                    : null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+                items: [
+                  DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text(
+                      AppStrings.t(
+                        'Auto-settle pending invoices (Oldest first)',
+                        'பழைய நிலுவை பில்களில் தானாக வரவு வை',
+                      ),
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  ..._customerPendingInvoices.map((inv) {
+                    final invId = int.tryParse('${inv['id'] ?? ''}') ?? 0;
+                    final invNo = (inv['invoice_number'] ?? 'INV').toString();
+                    final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+                    final paid =
+                        (inv['paid_amount'] as num?)?.toDouble() ?? 0.0;
+                    final invDue = (total - paid).clamp(0.0, double.infinity);
+                    return DropdownMenuItem<int?>(
+                      value: invId,
+                      child: Text(
+                        '$invNo (Due: ₹${invDue.toStringAsFixed(2)})',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    );
+                  }),
+                ],
+                onChanged: _isSavingPayment
+                    ? null
+                    : (invId) {
+                        setState(() {
+                          _selectedInvoiceId = invId;
+                          if (invId != null) {
+                            final matched = _customerPendingInvoices.firstWhere(
+                                (i) =>
+                                    (int.tryParse('${i['id'] ?? ''}') ?? 0) ==
+                                    invId);
+                            final total =
+                                (matched['total'] as num?)?.toDouble() ?? 0.0;
+                            final paid =
+                                (matched['paid_amount'] as num?)?.toDouble() ??
+                                    0.0;
+                            final invDue =
+                                (total - paid).clamp(0.0, double.infinity);
+                            _amountController.text = invDue.toStringAsFixed(2);
+                          } else {
+                            _amountController.text = _custDue > 0
+                                ? _custDue.toStringAsFixed(2)
+                                : '';
+                          }
+                        });
+                      },
+              ),
+            ],
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.scaffoldBackgroundColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: theme.dividerColor),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.calendar_today_rounded, size: 16, color: accent),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Value Date: ${widget.formatDate(_paymentDate.toIso8601String())}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: onSurface,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _paymentDate,
+                        firstDate: DateTime(2020),
+                        lastDate:
+                            DateTime.now().add(const Duration(days: 365)),
+                      );
+                      if (picked != null && mounted) {
+                        setState(() => _paymentDate = picked);
+                      }
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: Text(
+                      'Change Date',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: onSurface,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Payment Amount (₹) *',
+                filled: true,
+                fillColor: theme.scaffoldBackgroundColor,
+                prefixIcon:
+                    Icon(Icons.currency_rupee_rounded, color: accent),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.dividerColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.dividerColor),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: const BorderRadius.all(Radius.circular(12)),
+                  borderSide: BorderSide(color: accent, width: 1.5),
+                ),
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () => _amountController.clear(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (due > 0)
+                  ActionChip(
+                    label: Text('Full Due (₹${due.toStringAsFixed(0)})'),
+                    backgroundColor: primaryBtnBg,
+                    side: BorderSide(color: primaryBtnBg),
+                    labelStyle: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        _amountController.text = due.toStringAsFixed(2);
+                      });
+                    },
+                  ),
+                for (final amt in ['500', '1000', '2000', '5000'])
+                  ActionChip(
+                    label: Text(
+                      amt == '1000'
+                          ? '₹1,000'
+                          : amt == '2000'
+                              ? '₹2,000'
+                              : amt == '5000'
+                                  ? '₹5,000'
+                                  : '₹500',
+                    ),
+                    backgroundColor: theme.scaffoldBackgroundColor,
+                    side: BorderSide(color: theme.dividerColor),
+                    labelStyle: TextStyle(
+                      color: onSurface,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 11,
+                    ),
+                    onPressed: () =>
+                        setState(() => _amountController.text = amt),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'REMITTANCE CHANNEL',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+                color: muted,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: widget.availablePaymentModes.map((mode) {
+                final isSel = _paymentMode == mode;
+                return ChoiceChip(
+                  label: Text(mode),
+                  selected: isSel,
+                  selectedColor: primaryBtnBg,
+                  backgroundColor: theme.scaffoldBackgroundColor,
+                  side: BorderSide(
+                    color:
+                        isSel ? const Color(0xFFFFD700) : theme.dividerColor,
+                    width: isSel ? 1 : 0.8,
+                  ),
+                  labelStyle: TextStyle(
+                    color: isSel
+                        ? (isDark ? Colors.white : const Color(0xFFFFD700))
+                        : onSurface,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11.5,
+                  ),
+                  onSelected: _isSavingPayment
+                      ? null
+                      : (_) => setState(() => _paymentMode = mode),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _tdsController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              style: TextStyle(color: onSurface),
+              decoration: InputDecoration(
+                labelText: 'TDS Deducted (₹, Optional - 194J/194C)',
+                hintText: '0.00',
+                filled: true,
+                fillColor: theme.scaffoldBackgroundColor,
+                prefixIcon: Icon(Icons.percent_rounded, color: accent),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.dividerColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.dividerColor),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _notesController,
+              style: TextStyle(color: onSurface),
+              decoration: InputDecoration(
+                labelText: 'Transaction Reference / Notes (Optional)',
+                hintText: 'e.g. UPI Ref #, NEFT/IMPS, Cheque #',
+                filled: true,
+                fillColor: theme.scaffoldBackgroundColor,
+                prefixIcon: Icon(Icons.notes_rounded, color: accent),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.dividerColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: theme.dividerColor),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: const BorderRadius.all(Radius.circular(12)),
+                  borderSide: BorderSide(color: accent, width: 1.5),
+                ),
+              ),
+            ),
+            if (_paymentModalError != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.crimsonSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.crimsonBorder),
+                ),
+                child: Text(
+                  _paymentModalError!,
+                  style: const TextStyle(
+                    color: AppColors.crimson,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              height: 54,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: primaryBtnBg,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: const BorderSide(
+                      color: Color(0xFFFFD700),
+                      width: 1,
+                    ),
+                  ),
+                  elevation: 4,
+                ),
+                icon: _isSavingPayment
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                            color: Color(0xFFFFD700), strokeWidth: 2.2),
+                      )
+                    : const Icon(Icons.check_circle_rounded,
+                        color: Color(0xFFFFD700)),
+                label: Text(
+                  _isSavingPayment
+                      ? 'Reconciling Ledger...'
+                      : 'Confirm & Reconcile Payment',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+                onPressed: _isSavingPayment
+                    ? null
+                    : () async {
+                        final amt = _amountController.text.trim().isEmpty
+                            ? 0.0
+                            : (double.tryParse(_amountController.text.trim()) ??
+                                -1.0);
+                        final tds = _tdsController.text.trim().isEmpty
+                            ? 0.0
+                            : (double.tryParse(_tdsController.text.trim()) ??
+                                -1.0);
+                        if (amt < 0 || tds < 0 || (amt + tds) <= 0) {
+                          setState(() => _paymentModalError =
+                              'Please enter a valid payment or TDS amount greater than 0.');
+                          return;
+                        }
+
+                        setState(() {
+                          _paymentModalError = null;
+                          _isSavingPayment = true;
+                        });
+                        try {
+                          await DatabaseHelper.instance.recordQuickPayment(
+                            customerId: _selectedCustomerId,
+                            amount: amt,
+                            tdsAmount: tds,
+                            paymentMode: _paymentMode,
+                            notes: _notesController.text.trim(),
+                            paymentDate: _paymentDate,
+                            specificInvoiceId: _selectedInvoiceId,
+                          );
+
+                          FirestoreSyncService.instance.triggerBackgroundSync();
+
+                          if (!context.mounted) return;
+                          final bName = (_selectedCust['business_name'] ??
+                                  _selectedCust['name'] ??
+                                  'Customer')
+                              .toString();
+                          Navigator.pop(context, {'bName': bName, 'amt': amt});
+                        } catch (e) {
+                          if (mounted) {
+                            setState(() {
+                              _isSavingPayment = false;
+                              _paymentModalError = 'Payment save failed: $e';
+                            });
+                          }
+                        }
+                      },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

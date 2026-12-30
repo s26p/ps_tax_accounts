@@ -193,17 +193,28 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
       firstDate: DateTime(2024, 1, 1),
       lastDate: DateTime(2030, 12, 31),
       helpText: 'Select Festival or Observance Date',
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: const ColorScheme.light(
-            primary: obsidian,
-            onPrimary: Colors.white,
-            surface: Colors.white,
-            onSurface: obsidian,
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        final isDark = theme.brightness == Brightness.dark;
+        return Theme(
+          data: theme.copyWith(
+            colorScheme: isDark
+                ? ColorScheme.dark(
+                    primary: AppColors.sapphireBright,
+                    onPrimary: Colors.white,
+                    surface: theme.cardColor,
+                    onSurface: theme.colorScheme.onSurface,
+                  )
+                : const ColorScheme.light(
+                    primary: obsidian,
+                    onPrimary: Colors.white,
+                    surface: Colors.white,
+                    onSurface: obsidian,
+                  ),
           ),
-        ),
-        child: child!,
-      ),
+          child: child!,
+        );
+      },
     );
 
     if (picked != null && mounted) {
@@ -302,6 +313,11 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
       'Special Day',
     ];
 
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final chipSelBg = isDark ? AppColors.sapphire : obsidian;
     final showSpotlight = !_isSearchOpen && _todayEvents.isNotEmpty;
     final screenWidth = MediaQuery.of(context).size.width;
     final gridCols = screenWidth >= 1000
@@ -311,7 +327,7 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
             : 2;
 
     return Scaffold(
-      backgroundColor: slateBg,
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         backgroundColor: obsidian,
         foregroundColor: Colors.white,
@@ -390,19 +406,19 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
           // Filter & Language Bar
           SliverToBoxAdapter(
             child: Container(
-              color: Colors.white,
+              color: theme.cardColor,
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Text(
+                      Text(
                         'Language:',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          color: obsidian,
+                          color: onSurface,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -452,15 +468,17 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
-                              color: isSelected ? Colors.white : obsidian,
+                              color: isSelected ? Colors.white : onSurface,
                             ),
                           ),
                           selected: isSelected,
-                          selectedColor: obsidian,
-                          backgroundColor: slateBg,
+                          selectedColor: chipSelBg,
+                          backgroundColor: theme.scaffoldBackgroundColor,
                           showCheckmark: false,
                           visualDensity: VisualDensity.compact,
-                          side: BorderSide(color: isSelected ? obsidian : slateBorder),
+                          side: BorderSide(
+                            color: isSelected ? chipSelBg : theme.dividerColor,
+                          ),
                           onSelected: (selected) {
                             if (selected) setState(() => _selectedCategory = cat);
                           },
@@ -497,12 +515,12 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                               children: [
                                 const Icon(Icons.cake_outlined, size: 16, color: AppColors.amber),
                                 const SizedBox(width: 6),
-                                const Text(
+                                Text(
                                   'Client Birthdays (Next 30 Days)',
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w800,
-                                    color: obsidian,
+                                    color: onSurface,
                                   ),
                                 ),
                                 const Spacer(),
@@ -561,9 +579,9 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                           final copy = GreetingPresets.localizedCopy(tpl, _language);
                           return OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: obsidian,
-                              side: const BorderSide(color: slateBorder),
+                              backgroundColor: theme.cardColor,
+                              foregroundColor: onSurface,
+                              side: BorderSide(color: theme.dividerColor),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -768,10 +786,10 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                       _searchQuery.isNotEmpty
                           ? 'No observances found for "$_searchQuery"'
                           : 'No observances in $_selectedCategory',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
-                        color: slateText,
+                        color: muted,
                       ),
                     ),
                   ],
@@ -802,12 +820,12 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                       borderRadius: BorderRadius.circular(14),
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: theme.cardColor,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: slateBorder),
+                          border: Border.all(color: theme.dividerColor),
                           boxShadow: [
                             BoxShadow(
-                              color: obsidian.withValues(alpha: 0.04),
+                              color: Colors.black.withValues(alpha: 0.05),
                               blurRadius: 8,
                               offset: const Offset(0, 2),
                             ),
@@ -868,10 +886,10 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                                     evt.category.toUpperCase(),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w800,
-                                      color: slateText,
+                                      color: muted,
                                       letterSpacing: 0.5,
                                     ),
                                   ),
@@ -880,10 +898,10 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
                                     copy.title.replaceAll('\n', ' • '),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w800,
-                                      color: obsidian,
+                                      color: onSurface,
                                       height: 1.2,
                                     ),
                                   ),
@@ -905,22 +923,26 @@ class _FestivalsScreenState extends State<FestivalsScreen> {
   }
 
   Widget _langChip(String label, GreetingLanguage lang) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     final selected = _language == lang;
     return GestureDetector(
       onTap: () => setState(() => _language = lang),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? obsidian : slateBg,
+          color: selected ? selBg : theme.scaffoldBackgroundColor,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: selected ? obsidian : slateBorder),
+          border: Border.all(color: selected ? selBg : theme.dividerColor),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : obsidian,
+            color: selected ? Colors.white : onSurface,
           ),
         ),
       ),
@@ -948,9 +970,6 @@ class _QuickBrandedPosterSheet extends StatefulWidget {
 
 class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
   static const Color obsidian = Color(0xFF0F172A);
-  static const Color slateBg = Color(0xFFF8FAFC);
-  static const Color slateBorder = Color(0xFFE2E8F0);
-  static const Color slateText = Color(0xFF475569);
 
   final GlobalKey _cardKey = GlobalKey();
   late GreetingLanguage _language;
@@ -1037,6 +1056,7 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
           );
         }
         if (result.status == ShareResultStatus.unavailable &&
+            !kIsWeb &&
             !Platform.isWindows &&
             mounted) {
           setState(() => _isExporting = false);
@@ -1118,11 +1138,17 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final muted = onSurface.withValues(alpha: 0.65);
+    final accent = isDark ? AppColors.sapphireBright : obsidian;
+    final btnBg = isDark ? AppColors.sapphire : obsidian;
     final copy = GreetingPresets.localizedCopy(widget.evt, _language);
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
         top: 12,
@@ -1140,7 +1166,7 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: slateBorder,
+                  color: theme.dividerColor,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -1154,25 +1180,25 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                     children: [
                       Text(
                         widget.evt.badgeLabel.toUpperCase(),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
-                          color: slateText,
+                          color: muted,
                         ),
                       ),
                       Text(
                         copy.title.replaceAll('\n', ' • '),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 16.5,
                           fontWeight: FontWeight.w800,
-                          color: obsidian,
+                          color: onSurface,
                         ),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: obsidian),
+                  icon: Icon(Icons.close_rounded, color: onSurface),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -1273,7 +1299,7 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                     height: 46,
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: obsidian,
+                        backgroundColor: btnBg,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -1291,8 +1317,8 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                     height: 46,
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: obsidian,
-                        side: const BorderSide(color: obsidian),
+                        foregroundColor: accent,
+                        side: BorderSide(color: accent),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -1320,13 +1346,13 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.copy_rounded, size: 16, color: obsidian),
-                    label: const Text(
+                    icon: Icon(Icons.copy_rounded, size: 16, color: accent),
+                    label: Text(
                       'Copy Text',
-                      style: TextStyle(color: obsidian, fontWeight: FontWeight.w700),
+                      style: TextStyle(color: accent, fontWeight: FontWeight.w700),
                     ),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: slateBorder),
+                      side: BorderSide(color: theme.dividerColor),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
@@ -1344,13 +1370,13 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
                         'language': _language,
                       });
                     },
-                    icon: const Icon(Icons.auto_fix_high_rounded, size: 16, color: obsidian),
-                    label: const Text(
+                    icon: Icon(Icons.auto_fix_high_rounded, size: 16, color: accent),
+                    label: Text(
                       'Customize in Full Studio',
-                      style: TextStyle(color: obsidian, fontWeight: FontWeight.w700),
+                      style: TextStyle(color: accent, fontWeight: FontWeight.w700),
                     ),
                     style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: obsidian),
+                      side: BorderSide(color: accent),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
@@ -1366,21 +1392,25 @@ class _QuickBrandedPosterSheetState extends State<_QuickBrandedPosterSheet> {
   }
 
   Widget _chip(String label, bool selected, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final onSurface = theme.colorScheme.onSurface;
+    final selBg = isDark ? AppColors.sapphire : obsidian;
     return ChoiceChip(
       label: Text(
         label,
         style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
-          color: selected ? Colors.white : obsidian,
+          color: selected ? Colors.white : onSurface,
         ),
       ),
       selected: selected,
-      selectedColor: obsidian,
-      backgroundColor: slateBg,
+      selectedColor: selBg,
+      backgroundColor: theme.scaffoldBackgroundColor,
       showCheckmark: false,
       visualDensity: VisualDensity.compact,
-      side: BorderSide(color: selected ? obsidian : slateBorder),
+      side: BorderSide(color: selected ? selBg : theme.dividerColor),
       onSelected: (_) => onTap(),
     );
   }
